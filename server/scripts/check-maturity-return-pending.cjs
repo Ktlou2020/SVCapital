@@ -155,6 +155,25 @@ function returnCell(markup) {
       ok('  while the pending row still reads Pending maturity',
          /Pending maturity/.test(h));
       ok('  and no R0,00 crept in', !/R0,00/.test(h));
+
+      /* A POSTED ACTUAL WITH NO PROJECTION BEHIND IT. This is the only
+         shape in which the old total and the new one differ: summing
+         `expected_return || 0` counts a posted R1 500,00 as nothing,
+         because the projection was never filled in. Without this case
+         the mixed month above totals the same either way and says
+         nothing about which rule is in force. */
+      await email.sendMonthlyMaturitySummary(INVESTOR, [
+        { pool_name: 'A', amount: 10000, expected_return: null, actual_return: 1500, end_date: '2026-12-20' },
+        { pool_name: 'B', amount: 20000, expected_return: 600,  actual_return: null, end_date: '2026-12-28' },
+      ]);
+      h = html();
+      ok('A POSTED RETURN COUNTS TOWARDS THE TOTAL EVEN WITH NO PROJECTION',
+         /Total Target Return[\s\S]{0,140}R2 100,00/.test(h),
+         'R1 500,00 posted + R600,00 projected = R2 100,00; summing the '
+         + 'projection alone would have counted the posted one as nothing');
+      ok('  and nothing is reported as pending',
+         !/Pending maturity/.test(h) && !/still to be calculated/.test(h),
+         'both have a figure');
     }
 
     console.log('\nand the cron hands over what the email needs to tell them apart');
