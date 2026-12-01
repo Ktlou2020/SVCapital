@@ -17360,10 +17360,15 @@ function _insAddTable() {
     Toast.show(`Using ${r} row${r === 1 ? '' : 's'} and ${c} column${c === 1 ? '' : 's'} — `
              + 'a table bigger than that does not fit an article column.', 'info');
   }
-  const head = `<tr>${Array.from({ length: c }, (_, i) => `<th>Column ${i + 1}</th>`).join('')}</tr>`;
-  const body = Array.from({ length: r }, () =>
+  /* headRow / bodyRows, not head / body. These hold markup this function
+     generated, so escaping them would print the tags — but `body` is on
+     check-markup-interpolation's list of names that usually carry what a
+     client typed, and it was right to stop on it. The names now say which
+     kind of thing they are. */
+  const headRow = `<tr>${Array.from({ length: c }, (_, i) => `<th>Column ${i + 1}</th>`).join('')}</tr>`;
+  const bodyRows = Array.from({ length: r }, () =>
     `<tr>${Array.from({ length: c }, () => '<td>&nbsp;</td>').join('')}</tr>`).join('');
-  _insInsertHTML(`<table><thead>${head}</thead><tbody>${body}</tbody></table><p><br></p>`,
+  _insInsertHTML(`<table><thead>${headRow}</thead><tbody>${bodyRows}</tbody></table><p><br></p>`,
                  { block: true });
 }
 

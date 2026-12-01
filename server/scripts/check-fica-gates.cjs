@@ -283,8 +283,14 @@ console.log('\nand the handbook teaches the rule the platform applies');
      /WHERE content LIKE '%Clients cannot invest until their FICA status is Approved%'/.test(SETUP),
      'an unconditional rewrite would overwrite a module somebody has '
      + 'since edited, every deploy');
+  /* GUARDED, in whichever shape. This demanded the literal word AND,
+     and the guard lost it when the title condition came off: the first
+     production run reported "0 quiz" because the row was not titled what
+     the migration expected, so the quiz sentence became the whole WHERE.
+     What matters is that the rewrite is conditional on the old wording,
+     not which keyword joins it. */
   ok('  AND SO IS THE QUIZ REWRITE',
-     /SET quiz = \$1::jsonb[\s\S]{0,200}AND quiz::text LIKE '%clients cannot invest until FICA status is Approved%'/.test(SETUP),
+     /SET quiz = \$1::jsonb[\s\S]{0,260}WHERE[\s\S]{0,200}quiz::text LIKE '%clients cannot invest until FICA status is Approved%'/.test(SETUP),
      'the quiz is the half that marks somebody wrong, and rewriting it '
      + 'unconditionally every deploy is how an edit made in the console '
      + 'quietly disappears');

@@ -218,8 +218,23 @@ if (!process.env.DATABASE_URL) {
        (await call('POST', `/api/stokvels/${G2}/notice/redeem`, 'SIG', { all: true })).status === 400);
     await NF.settle(db, F);
     ok('nothing is paid before the notice runs', await wallet(G2) === 5960);
-    await db.query(`UPDATE notice_fund_orders SET payable_at = $2 WHERE id = $1`, [out.body.data.id, new Date(`${M0}-01T08:00:00Z`)]);
-    await NF.settle(db, F);
+    /* THE START OF THE 1st IN SAST, not 08:00 UTC.
+    
+       The months here come from NF.sastDate, so M0 turns over at 22:00
+       UTC on the last day of the previous month. A payable_at written as
+       08:00 UTC on the 1st is therefore in the FUTURE for the first ten
+       hours of every month by SAST reckoning — settle paid nothing, the
+       price came back null, and four assertions failed on the time of
+       day rather than on anything in the code. Found on a 1 December run
+       at about 05:00 UTC.
+
+       00:00 SAST on the 1st is the first instant of the month this test
+       is talking about, so it has always just passed whenever M0 says it
+       is this month, and it still prices on the 1st. */
+    await db.query(`UPDATE notice_fund_orders SET payable_at = $2 WHERE id = $1`, [out.body.data.id, new Date(`${M0}-01T00:00:00+02:00`)]);
+    /* And settled at a stated clock rather than the real one, so this
+       cannot come back the next time the suite runs at an awkward hour. */
+    await NF.settle(db, F, { now: new Date(`${M0}-02T12:00:00Z`).getTime() });
     const paid = (await db.query(`SELECT * FROM notice_fund_orders WHERE id = $1`, [out.body.data.id])).rows[0];
     ok('once it has, it is dealt at the price on that day (1.02)', paid.status === 'completed' && Number(paid.unit_price) === 1.02,
        JSON.stringify({ status: paid.status, price: paid.unit_price }));
@@ -235,7 +250,9 @@ if (!process.env.DATABASE_URL) {
     /* Notice on the remaining 2 000 units, run out on the 1st of this month
        but not yet paid: last month's actual decides what it is worth. */
     const rest = await call('POST', `/api/stokvels/${G2}/notice/redeem`, 'CHAIR', { all: true });
-    await db.query(`UPDATE notice_fund_orders SET payable_at = $2 WHERE id = $1`, [rest.body.data.id, new Date(`${M0}-01T08:00:00Z`)]);
+    /* The same correction. This one is settled by the actuals route, on
+       its own clock, so the timestamp is the only lever here. */
+    await db.query(`UPDATE notice_fund_orders SET payable_at = $2 WHERE id = $1`, [rest.body.data.id, new Date(`${M0}-01T00:00:00+02:00`)]);
     const posted = await act(Mprev, 2.5);
     ok('last month\u2019s actual return is posted', posted.status === 201
        && posted.body.data.posted.actual_rate_pct === 2.5 && posted.body.data.posted.projected_rate_pct === 2, JSON.stringify(posted.body));
