@@ -17054,13 +17054,33 @@ async function loadInsights() {
    can emit, so the two cannot drift into disagreeing. */
 
 const INS_ALIGN = ['ta-left', 'ta-center', 'ta-right'];
-const INS_BLOCKS = ['P', 'H2', 'H3', 'BLOCKQUOTE', 'LI', 'UL', 'OL'];
+/* The blocks the caret can be "in", and the ones _insReadEditor accepts at
+   the top level without wrapping them in a paragraph.
+
+   THE TABLE TAGS ARE HERE FOR BOTH REASONS. Without them a table sitting
+   at the top level counted as stray inline content and was wrapped —
+   storing `<p><table>…</table></p>`, which a browser reparses by closing
+   the paragraph first, so the page showed a table and the stored markup
+   was something no two parsers need agree on. And with them, the caret in
+   a cell reports that cell, so the alignment buttons line up a column of
+   money, which is the one place in an article alignment earns its keep. */
+const INS_BLOCKS = ['P', 'H2', 'H3', 'BLOCKQUOTE', 'LI', 'UL', 'OL',
+                    'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD'];
+/* The class a button link wears. One value, matching BUTTON_CLASS in
+   services/articleMarkup.js — a class from a fixed list cannot carry a url
+   or a declaration, which is the whole reason a button is allowed at all. */
+const INS_BTN_CLASS = 'ins-btn';
+/* Which blocks may carry an alignment class, matching ALIGNABLE on the
+   server. Cells are in it because a column of money reads wrong
+   ragged-left. */
+const INS_ALIGNABLE = ['p', 'h2', 'h3', 'li', 'blockquote', 'th', 'td'];
 /* What survives the normaliser. Kept in step with articleMarkup.js by the
    check rather than by memory. */
 const INS_KEEP = {
   P: 'p', H2: 'h2', H3: 'h3', UL: 'ul', OL: 'ol', LI: 'li',
   BLOCKQUOTE: 'blockquote', STRONG: 'strong', B: 'strong', EM: 'em', I: 'em',
   U: 'u', A: 'a', BR: 'br',
+  TABLE: 'table', THEAD: 'thead', TBODY: 'tbody', TR: 'tr', TH: 'th', TD: 'td',
 };
 
 function _insEditor() { return document.getElementById('insBodyRich'); }
@@ -17092,9 +17112,20 @@ function _insNormalise(node, out) {
       _insNormalise(child, inner);
       /* Scheme-checked here too, so a bad link is visibly dropped in the
          editor rather than silently at publish. */
-      out.push(/^(https?:\/\/[^/]|mailto:|\/(?!\/))/i.test(href.trim())
-        ? `<a href="${_esc(href.trim())}">${inner.join('')}</a>`
-        : inner.join(''));
+      if (!/^(https?:\/\/[^/]|mailto:|\/(?!\/))/i.test(href.trim())) {
+        out.push(inner.join(''));
+        return;
+      }
+      /* THE CLASS COMES FIRST, because the server matches a button by the
+         exact shape `<a class="ins-btn" href="…">`. Emitting the href
+         first would publish the button as an ordinary link — the words and
+         the destination would survive and only the look would be lost,
+         which is the kind of difference nobody notices until the page is
+         live. */
+      const isBtn = child.classList && child.classList.contains(INS_BTN_CLASS);
+      out.push(isBtn
+        ? `<a class="${INS_BTN_CLASS}" href="${_esc(href.trim())}">${inner.join('')}</a>`
+        : `<a href="${_esc(href.trim())}">${inner.join('')}</a>`);
       return;
     }
     /* Alignment travels as a class from the fixed set. execCommand writes
@@ -17108,9 +17139,12 @@ function _insNormalise(node, out) {
     const body = inner.join('');
     /* An empty block is what a stray newline leaves behind; it would publish
        as a gap nobody typed. Lists keep theirs — an empty bullet is a bullet
-       the author is about to fill in. */
-    if (!body.trim() && keep !== 'li' && keep !== 'ul' && keep !== 'ol') return;
-    const open = cls && ['p', 'h2', 'h3', 'li', 'blockquote'].includes(keep)
+       the author is about to fill in — and so does every part of a table: an
+       empty cell is a cell, and dropping one shifts every cell after it into
+       the wrong column. */
+    const KEEP_EMPTY = ['li', 'ul', 'ol', 'table', 'thead', 'tbody', 'tr', 'th', 'td'];
+    if (!body.trim() && !KEEP_EMPTY.includes(keep)) return;
+    const open = cls && INS_ALIGNABLE.includes(keep)
       ? `<${keep} class="${cls}">` : `<${keep}>`;
     out.push(`${open}${body}</${keep}>`);
   });
@@ -17282,6 +17316,150 @@ function _insClearFormat() {
   _insSync();
 }
 
+/* ── A button ──────────────────────────────────────────────────────────
+   A link wearing a class, never a <button>: the article pages carry no
+   script, so a real button would be a control that does nothing. The class
+   is fixed and the url goes through the same check an ordinary link does,
+   here and again on the server. */
+function _insAddButton() {
+  const el = _insEditor();
+  if (!el) return;
+  const sel = window.getSelection();
+  const selected = sel && !sel.isCollapsed && el.contains(sel.anchorNode)
+    ? String(sel.toString()).trim() : '';
+  const label = (prompt('What should the button say?', selected || 'Find out more') || '').trim();
+  if (!label) return;
+  const href = (prompt('Where should it go? (https://…, mailto:… or /a-page)', 'https://') || '').trim();
+  if (!href) return;
+  if (!/^(https?:\/\/[^/]|mailto:|\/(?!\/))/i.test(href)) {
+    Toast.show('That link is not allowed — use https://, mailto: or a path beginning with /.', 'error');
+    return;
+  }
+  /* Its own paragraph, so the button sits on a line rather than inside a
+     sentence, and the alignment buttons can then centre it. */
+  _insInsertHTML(`<p><a class="${INS_BTN_CLASS}" href="${_esc(href)}">${_esc(label)}</a></p><p><br></p>`,
+                 { block: true });
+}
+
+/* ── A table ───────────────────────────────────────────────────────────
+   Built here rather than left to the browser: execCommand has no table
+   command, and a table pasted from elsewhere arrives carrying widths,
+   colours and colspans that the gate drops — leaving an author with a
+   table that looked right in the box and is wrecked on the page.
+
+   The header row is a real thead, because a table whose first row is only
+   bold text reads as data to a screen reader and to anything else parsing
+   the page. */
+function _insAddTable() {
+  const rows = parseInt(prompt('How many rows of data? (not counting the header)', '3'), 10);
+  const cols = parseInt(prompt('How many columns?', '3'), 10);
+  if (!Number.isFinite(rows) || !Number.isFinite(cols)) return;
+  const r = Math.min(Math.max(rows, 1), 30);
+  const c = Math.min(Math.max(cols, 1), 8);
+  if (r !== rows || c !== cols) {
+    Toast.show(`Using ${r} row${r === 1 ? '' : 's'} and ${c} column${c === 1 ? '' : 's'} — `
+             + 'a table bigger than that does not fit an article column.', 'info');
+  }
+  const head = `<tr>${Array.from({ length: c }, (_, i) => `<th>Column ${i + 1}</th>`).join('')}</tr>`;
+  const body = Array.from({ length: r }, () =>
+    `<tr>${Array.from({ length: c }, () => '<td>&nbsp;</td>').join('')}</tr>`).join('');
+  _insInsertHTML(`<table><thead>${head}</thead><tbody>${body}</tbody></table><p><br></p>`,
+                 { block: true });
+}
+
+/* One way in for both, so the caret handling and the sync live in one
+   place.
+
+   A TABLE GOES AFTER THE CURRENT BLOCK, NOT INSIDE IT. execCommand drops
+   what it is given at the caret, and the caret is almost always inside a
+   paragraph — which put the table in the DOM as `p > table` and stored it
+   as `<p><table>…</table></p>`. A browser reparsing that closes the
+   paragraph before the table, so the page still showed a table and the
+   stored markup was something no parser agrees on. Block-level insertions
+   are therefore placed as siblings, by hand.
+
+   Inline insertions still go through execCommand, because there the caret
+   position is the whole point. */
+function _insInsertHTML(html, opts) {
+  const el = _insEditor();
+  if (!el) return;
+  el.focus();
+  const asBlock = !!(opts && opts.block);
+  const sel = window.getSelection();
+  const inside = sel && sel.rangeCount && el.contains(sel.anchorNode);
+
+  if (asBlock) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const nodes = Array.from(tmp.childNodes);
+    /* THE EDITOR'S OWN CHILD, not the nearest block. With the caret in a
+       table cell the nearest block is that cell, and inserting a table
+       after it would put one table inside another's row. Walking up to
+       the editor's direct child puts the new block between paragraphs,
+       wherever the caret happened to be. */
+    let block = null;
+    if (inside) {
+      let n = sel.anchorNode;
+      while (n && n.parentNode && n.parentNode !== el) n = n.parentNode;
+      block = n && n.parentNode === el ? n : null;
+    }
+    /* After the block the caret is in; otherwise at the end. Either way a
+       sibling of it, never a child. */
+    if (block && block.parentNode) {
+      let at = block;
+      nodes.forEach(n => { at.parentNode.insertBefore(n, at.nextSibling); at = n; });
+    } else {
+      nodes.forEach(n => el.appendChild(n));
+    }
+    /* An empty paragraph the author started in, left above a table they
+       have just inserted, is a blank line nobody asked for. */
+    if (block && block.tagName === 'P' && !block.textContent.trim()
+        && !block.querySelector('img,table')) block.remove();
+    _insSync();
+    return;
+  }
+
+  let done = false;
+  if (inside) { try { done = document.execCommand('insertHTML', false, html); } catch (_) { done = false; } }
+  if (!done) el.insertAdjacentHTML('beforeend', html);
+  _insSync();
+}
+
+/* ── Preview ───────────────────────────────────────────────────────────
+   RENDERED BY THE SERVER, not by this file. The normaliser above exists so
+   the editing box looks roughly like the result; the gate in
+   services/articleMarkup.js is what decides what a reader actually gets,
+   and the two are allowed to disagree. A preview drawn here would show the
+   author what the editor thinks — which is already on screen — and hide
+   exactly the differences preview is for. */
+async function previewInsight() {
+  _insSync();
+  const body = (document.getElementById('insBody')?.value || '').trim();
+  const host = document.getElementById('insPreviewBody');
+  if (!host) return;
+  if (!body) { Toast.show('Write something first.', 'error'); return; }
+
+  document.getElementById('insPreviewTitle').textContent =
+    (document.getElementById('insTitle')?.value || '').trim() || 'Untitled article';
+  const exc = (document.getElementById('insExcerpt')?.value || '').trim();
+  const lede = document.getElementById('insPreviewLede');
+  if (lede) { lede.textContent = exc; lede.style.display = exc ? '' : 'none'; }
+
+  host.innerHTML = '<div class="text-muted" style="padding:18px">Rendering…</div>';
+  Modal.open('insPreviewModal');
+  try {
+    const res = await API._fetch('POST', 'admin/insights/preview', { body });
+    /* The server's answer is the published markup, so it goes in as HTML.
+       It has already been through the gate that escapes everything and
+       restores an allowlist — which is the only reason this is not the
+       same mistake as trusting the editor. */
+    host.innerHTML = (res && res.html) || '<p class="text-muted">Nothing to show.</p>';
+  } catch (err) {
+    host.innerHTML = `<div style="padding:18px;color:#ef4444">Could not render the preview`
+      + `${err && err.message ? ' — ' + _esc(err.message) : ''}.</div>`;
+  }
+}
+
 /* Wired once, on the toolbar rather than per button, so the handlers survive
    the modal being opened and closed. mousedown + preventDefault keeps the
    selection: a click would blur the editor first and the command would have
@@ -17293,14 +17471,18 @@ function _insInitEditor() {
   bar.dataset.wired = '1';
 
   bar.addEventListener('mousedown', e => {
-    const b = e.target.closest('[data-ins-cmd],[data-ins-block],[data-ins-align],[data-ins-link],[data-ins-clear]');
+    const b = e.target.closest('[data-ins-cmd],[data-ins-block],[data-ins-align],[data-ins-link],'
+                             + '[data-ins-button],[data-ins-table],[data-ins-preview],[data-ins-clear]');
     if (!b) return;
     e.preventDefault();
-    if (b.dataset.insCmd)        _insExec(b.dataset.insCmd);
-    else if (b.dataset.insBlock) _insSetBlock(b.dataset.insBlock);
-    else if (b.dataset.insAlign) _insSetAlign(b.dataset.insAlign);
-    else if (b.dataset.insLink)  _insAddLink();
-    else if (b.dataset.insClear) _insClearFormat();
+    if (b.dataset.insCmd)          _insExec(b.dataset.insCmd);
+    else if (b.dataset.insBlock)   _insSetBlock(b.dataset.insBlock);
+    else if (b.dataset.insAlign)   _insSetAlign(b.dataset.insAlign);
+    else if (b.dataset.insLink)    _insAddLink();
+    else if (b.dataset.insButton)  _insAddButton();
+    else if (b.dataset.insTable)   _insAddTable();
+    else if (b.dataset.insPreview) previewInsight();
+    else if (b.dataset.insClear)   _insClearFormat();
   });
 
   /* Paragraphs, not divs. Without this the browser wraps each line in a div,

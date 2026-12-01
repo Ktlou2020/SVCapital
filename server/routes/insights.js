@@ -133,6 +133,31 @@ ${articleMeta || ''}
   article .ta-left{text-align:left}
   article .ta-center{text-align:center;margin-left:auto;margin-right:auto}
   article .ta-right{text-align:right;margin-left:auto;margin-right:0}
+  /* THE TABLE IS ITS OWN SCROLL BOX. A five-column table on a phone would
+     otherwise widen the article column and take the headline sideways with
+     it. The usual fix is a wrapping div, and the gate cannot emit one —
+     div is not in the allowlist and wrapping by regex would close the
+     wrong table when one sits inside a cell. So the table scrolls itself:
+     display:block makes it a scrollable box, width:max-content lets it be
+     as wide as its columns need, and min-width:100% keeps a narrow table
+     filling the measure rather than shrinking to its text. */
+  article table{display:block;overflow-x:auto;border-collapse:collapse;
+                width:max-content;min-width:100%;max-width:62ch;
+                font-size:.98rem;line-height:1.6;margin:0 0 22px}
+  article thead th{background:var(--rule);font-weight:700;color:var(--ink)}
+  article th,article td{border:1px solid var(--rule);padding:9px 12px;
+                        text-align:left;vertical-align:top}
+  /* Numbers line up only if their digits are the same width. */
+  article td{font-variant-numeric:tabular-nums}
+  article tbody tr:nth-child(even){background:rgba(0,0,0,.025)}
+  /* A button is a link wearing a class — see services/articleMarkup.js. It
+     is not full width: a call to action that spans the measure reads as a
+     banner, and an author who wants it centred has the alignment classes. */
+  article a.ins-btn{display:inline-block;margin:6px 0 22px;padding:11px 22px;
+                    border-radius:10px;background:var(--brand);color:#1a1a1a;
+                    font-weight:700;text-decoration:none;line-height:1.3}
+  article a.ins-btn:hover{filter:brightness(1.06)}
+  article p.ta-center a.ins-btn,article p.ta-right a.ins-btn{margin-top:6px}
   /* A hero is decorative chrome around the words, so it is capped rather than
      allowed to push the headline off a short screen. */
   img.hero{display:block;width:100%;max-height:420px;object-fit:cover;border-radius:12px;

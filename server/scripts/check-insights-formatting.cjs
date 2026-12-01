@@ -48,7 +48,12 @@ const { renderArticleBody, safeUrl } = require(path.join(ROOT, 'server', 'servic
    these is live markup that got through, which is the only question that
    matters about this file. */
 const ALLOWED_OUT = new RegExp(
-  '</?(?:p|h2|h3|ul|ol|li|blockquote|strong|em|u|br)(?: class="ta-(?:left|center|right)")?>'
+  '</?(?:p|h2|h3|ul|ol|li|blockquote|strong|em|u|br|table|thead|tbody|tr|th|td)'
+  + '(?: class="ta-(?:left|center|right)")?>'
+  /* A button is an anchor with the one fixed class in front of the href —
+     listed separately from a plain link so that a DIFFERENT class, or this
+     class on something that is not an anchor, still counts as residue. */
+  + '|<a class="ins-btn" href="[^"]*" rel="noopener nofollow" target="_blank">'
   + '|<a href="[^"]*" rel="noopener nofollow" target="_blank">|</a>', 'g');
 const liveResidue = html => html.replace(ALLOWED_OUT, '').match(/<[a-zA-Z!/]/g) || [];
 
@@ -143,6 +148,53 @@ console.log('\nand the page has styles for what an author can now write');
   for (const c of ['ta-left', 'ta-center', 'ta-right']) {
     ok(`.${c} is styled on the page`, new RegExp('\\.' + c + '\\s*\\{').test(ROUTE), c);
   }
+  for (const sel of ['article table', 'article th', 'article thead th', 'article a.ins-btn']) {
+    ok(`${sel} is styled`, new RegExp(sel.replace(/ /g, '\\s+').replace(/\./g, '\\.') + '\\s*[,{]').test(ROUTE),
+       'a table with no borders and a button with no background are both '
+       + '"the feature does not work" as far as an author is concerned');
+  }
+  /* A WIDE TABLE MUST NOT WIDEN THE ARTICLE. The gate cannot emit a
+     wrapping div — div is not allowed and wrapping by regex would close
+     the wrong table when one sits in a cell — so the table scrolls
+     itself, and that only works if it is a block box. */
+  ok('and a wide table scrolls rather than widening the column',
+     /article table\{[^}]*display:block[^}]*overflow-x:auto/.test(ROUTE.replace(/\s+/g, '')
+       .replace(/articletable\{/, 'article table{')),
+     'without this a five-column table takes the headline sideways on a phone');
+}
+
+console.log('\nand the preview is rendered by the gate, not by the editor');
+{
+  const PREVIEW = read('server/routes/insightsAdmin.js');
+  const ADMIN   = read('admin/js/admin.js');
+  const INDEX   = read('server/index.js');
+
+  ok('there is a preview endpoint', /router\.post\('\/preview'/.test(PREVIEW));
+  ok('and it is mounted', /\/api\/admin\/insights'.*insightsAdmin/.test(INDEX)
+     || /app\.use\('\/api\/admin\/insights'/.test(INDEX));
+  ok('IT IS STAFF ONLY', /requireAuth,\s*requireRole\(/.test(PREVIEW),
+     'a draft article is not public until somebody publishes it');
+
+  /* THE POINT OF PREVIEW. The console normalises for the author's benefit
+     and the server decides what a reader gets; the two are allowed to
+     disagree. A preview drawn from the normaliser would show the author
+     the editor's opinion — which is already on screen — and hide exactly
+     the difference preview exists to reveal. */
+  ok('AND IT RENDERS THROUGH renderArticleBody', /renderArticleBody\(body\)/.test(PREVIEW),
+     'a preview drawn by the editor shows what the editor thinks, which is '
+     + 'the one thing already visible');
+  ok('and it writes nothing',
+     !/INSERT INTO|UPDATE |DELETE FROM/i.test(PREVIEW),
+     'preview is a read; the article is still saved through /api/tables/insights');
+
+  ok('the console asks the server for it',
+     /API\._fetch\('POST', 'admin\/insights\/preview'/.test(ADMIN));
+  ok('and the toolbar has a way to reach it', /data-ins-preview/.test(read('admin/index.html')));
+  ok('and the preview is styled like the published page, not like the console',
+     /\.ins-preview a\.ins-btn\{/.test(read('admin/index.html'))
+     && /\.ins-preview table\{/.test(read('admin/index.html')),
+     'a preview in the console’s own fonts is honest about the markup and '
+     + 'misleading about the page');
 }
 
 /* ── The seam: the real toolbar, in a real browser ───────────────────── */
@@ -181,7 +233,10 @@ async function throughTheEditor() {
       /* The two helpers admin.js has and this page does not. */
       function _esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
         .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
-      const Toast={info(){},error(){},success(){},warning(){}};
+      /* show() as well as the four levels: the button and table helpers
+         call Toast.show, and a stub missing it throws inside the click
+         handler, which reads here as "the button produced nothing". */
+      const Toast={info(){},error(){},success(){},warning(){},show(){}};
       ${EDITOR_JS}
       _insInitEditor();
     <\/script></body>`);
@@ -219,6 +274,96 @@ async function throughTheEditor() {
        JSON.stringify(published) + ' — the editor kept it and the page dropped it, '
        + 'which is the drift this check exists to catch');
     ok(`  …with nothing live added`, liveResidue(published).length === 0, published.slice(0, 120));
+  }
+
+  /* ── A button and a table, which ask the author questions ──────────
+     Both are built by prompt(), so the browser needs an answer queued or
+     the click hangs. The answers are what an author would type. */
+  const answer = (...replies) => {
+    const queue = replies.slice();
+    const handler = async d => { await d.accept(queue.length ? String(queue.shift()) : ''); };
+    page.on('dialog', handler);
+    return () => page.off('dialog', handler);
+  };
+
+  {
+    const done = answer('Apply now', 'https://svcapital.co.za/apply');
+    await page.evaluate(() => { document.getElementById('insBodyRich').innerHTML = ''; });
+    await page.click('#insBodyRich');
+    await page.click('[data-ins-button]');
+    const stored = await page.evaluate(() => { _insSync(); return document.getElementById('insBody').value; });
+    done();
+
+    /* THE ATTRIBUTE ORDER IS THE WHOLE RISK. The server matches a button
+       as `<a class="ins-btn" href="…">`; an editor that emitted the href
+       first would publish it as an ordinary link, keeping the words and
+       the destination and losing only the look — which nobody notices
+       until the page is live. */
+    ok('A BUTTON IS STORED CLASS-FIRST, as the server matches it',
+       /<a class="ins-btn" href="https:\/\/svcapital\.co\.za\/apply">Apply now<\/a>/.test(stored),
+       JSON.stringify(stored));
+    const published = renderArticleBody(stored);
+    ok('  …and SURVIVES the server as a button',
+       /<a class="ins-btn" href="https:\/\/svcapital\.co\.za\/apply"[^>]*>Apply now<\/a>/.test(published),
+       JSON.stringify(published) + ' — stored as a button and published as a plain '
+       + 'link is exactly the drift this check exists to catch');
+    ok('  …still carrying rel=noopener', /rel="noopener nofollow"/.test(published));
+    ok('  …with nothing live added', liveResidue(published).length === 0, published.slice(0, 160));
+    ok('  …and on its own line, so it can be centred',
+       /<p><a class="ins-btn"/.test(stored), JSON.stringify(stored));
+  }
+
+  {
+    /* A url the gate refuses must not reach the editor either: the author
+       finds out now rather than on the published page. */
+    const done = answer('Dodgy', 'javascript:alert(1)');
+    await page.evaluate(() => { document.getElementById('insBodyRich').innerHTML = ''; });
+    await page.click('#insBodyRich');
+    await page.click('[data-ins-button]');
+    const stored = await page.evaluate(() => { _insSync(); return document.getElementById('insBody').value; });
+    done();
+    ok('A BUTTON POINTING AT javascript: IS REFUSED IN THE EDITOR',
+       !/ins-btn/.test(stored) && !/javascript/i.test(stored), JSON.stringify(stored));
+  }
+
+  {
+    const done = answer('2', '3');   // 2 data rows, 3 columns
+    await page.evaluate(() => { document.getElementById('insBodyRich').innerHTML = ''; });
+    await page.click('#insBodyRich');
+    await page.click('[data-ins-table]');
+    const stored = await page.evaluate(() => { _insSync(); return document.getElementById('insBody').value; });
+    done();
+
+    ok('A TABLE IS STORED WITH A REAL HEADER ROW',
+       /<table><thead><tr><th>Column 1<\/th><th>Column 2<\/th><th>Column 3<\/th><\/tr><\/thead>/.test(stored),
+       JSON.stringify(stored).slice(0, 220));
+    ok('  …with the rows asked for', (stored.match(/<tr>/g) || []).length === 3,
+       `${(stored.match(/<tr>/g) || []).length} rows including the header`);
+    /* EMPTY CELLS MUST SURVIVE. A cell placeholder trims to nothing, and
+       the normaliser drops empty blocks — dropping one here would shift
+       every cell after it into the wrong column. */
+    ok('  …AND ITS EMPTY CELLS KEPT', (stored.match(/<td>/g) || []).length === 6,
+       `${(stored.match(/<td>/g) || []).length} cells — a dropped empty cell `
+       + 'moves every cell after it one column left');
+
+    const published = renderArticleBody(stored);
+    ok('  …and the whole table SURVIVES the server',
+       /<table><thead>[\s\S]*<\/thead><tbody>[\s\S]*<\/tbody><\/table>/.test(published),
+       JSON.stringify(published).slice(0, 220));
+    ok('  …with the same number of cells it was stored with',
+       (published.match(/<td>/g) || []).length === 6,
+       `${(published.match(/<td>/g) || []).length}`);
+    ok('  …and nothing live added', liveResidue(published).length === 0, published.slice(0, 160));
+
+    /* THE TABLE IS A SIBLING OF THE PARAGRAPH, NOT INSIDE IT. execCommand
+       drops what it is given at the caret, and the caret sits in a
+       paragraph — which stored the table as `<p><table>…</table></p>`.
+       A browser reparsing that closes the paragraph first, so the page
+       still showed a table and the stored markup was something no two
+       parsers need agree on. */
+    ok('  AND IS NOT NESTED INSIDE A PARAGRAPH',
+       !/<p>\s*<table/.test(stored) && !/<p>\s*<table/.test(published),
+       JSON.stringify(stored).slice(0, 200));
   }
 
   /* Two formats at once, which is where a normaliser that rebuilds rather

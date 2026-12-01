@@ -4667,6 +4667,69 @@
 </div>
 
 <!-- Cancel Transaction Modal -->
+<!-- ══════════════════════════════════════════════════════════
+     Preview of a published article.
+
+     The markup inside .ins-preview is rendered BY THE SERVER, through the
+     same gate (services/articleMarkup.js) the public page uses, so this
+     shows what a reader gets rather than what the editor thinks. The
+     styles below mirror the article stylesheet in routes/insights.js —
+     a preview drawn in the console's own fonts and spacing would be
+     honest about the markup and misleading about the page.
+══════════════════════════════════════════════════════════ -->
+<div class="modal-overlay" id="insPreviewModal" onclick="if(event.target===this)Modal.close('insPreviewModal')">
+  <div class="modal modal--lg">
+    <div class="modal__header">
+      <h2 class="modal__title"><i class="fa-solid fa-eye" style="margin-right:8px"></i>Preview &mdash; as it will publish</h2>
+      <button class="modal__close" aria-label="Close" onclick="Modal.close('insPreviewModal')"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal__body">
+      <div style="font-size:0.76rem;color:var(--text-dim);margin-bottom:12px">
+        Rendered by the server, exactly as the live page will. Anything the published page
+        refuses appears here as plain words &mdash; if a link or a cell looks wrong below, it will
+        look that way on the site.
+      </div>
+      <div class="ins-preview">
+        <h1 id="insPreviewTitle"></h1>
+        <p class="lede" id="insPreviewLede"></p>
+        <div id="insPreviewBody"></div>
+      </div>
+    </div>
+    <div class="modal__footer">
+      <button class="btn btn--secondary" onclick="Modal.close('insPreviewModal')">Back to editing</button>
+    </div>
+  </div>
+</div>
+<style>
+  /* Mirrors the article styles served from server/routes/insights.js. */
+  .ins-preview{background:#fff;color:#1a1a1a;border-radius:10px;padding:26px 28px;
+               font-family:Georgia,'Times New Roman',serif;max-width:none}
+  .ins-preview h1{font-size:1.9rem;line-height:1.2;margin:0 0 10px;color:#111}
+  .ins-preview .lede{font-size:1.1rem;line-height:1.6;color:#555;margin:0 0 20px}
+  .ins-preview p{font-size:1.04rem;line-height:1.75;margin:0 0 18px;max-width:62ch}
+  .ins-preview h2{font-size:1.4rem;margin:30px 0 12px;max-width:62ch}
+  .ins-preview h3{font-size:1.15rem;margin:24px 0 10px;max-width:62ch}
+  .ins-preview ul,.ins-preview ol{margin:0 0 18px;padding-left:1.35em;max-width:62ch}
+  .ins-preview li{line-height:1.75;margin:0 0 8px}
+  .ins-preview blockquote{margin:22px 0;padding:4px 0 4px 18px;border-left:3px solid #eda5ff;
+                          color:#555;max-width:62ch}
+  .ins-preview a{color:#9b4dca;text-decoration:underline}
+  .ins-preview .ta-left{text-align:left}
+  .ins-preview .ta-center{text-align:center;margin-left:auto;margin-right:auto}
+  .ins-preview .ta-right{text-align:right;margin-left:auto;margin-right:0}
+  .ins-preview table{display:block;overflow-x:auto;border-collapse:collapse;
+                     width:max-content;min-width:100%;max-width:62ch;
+                     font-size:.98rem;line-height:1.6;margin:0 0 20px}
+  .ins-preview thead th{background:#eee;font-weight:700}
+  .ins-preview th,.ins-preview td{border:1px solid #ddd;padding:9px 12px;
+                                  text-align:left;vertical-align:top}
+  .ins-preview td{font-variant-numeric:tabular-nums}
+  .ins-preview tbody tr:nth-child(even){background:rgba(0,0,0,.025)}
+  .ins-preview a.ins-btn{display:inline-block;margin:6px 0 20px;padding:11px 22px;
+                         border-radius:10px;background:#eda5ff;color:#1a1a1a;
+                         font-weight:700;text-decoration:none;line-height:1.3}
+</style>
+
 <div class="modal-overlay" id="cancelTxnModal" onclick="if(event.target===this)Modal.close('cancelTxnModal')">
   <div class="modal modal--sm">
     <div class="modal__header">
@@ -5525,7 +5588,16 @@
           <button type="button" class="ins-tb__b" data-ins-align="ta-right" title="Align right"><i class="fa-solid fa-align-right"></i></button>
           <span class="ins-tb__sep"></span>
           <button type="button" class="ins-tb__b" data-ins-link="1" title="Add a link"><i class="fa-solid fa-link"></i></button>
+          <!-- A button is a link wearing a class, not a <button>: these pages
+               carry no script, so a real button would do nothing. -->
+          <button type="button" class="ins-tb__b" data-ins-button="1" title="Add a button"><i class="fa-solid fa-square-arrow-up-right"></i></button>
+          <button type="button" class="ins-tb__b" data-ins-table="1" title="Insert a table"><i class="fa-solid fa-table"></i></button>
           <button type="button" class="ins-tb__b" data-ins-clear="1" title="Clear formatting"><i class="fa-solid fa-eraser"></i></button>
+          <span class="ins-tb__sep"></span>
+          <!-- Rendered by the server, through the gate the published page
+               uses, so this shows what a reader gets rather than what the
+               editor thinks it will get. -->
+          <button type="button" class="ins-tb__b" data-ins-preview="1" title="Preview the published article" style="width:auto;padding:0 10px;gap:6px"><i class="fa-solid fa-eye"></i> Preview</button>
         </div>
         <div class="form-input ins-rich" id="insBodyRich" contenteditable="true" spellcheck="true"
              data-placeholder="Write the article. Select text and use the buttons above to make it bold, turn it into a list, or centre it."></div>
@@ -5592,7 +5664,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.3/jspdf.plugin.autotable.min.js"></script>
 <script src="../js/api.js?v=33"></script>
 <script src="../js/investor-documents.js?v=9"></script>
-<script src="js/admin.js?v=247"></script>
+<script src="js/admin.js?v=248"></script>
 <!-- sv-intelligence.js hidden -->
 </body>
 </html>

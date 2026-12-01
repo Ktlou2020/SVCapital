@@ -6565,6 +6565,35 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("60. Announce buttons, tables and preview on insight articles", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-table', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['insights-buttons-tables-preview-2026-12',
+         'Insight articles can carry a button and a table, and you can see the page before you publish it',
+         'The article editor could do headings, bold, lists, alignment and links, and nothing else — '
+         + 'a call to action had to be an ordinary underlined link, and anything tabular had to be '
+         + 'written out as a list. There are now two more buttons on the toolbar. A BUTTON is a link '
+         + 'wearing a button’s clothes: it asks what it should say and where it should go, drops onto '
+         + 'its own line so the alignment buttons can centre it, and only accepts https://, mailto: or '
+         + 'a path starting with / — anything else is refused while you are writing rather than '
+         + 'silently dropped at publish. A TABLE asks how many rows and columns and builds one with a '
+         + 'proper header row; empty cells stay empty, the alignment buttons work inside a cell so a '
+         + 'column of rands lines up on the right, and a wide table scrolls inside the article on a '
+         + 'phone instead of dragging the whole page sideways. Merged cells are deliberately not '
+         + 'offered: two tables beside each other are better than markup the published page cannot '
+         + 'check. And there is now a PREVIEW button. It does not draw the article itself — it sends '
+         + 'the draft to the server and shows you back exactly what the live page will render, in the '
+         + 'live page’s own fonts and spacing. Anything the published page refuses appears in the '
+         + 'preview as plain words, so a broken link or a mangled cell is something you see before a '
+         + 'reader does rather than after.',
+         'Console → Insights → open or create an article → the toolbar above the article box. The '
+         + 'button and table icons sit beside the link icon; Preview is at the right-hand end.']);
+      if (rowCount) console.log('✅ Announced insight buttons, tables and preview.');
+    });
+
     await step("59. Announce that a notice fund's minimum can be changed", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
@@ -6628,10 +6657,20 @@ async function autoSetup() {
       /* The graded answer, which is the half that actually marks somebody
          wrong for knowing how the platform works. */
       const { rowCount: quizzed } = await pool.query(
+        /* THE TITLE CONDITION WAS TOO MUCH. On the first production run
+           this reported "1 module text, 0 quiz": the content rewrite
+           found its row, the quiz rewrite found none. Both WHERE clauses
+           match the original seeded text in a local database, so the row
+           in production is not titled what this expected — an older seed,
+           or a title somebody edited.
+
+           The quiz sentence alone is the honest guard: nothing else in
+           any course contains it, so matching on it cannot touch another
+           module, and a quiz that does not contain it is not the one this
+           was written to correct. */
         `UPDATE course_modules
             SET quiz = $1::jsonb, key_points = $2::jsonb
-          WHERE title = 'KYC, FICA & Client Verification'
-            AND quiz::text LIKE '%clients cannot invest until FICA status is Approved%'`,
+          WHERE quiz::text LIKE '%clients cannot invest until FICA status is Approved%'`,
         [JSON.stringify([
           { question: 'What proof of address document is acceptable for FICA verification?',
             options: ['A handwritten letter from the client',

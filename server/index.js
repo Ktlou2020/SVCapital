@@ -239,6 +239,10 @@ app.use('/api/payments',    require('./routes/payments'));
 /* Before the routers mounted on /api/admin as a whole, so none of their
    blanket checks answers for this one. */
 app.use('/api/admin/notice-funds', require('./routes/noticeFundAdmin'));
+/* Preview only. Articles are still saved through /api/tables/insights; this
+   renders a draft body through the same gate the public page uses, so an
+   author sees what a reader will get rather than what the editor thinks. */
+app.use('/api/admin/insights', require('./routes/insightsAdmin'));
 app.use('/api/admin/aml',   require('./routes/aml'));
 app.use('/api/admin',       require('./routes/broadcast'));
 app.use('/api/admin',       require('./routes/bankVerify'));
