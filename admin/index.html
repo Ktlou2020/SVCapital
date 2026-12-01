@@ -4481,7 +4481,7 @@
              what had clients asking whether a target return and a benchmark
              were two numbers. -->
         <div class="form-group"><label class="form-label">Target Return (e.g. 0.1483)</label><input type="number" class="form-input" id="newPoolRate" placeholder="0.1483" step="0.0001" />
-          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">What this pool aims to return, as a decimal. Clients see it as the pool&rsquo;s target return.</div></div>
+          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">What we anticipate this pool will return, as a decimal. Clients see it as the pool&rsquo;s target return. It is not the benchmark &mdash; that is the product&rsquo;s, and it is the hurdle the 80/20 performance split is measured from.</div></div>
         <div class="form-group"><label class="form-label">Partner Name</label><input type="text" class="form-input" id="newPoolPartner" placeholder="Beefcor" oninput="_autoPoolName()" /></div>
       </div>
       <div class="form-row form-row--3">
@@ -4545,7 +4545,7 @@
       </div>
       <div class="form-row form-row--2">
         <div class="form-group"><label class="form-label">Benchmark Rate (e.g. 0.13)</label><input type="number" class="form-input" id="prodBenchmark" step="0.0001" placeholder="0.13" />
-          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">The hurdle a performance fee is charged above &mdash; not the same as a pool&rsquo;s target return.</div></div>
+          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">The hurdle for the performance-fee split: anything a pool returns <strong>above</strong> this is split 80% to the client and 20% to SV Capital. Not the same as a pool&rsquo;s target return, which is what we anticipate it will earn.</div></div>
         <div class="form-group"><label class="form-label">Performance Fee (e.g. 0.20 = 20%)</label><input type="number" class="form-input" id="prodPerfFee" step="0.0001" placeholder="0.20" /></div>
       </div>
       <div class="form-row form-row--2">
@@ -4967,7 +4967,7 @@
       </div>
       <div class="form-row form-row--2">
         <div class="form-group"><label class="form-label">Target Return (e.g. 0.1483)</label><input type="number" class="form-input" id="editPoolRate" step="0.0001" />
-          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">What this pool aims to return, as a decimal. Clients see it as the pool&rsquo;s target return; &ldquo;Actual Rate&rdquo; beside it is what it achieved.</div></div>
+          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">What we anticipate this pool will return, as a decimal; &ldquo;Actual Rate&rdquo; beside it is what it actually delivered. Neither is the benchmark &mdash; that is the product&rsquo;s, and it is the hurdle the 80/20 performance split is measured from.</div></div>
         <div class="form-group"><label class="form-label">Actual Rate (achieved)</label><input type="number" class="form-input" id="editPoolActualRate" step="0.0001" placeholder="0 if still active" /></div>
       </div>
       <div class="form-row form-row--2">

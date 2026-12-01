@@ -211,9 +211,22 @@ console.log('\nand the console labels the two rates as the two things they are')
      /Benchmark Rate/.test(pLabel),
      'it is the performance-fee hurdle, a different number from a pool\u2019s '
      + 'target return, and renaming it would make two things one word again');
+  /* WHAT THE BENCHMARK IS FOR, in the words the business uses: anything
+     a pool returns above it is split 80% to the client and 20% to SV
+     Capital. The hurdle is read from products.benchmark_rate by the
+     agreement (routes/agreements.js joins it beside performance_fee_pct),
+     NOT from the pool's own rate — which is why the pool field could be
+     renamed without touching a fee. */
   ok('  and says what it is for',
-     /performance fee is charged above/.test(html),
-     'the distinction is the whole point of keeping two names');
+     /80% to the client and 20% to SV Capital/.test(html),
+     'a hurdle with no consequence written beside it is a number staff '
+     + 'guess at');
+  ok('AND THE FEE STILL READS THE PRODUCT\u2019S BENCHMARK, NOT THE POOL\u2019S RATE',
+     /pr\.performance_fee_pct, pr\.benchmark_rate/.test(
+       fs.readFileSync(path.join(ROOT, 'server', 'routes', 'agreements.js'), 'utf8')),
+     'if the split were ever computed from investment_pools.annual_rate, '
+     + 'renaming that field to Target Return would have been a lie about '
+     + 'what it does');
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
