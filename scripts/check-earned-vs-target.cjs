@@ -182,5 +182,39 @@ console.log('\nbut the pool keeps its target return — that is where it belongs
      /target \$\{\(p\.benchmark_rate \* 100\)/.test(core));
 }
 
+/* ── And the console asks for it under the name the client reads ───── */
+console.log('\nand the console labels the two rates as the two things they are');
+{
+  const html = fs.readFileSync(path.join(ROOT, 'admin', 'index.html'), 'utf8');
+
+  /* A POOL'S RATE AND A PRODUCT'S BENCHMARK ARE NOT THE SAME NUMBER.
+     The pool's annual_rate is what the marketplace card prints as the
+     target return. The product's benchmark_rate is the hurdle a
+     performance fee is charged above. Both fields said "Benchmark Rate",
+     which is how an operator came to ask where the target return was
+     entered — the field was in front of them under the other name. */
+  for (const id of ['newPoolRate', 'editPoolRate']) {
+    const at = html.indexOf(`id="${id}"`);
+    ok(`${id} is on the form`, at > 0);
+    const label = html.slice(Math.max(0, at - 320), at);
+    ok(`  and is labelled Target Return`, /Target Return/.test(label),
+       'the field writes investment_pools.annual_rate, which the client '
+       + 'card prints as the target return: ' + label.slice(-120));
+    ok(`  and no longer says Benchmark`, !/Benchmark Rate/.test(label),
+       label.slice(-120));
+  }
+
+  const pAt = html.indexOf('id="prodBenchmark"');
+  ok('the product rate is still on the form', pAt > 0);
+  const pLabel = html.slice(Math.max(0, pAt - 320), pAt);
+  ok('AND THE PRODUCT ONE IS STILL CALLED A BENCHMARK',
+     /Benchmark Rate/.test(pLabel),
+     'it is the performance-fee hurdle, a different number from a pool\u2019s '
+     + 'target return, and renaming it would make two things one word again');
+  ok('  and says what it is for',
+     /performance fee is charged above/.test(html),
+     'the distinction is the whole point of keeping two names');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

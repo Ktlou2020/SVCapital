@@ -6565,6 +6565,29 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("61. Announce one name for the target return", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','everyone','fa-bullseye', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['target-return-one-name-2026-12',
+         'A pool’s target return is called a target return everywhere now',
+         'Clients were reading “Target Return” and “Benchmark” as two different numbers, and so were '
+         + 'we: the console asked for a pool’s rate under the label “Benchmark Rate”, while the '
+         + 'marketplace card printed the same figure to the client as a benchmark and the pool '
+         + 'listing called it a target. It is one number — what the pool aims to return — and it is '
+         + 'now called the target return on the pool card, in the new-pool notification, on the '
+         + 'marketplace card, and on the form where staff enter it. Nothing about the figure itself '
+         + 'has changed. THE PRODUCT’S “BENCHMARK RATE” IS DELIBERATELY STILL CALLED THAT: it is a '
+         + 'different number, the hurdle a performance fee is charged above, and each field now says '
+         + 'which it is. The public site’s fee wording is untouched for the same reason — “20% above '
+         + 'benchmark” is a contractual term, not a pool’s target.',
+         'Console → Investment Pools → create or edit a pool → “Target Return”. The product hurdle is '
+         + 'Console → Products → “Benchmark Rate”.']);
+      if (rowCount) console.log('✅ Announced the target-return naming.');
+    });
+
     await step("60. Announce buttons, tables and preview on insight articles", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
