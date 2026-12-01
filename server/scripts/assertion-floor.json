@@ -1,6 +1,6 @@
 {
   "note": "What each check asserted when this was last written. run-checks refuses a check that asserts fewer. Raise it with node server/scripts/run-checks.cjs --update-floor",
-  "total": 12304,
+  "total": 12329,
   "checks": {
     "check-apply-android.cjs": 20,
     "check-shared-api.cjs": 22,
@@ -22,7 +22,7 @@
     "check-dashboard-loads.cjs": 29,
     "check-document-letterhead.cjs": 36,
     "check-document-ordering.cjs": 18,
-    "check-earned-vs-target.cjs": 28,
+    "check-earned-vs-target.cjs": 29,
     "check-eft-confirm-dialog.cjs": 15,
     "check-eif-payout-only.cjs": 107,
     "check-factsheet-list.cjs": 34,
@@ -182,6 +182,7 @@
     "check-maturity-pool-handover.cjs": 17,
     "check-maturity-preflight.cjs": 42,
     "check-maturity-report-refresh.cjs": 18,
+    "check-maturity-return-pending.cjs": 21,
     "check-mobile-config.cjs": 36,
     "check-money-format.cjs": 11,
     "check-nationality.cjs": 57,
@@ -197,7 +198,7 @@
     "check-pe-monitor.cjs": 187,
     "check-persona-playbook.cjs": 52,
     "check-platform-fee.cjs": 28,
-    "check-pool-closes-at-maturity.cjs": 11,
+    "check-pool-closes-at-maturity.cjs": 14,
     "check-pool-cycle-trigger.cjs": 61,
     "check-pool-lapsed-sweep.cjs": 20,
     "check-pool-maturity-report.cjs": 69,
