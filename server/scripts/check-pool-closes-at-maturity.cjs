@@ -163,6 +163,51 @@ const INVESTOR = 'INV-POOLCLOSE-1';
          + 'rewriting a pool somebody has already settled');
     }
 
+    /* ── A POOL THE CONSTRAINT WILL NOT LET US UPDATE ───────────────
+       investment_pools_window_ck (end_date > start_date) was added NOT
+       VALID, so a legacy pool that closes before it opens still sits in
+       the table — and Postgres re-checks it the moment it is UPDATED.
+       One of those inside the sweep's batch failed the WHOLE statement
+       on the first production run, so nothing at all was closed:
+
+         boot catch-up failed: new row for relation "investment_pools"
+         violates check constraint "investment_pools_window_ck"
+
+       which is the same shape as the bug this function fixes. */
+    console.log('\nand one bad row does not stop every other pool closing');
+    {
+      /* Inserted past the constraint the way the legacy rows got there:
+         the check is NOT VALID, so it is only applied on write — this
+         one is written with good dates and then moved by a statement
+         that disables the trigger-level check for the session. */
+      await db.query(`ALTER TABLE investment_pools DROP CONSTRAINT IF EXISTS investment_pools_window_ck`);
+      await db.query(
+        `INSERT INTO investment_pools (id, name, product_type, status, min_investment,
+                                       start_date, end_date, created_at)
+         VALUES ($1,'Backwards window','shortterm','active',1000,
+                 CURRENT_DATE - INTERVAL '1 day', CURRENT_DATE - INTERVAL '5 days', NOW())`,
+        [P('H')]);
+      await db.query(`ALTER TABLE investment_pools
+                        ADD CONSTRAINT investment_pools_window_ck
+                        CHECK (start_date IS NULL OR end_date IS NULL OR end_date > start_date)
+                        NOT VALID`);
+
+      /* And an ordinary stranded pool beside it, which must still close. */
+      await mkPool(P('J'), 'active', -4);
+      await mkInv(I('J1'), P('J'), 'matured', true);
+
+      let threw = null;
+      try { await CRON_MOD.closeMaturedPools(); } catch (e) { threw = e.message; }
+      ok('THE SWEEP DOES NOT THROW ON A POOL THAT CLOSES BEFORE IT OPENS',
+         threw === null,
+         `${threw} — one row the constraint refuses failed the whole batch, `
+         + 'so not a single pool was closed');
+      ok('  and the pool beside it still closes',
+         (await statusOf(P('J'))) === 'matured', await statusOf(P('J')));
+      ok('  while the bad row is left for a person to correct',
+         (await statusOf(P('H'))) === 'active', await statusOf(P('H')));
+    }
+
     /* ── THE BOOT CATCH-UP, WHICH THE FIRST FIX MISSED ──────────────
        runMaturityCatchUp counts overdue ACTIVE investments and returns
        early when there are none:

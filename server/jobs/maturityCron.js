@@ -395,12 +395,43 @@ async function runMaturityProcessing(opts = {}) {
    what held the reported pool open.
    ──────────────────────────────────────────────────────────── */
 async function closeMaturedPools() {
+  /* ── A ROW THAT CANNOT BE UPDATED MUST NOT STOP THE REST ───────────
+     investment_pools_window_ck (end_date > start_date) was added NOT
+     VALID, so legacy rows that close before they open were allowed to
+     stay — but Postgres re-checks a row whenever it is UPDATED. One such
+     pool inside this statement therefore failed the WHOLE batch, and the
+     first production run reported:
+
+       [maturity] boot catch-up failed: new row for relation
+       "investment_pools" violates check constraint
+       "investment_pools_window_ck"
+
+     Nothing was closed. That is the same shape as the bug this function
+     exists to fix — one unfixable row holding up every other pool — so
+     they are excluded here and REPORTED, rather than left to break the
+     sweep in silence. Their dates have to be corrected by hand before
+     they can be closed; setup.js warns about them at boot for the same
+     reason. */
+  const stuck = await pool.query(`
+    SELECT id, name, start_date, end_date FROM investment_pools
+     WHERE end_date IS NOT NULL AND end_date <= NOW()
+       AND status IN ('open','filling','active','waitlist')
+       AND start_date IS NOT NULL AND end_date <= start_date`);
+  if (stuck.rowCount) {
+    console.warn(`[maturity] ${stuck.rowCount} pool(s) past their end date CANNOT be closed: `
+      + 'they close before they open, which the database refuses to update. '
+      + 'Correct the dates in the console: '
+      + stuck.rows.map(r => `${r.name || r.id}`).join(', '));
+  }
+
   const swept = await pool.query(`
     UPDATE investment_pools p
        SET status = 'matured', updated_at = NOW()
      WHERE p.end_date IS NOT NULL
        AND p.end_date <= NOW()
        AND p.status IN ('open','filling','active','waitlist')
+       /* Skip the rows the constraint would refuse — see above. */
+       AND (p.start_date IS NULL OR p.end_date > p.start_date)
        AND NOT EXISTS (
          SELECT 1 FROM investments
           WHERE pool_id = p.id
