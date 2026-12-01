@@ -1221,7 +1221,7 @@ async function renderProductDetailView(type) {
 
           <div class="mpc2-metrics" style="margin-bottom:16px">
             <div class="mpc2-metric">
-              <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${color},${color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${avg != null ? (avg * 100).toFixed(2) + '%' : (product.benchmark_rate ? (parseFloat(product.benchmark_rate) * 100).toFixed(1) + '%' : (open[0] ? (parseFloat(open[0].annual_rate) * 100).toFixed(1) + '%' : '—'))}</div>
+              <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${color},${color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${_mpcHeadlineRate(product, open, avg)}</div>
               <div class="mpc2-metric__lbl">${returnLbl}</div>
             </div>
             <div class="mpc2-metric-sep"></div>
@@ -1286,6 +1286,27 @@ async function renderProductDetailView(type) {
 // Compound-growth projection of R10,000 over the term
 let _prodGrowthChart = null;
 
+
+/* The headline figure on a product tile, and which number it is.
+
+   THE POOL'S OWN TARGET COMES FIRST, under a label that says TARGET.
+   This read the product's benchmark_rate before the pool's annual_rate,
+   so a Solar pool whose target return was set to 15% went on showing
+   12% — the product's benchmark, which is a different number: the
+   hurdle the 80/20 performance split is measured from, not what the
+   pool aims to return.
+
+   The achieved average still wins over both, because when there is one
+   the label changes to AVG and it is no longer a target. Kept in step
+   with the same order in js/portal-core.js by check-earned-vs-target. */
+function _mpcHeadlineRate(product, open, avg) {
+  if (avg != null) return (avg * 100).toFixed(2) + '%';
+  const poolRate = open && open[0] ? parseFloat(open[0].annual_rate) : NaN;
+  if (Number.isFinite(poolRate) && poolRate > 0) return (poolRate * 100).toFixed(1) + '%';
+  const bench = parseFloat(product.benchmark_rate);
+  if (Number.isFinite(bench) && bench > 0) return (bench * 100).toFixed(1) + '%';
+  return '—';
+}
 
 // ── Track record: matured pools' achieved return vs benchmark ──
 let _trackRecordCache = null;

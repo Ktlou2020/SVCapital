@@ -4087,8 +4087,20 @@ function _svProductCard(p, open, opts) {
        the average calculated for the product, per annum. */
     const avg = p.avg_annual_rate > 0 ? parseFloat(p.avg_annual_rate)
       : (p.avg_actual_rate > 0 ? parseFloat(p.avg_actual_rate) : null);
-    const poolRate = open[0] ? parseFloat(open[0].annual_rate) : null;
-    const rateLabel = avg != null ? `${(avg * 100).toFixed(2)}%` : (p.benchmark_rate ? `${(parseFloat(p.benchmark_rate) * 100).toFixed(1)}%` : (poolRate != null ? `${(poolRate * 100).toFixed(1)}%` : '—'));
+    /* THE POOL'S OWN TARGET COMES FIRST, under a label that says TARGET.
+       This read the product's benchmark_rate before the pool's
+       annual_rate, so a Solar pool whose target return was set to 15%
+       went on showing 12% — the product's benchmark, which is a
+       different number: the hurdle the 80/20 performance split is
+       measured from, not what the pool aims to return.
+
+       The achieved average still wins over both, because when there is
+       one the label changes to AVG and it is no longer a target. */
+    const poolRate = open[0] && parseFloat(open[0].annual_rate) > 0
+      ? parseFloat(open[0].annual_rate) : null;
+    const rateLabel = avg != null ? `${(avg * 100).toFixed(2)}%`
+      : poolRate != null ? `${(poolRate * 100).toFixed(1)}%`
+      : (p.benchmark_rate ? `${(parseFloat(p.benchmark_rate) * 100).toFixed(1)}%` : '—');
     const termMonths = p.term_months || (open[0] && open[0].term_months) || null;
     const rateSub = _rateSubLabel(p, avg != null, termMonths);
     const eif = _isEifProduct(p);

@@ -249,5 +249,42 @@ console.log('\nand the console labels the two rates as the two things they are')
      + 'what it does');
 }
 
+/* ── The headline figure under a TARGET label ──────────────────────── */
+console.log('\nand a TARGET label shows the pool\u2019s target, not the product\u2019s hurdle');
+{
+  const core   = fs.readFileSync(path.join(ROOT, 'js', 'portal-core.js'), 'utf8');
+  const portal = fs.readFileSync(path.join(ROOT, 'portal', 'js', 'portal.js'), 'utf8');
+
+  /* REPORTED: a Solar pool whose target return was set to 15% went on
+     showing 12.0% on the product page — the PRODUCT's benchmark_rate,
+     which is the 80/20 hurdle, under a label reading TARGET RETURN P.A.
+     Both tiles read benchmark_rate before the pool's annual_rate. */
+  const coreAt = core.indexOf('const rateLabel = avg != null');
+  ok('the marketplace tile\u2019s rate is findable', coreAt > 0,
+     'the assertion below would read nothing while passing');
+  const coreExpr = core.slice(coreAt, coreAt + 320);
+  ok('THE MARKETPLACE TILE PREFERS THE POOL\u2019S TARGET',
+     coreExpr.indexOf('poolRate') < coreExpr.indexOf('benchmark_rate'),
+     'benchmark_rate first means a pool\u2019s own target never shows: '
+     + coreExpr.slice(0, 200));
+
+  ok('the product page works it out in one place',
+     /function _mpcHeadlineRate\(product, open, avg\)/.test(portal));
+  const pAt = portal.indexOf('function _mpcHeadlineRate(product, open, avg)');
+  const pBody = portal.slice(pAt, pAt + 560);
+  ok('AND IT PREFERS THE POOL\u2019S TARGET TOO',
+     pBody.indexOf('annual_rate') < pBody.indexOf('benchmark_rate'),
+     'the two tiles disagreeing is how one page showed 12% and the form '
+     + 'said 15%: ' + pBody.slice(0, 200));
+  ok('  with the achieved average still ahead of both',
+     /if \(avg != null\)/.test(pBody),
+     'when there is an average the label changes to AVG and the figure is '
+     + 'no longer a target');
+  ok('  and a zero pool rate falling through to the benchmark',
+     /Number\.isFinite\(poolRate\) && poolRate > 0/.test(pBody),
+     'a pool with no rate set must not print 0.0% over a product that has '
+     + 'a real figure');
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
