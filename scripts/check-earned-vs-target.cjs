@@ -159,12 +159,25 @@ console.log('\nno benchmark appears against money already held');
   ok('no total falls back from an actual return to a benchmark', bad.length === 0, bad.join('\n      '));
 }
 
-console.log('\nbut the pool keeps its benchmark — that is where it belongs');
+console.log('\nbut the pool keeps its target return — that is where it belongs');
 {
   const core = fs.readFileSync(path.join(ROOT, 'js', 'portal-core.js'), 'utf8');
-  ok('the marketplace pool card still shows the benchmark rate',
-     /Utils\.pct\(pool\.annual_rate\)\} benchmark/.test(core),
+  /* REWRITTEN, NOT RELAXED. This asserted the card printed the word
+     "benchmark", which was true and is no longer: a client reported
+     reading "Target Return" and "Benchmark" as two different things, and
+     the four places they SEE it now say target return. The assertion
+     below two lines already said "target" for the listing, which is the
+     inconsistency they ran into.
+
+     What this was protecting has not changed — a client must be able to
+     see what a pool aims at before investing — so the behaviour is still
+     asserted, against the word the screen now uses. */
+  ok('the marketplace pool card still shows the rate the pool aims at',
+     /Utils\.pct\(pool\.annual_rate\)\} target return/.test(core),
      'a client must be able to see what a pool aims at before investing');
+  ok('and calls it a target return, not a benchmark',
+     !/Utils\.pct\(pool\.annual_rate\)\} benchmark/.test(core),
+     'two words for one thing is what the client reported');
   ok('the pool listing still shows its target rate',
      /target \$\{\(p\.benchmark_rate \* 100\)/.test(core));
 }
