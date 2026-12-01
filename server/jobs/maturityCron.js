@@ -424,6 +424,33 @@ async function closeMaturedPools() {
       + stuck.rows.map(r => `${r.name || r.id}`).join(', '));
   }
 
+  /* ── AND WHY THE REST ARE STILL OPEN ──────────────────────────────
+     A pool past its date that does not close leaves no trace, so the
+     only way to find out what is holding it is to read the table by
+     hand. The first report of this — a pool showing ACTIVE the morning
+     after its maturity date — cost a round of guessing that landed on
+     the wrong cause: the figures in the night's log happened to match
+     the pool's investor count, which made it look processed when it was
+     not. The job now names the outstanding work instead. */
+  const held = await pool.query(`
+    SELECT p.id, p.name, COUNT(i.id)::int AS waiting,
+           MIN(i.end_date)::text AS earliest, MAX(i.end_date)::text AS latest
+      FROM investment_pools p
+      JOIN investments i ON i.pool_id = p.id
+                        AND i.status = 'active'
+                        AND i.maturity_processed_at IS NULL
+     WHERE p.end_date IS NOT NULL
+       AND p.end_date <= NOW()
+       AND p.status IN ('open','filling','active','waitlist')
+     GROUP BY p.id, p.name
+     ORDER BY COUNT(i.id) DESC
+     LIMIT 20`);
+  for (const h of held.rows) {
+    console.log(`[maturity] ${h.name || h.id} stays open: ${h.waiting} investment(s) `
+      + `still active and unprocessed (maturing ${h.earliest}`
+      + `${h.latest !== h.earliest ? ` to ${h.latest}` : ''})`);
+  }
+
   const swept = await pool.query(`
     UPDATE investment_pools p
        SET status = 'matured', updated_at = NOW()

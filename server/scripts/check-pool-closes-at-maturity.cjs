@@ -141,6 +141,26 @@ const INVESTOR = 'INV-POOLCLOSE-1';
          + 'a sweep it stays open for ever');
     }
 
+    console.log('\nand it says what is holding the others open');
+    {
+      /* Pool B is past its date and held by one active unprocessed
+         investment. Nothing used to say so, which is how the first
+         report of this cost a round of guessing. */
+      const lines = [];
+      const realLog = console.log;
+      console.log = (...a) => { lines.push(a.join(' ')); };
+      try { await CRON_MOD.closeMaturedPools(); } finally { console.log = realLog; }
+      const held = lines.filter(l => /stays open/.test(l));
+      ok('A POOL HELD OPEN BY OUTSTANDING WORK IS NAMED',
+         held.some(l => /Close check POOL-CLOSE-CHK-B/.test(l)),
+         JSON.stringify(held));
+      ok('  with how many investments are holding it',
+         held.some(l => /1 investment\(s\) still active and unprocessed/.test(l)),
+         JSON.stringify(held));
+      ok('  and when they mature, so it can be acted on',
+         held.some(l => /maturing \d{4}-\d{2}-\d{2}/.test(l)), JSON.stringify(held));
+    }
+
     console.log('\nbut one that still owes somebody money does not');
     {
       ok('A POOL WITH AN ACTIVE INVESTMENT STILL TO PROCESS STAYS OPEN',
