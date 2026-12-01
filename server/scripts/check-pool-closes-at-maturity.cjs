@@ -110,6 +110,19 @@ const INVESTOR = 'INV-POOLCLOSE-1';
     await mkPool(P('D'), 'active', -5);
     await mkInv(I('D1'), P('D'), 'matured', true);
 
+    /* NO ACTIVE WORK AND A FUTURE END DATE. Pool C is protected by its
+       unprocessed investment, so it says nothing about the date: with the
+       date test removed it would still be held back. This one is held
+       back by the date alone. */
+    await mkPool(P('E'), 'open', +30);
+    await mkInv(I('E1'), P('E'), 'matured', true);
+
+    /* ALREADY CLOSED, AND PAST ITS DATE. A pool somebody closed by hand,
+       or one already paid out, must not be dragged back to 'matured' by
+       a sweep that looks only at the date. */
+    await mkPool(P('F'), 'closed', -5);
+    await mkInv(I('F1'), P('F'), 'matured', true);
+
     const { runMaturityProcessing } = require(path.join(ROOT, 'server/jobs/maturityCron.js'));
     await runMaturityProcessing();
 
@@ -138,6 +151,37 @@ const INVESTOR = 'INV-POOLCLOSE-1';
 
       ok('and a pool whose end date has not arrived is left alone',
          (await statusOf(P('C'))) === 'open', await statusOf(P('C')));
+
+      ok('NOR ONE WITH NO WORK LEFT BUT A DATE STILL AHEAD OF IT',
+         (await statusOf(P('E'))) === 'open',
+         `${await statusOf(P('E'))} — nothing to process is not the same as `
+         + 'finished: a pool still raising has no active investments either');
+
+      ok('AND A POOL ALREADY CLOSED IS NOT REOPENED AS MATURED',
+         (await statusOf(P('F'))) === 'closed',
+         `${await statusOf(P('F'))} — the status list is what stops a sweep `
+         + 'rewriting a pool somebody has already settled');
+    }
+
+    /* ── The in-transaction guard, asserted in the source ────────────
+       The sweep above closes any ended pool with no active work left, so
+       it also closes the pool the per-investment guard would have closed
+       — which makes that guard's correctness invisible from the outside.
+       It is still worth having: it closes the pool in the SAME
+       transaction as the final payout rather than at the end of the run.
+       So it is checked where it can be seen. */
+    console.log('\nand the in-transaction close counts the same work the loop does');
+    {
+      const CRON = require('fs').readFileSync(
+        path.join(ROOT, 'server/jobs/maturityCron.js'), 'utf8');
+      const guards = CRON.match(/SELECT 1 FROM investments[\s\S]{0,200}?maturity_processed_at IS NULL/g) || [];
+      ok('both guards are findable', guards.length === 2, `${guards.length} found`);
+      ok('AND BOTH COUNT ONLY ACTIVE INVESTMENTS',
+         guards.length === 2 && guards.every(g => /status = 'active'/.test(g)),
+         'the loop processes status=\'active\' alone, so a guard that counts '
+         + 'a cancelled investment is waiting for work that will never happen '
+         + '\u2014 which is how the reported pool stayed open: '
+         + guards.filter(g => !/status = 'active'/.test(g)).join(' // '));
     }
 
     console.log('\nand the close is recorded, not just applied');
