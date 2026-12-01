@@ -217,10 +217,30 @@ console.log('\nand the console labels the two rates as the two things they are')
      agreement (routes/agreements.js joins it beside performance_fee_pct),
      NOT from the pool's own rate — which is why the pool field could be
      renamed without touching a fee. */
-  ok('  and says what it is for',
-     /80% to the client and 20% to SV Capital/.test(html),
-     'a hurdle with no consequence written beside it is a number staff '
-     + 'guess at');
+  /* READ FROM THE PRODUCT, NOT WRITTEN OUT. The hint said "80% to the
+     client and 20% to SV Capital", which is the common case and wrong
+     for the products seeded with performance_fee_pct = 0 — and silently
+     wrong for any set to another figure. It is computed now, so the
+     assertion is on the computation. */
+  ok('  and the split is not hardcoded in the markup',
+     !/80% to the client and 20% to SV Capital/.test(html),
+     'a fixed 80/20 is already wrong for a product that charges no '
+     + 'performance fee');
+  const adminJs = fs.readFileSync(path.join(ROOT, 'admin', 'js', 'admin.js'), 'utf8');
+  ok('  and is worked out from this product\u2019s performance fee',
+     /function _prodSplitHint\(\)/.test(adminJs)
+     && /prodPerfFee/.test(adminJs.slice(adminJs.indexOf('function _prodSplitHint()'),
+                                         adminJs.indexOf('function _prodSplitHint()') + 900)),
+     'the figure has to come from performance_fee_pct or it goes stale '
+     + 'the first time somebody changes it');
+  ok('  with a fee of zero reported as no split rather than 100/0',
+     /charges no performance fee, so nothing is taken above it/.test(adminJs),
+     'zero is not a 100/0 split, it is no split \u2014 saying 100% to the '
+     + 'client implies a mechanism that is not running');
+  ok('  and it is refreshed when the fee is edited',
+     /e\.target\.id === 'prodPerfFee'/.test(adminJs),
+     'a hint that only loads with the record is wrong as soon as somebody '
+     + 'types in the box above it');
   ok('AND THE FEE STILL READS THE PRODUCT\u2019S BENCHMARK, NOT THE POOL\u2019S RATE',
      /pr\.performance_fee_pct, pr\.benchmark_rate/.test(
        fs.readFileSync(path.join(ROOT, 'server', 'routes', 'agreements.js'), 'utf8')),

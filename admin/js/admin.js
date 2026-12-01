@@ -542,6 +542,36 @@ function navigate(view, btnEl) {
   closeSidebar();
 }
 
+/* What this product's benchmark actually does, in its own numbers.
+
+   The hint used to say "80% to the client and 20% to SV Capital", which
+   is the common case and wrong for the products seeded with no
+   performance fee at all — and silently wrong for any that is ever set
+   to something else. performance_fee_pct is stored as a decimal (0.20 =
+   20%), and the client's share is the remainder.
+
+   A fee of zero is not a 100/0 split, it is no split: nothing is taken
+   above the benchmark and saying "100% to the client" would imply a
+   mechanism that is not running. */
+function _prodSplitHint() {
+  const el = document.getElementById('prodSplitHint');
+  if (!el) return;
+  const raw = (document.getElementById('prodPerfFee') || {}).value;
+  const fee = parseFloat(raw);
+  if (!Number.isFinite(fee) || fee <= 0) {
+    el.textContent = 'The hurdle for the performance-fee split. This product '
+      + 'charges no performance fee, so nothing is taken above it.';
+    return;
+  }
+  const svc = Math.round(fee * 1000) / 10;          // 0.2 → 20
+  const client = Math.round((100 - svc) * 10) / 10;
+  el.textContent = `The hurdle for the performance-fee split: anything a pool `
+    + `returns above this is split ${client}% to the client and ${svc}% to SV Capital.`;
+}
+document.addEventListener('input', e => {
+  if (e.target && e.target.id === 'prodPerfFee') _prodSplitHint();
+});
+
 /* ─── Mobile Sidebar ─── */
 function toggleSidebar() {
   const sidebar = document.getElementById('sidebar');
@@ -7392,6 +7422,7 @@ function editProduct(id) {
   document.getElementById('prodSort').value        = p.sort_order || 0;
   document.getElementById('prodBenchmark').value   = p.benchmark_rate || '';
   document.getElementById('prodPerfFee').value     = p.performance_fee_pct || '';
+  _prodSplitHint();
   document.getElementById('prodPartner').value     = p.partner_name || '';
   document.getElementById('prodSector').value      = p.sector || '';
   /* Postgres BOOLEAN comes back as true/false through the JSON API, but a

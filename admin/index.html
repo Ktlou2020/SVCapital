@@ -4545,7 +4545,11 @@
       </div>
       <div class="form-row form-row--2">
         <div class="form-group"><label class="form-label">Benchmark Rate (e.g. 0.13)</label><input type="number" class="form-input" id="prodBenchmark" step="0.0001" placeholder="0.13" />
-          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">The hurdle for the performance-fee split: anything a pool returns <strong>above</strong> this is split 80% to the client and 20% to SV Capital. Not the same as a pool&rsquo;s target return, which is what we anticipate it will earn.</div></div>
+          <!-- The split is read from THIS product's performance fee, not written
+               out here: products are seeded with 0, 0.20 and other values, so a
+               hardcoded "80/20" is already wrong for some of them. _prodSplitHint
+               fills it in and keeps it in step as the fee is typed. -->
+          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px"><span id="prodSplitHint">The hurdle for the performance-fee split.</span> Not the same as a pool&rsquo;s target return, which is what we anticipate it will earn.</div></div>
         <div class="form-group"><label class="form-label">Performance Fee (e.g. 0.20 = 20%)</label><input type="number" class="form-input" id="prodPerfFee" step="0.0001" placeholder="0.20" /></div>
       </div>
       <div class="form-row form-row--2">
