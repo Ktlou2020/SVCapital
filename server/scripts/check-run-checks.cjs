@@ -106,7 +106,22 @@ const scratchDbs = async () => (await admin.query(
       const before = new Set(await scratchDbs());
       run(['--filter', 'maturity']);
       const after = await scratchDbs();
-      const added = after.filter(d => !before.has(d));
+      /* OWNED BY A PROCESS THAT HAS GONE, which is the same rule the
+         runner's own sweep applies.
+
+         The delta alone attributes every database that appeared during
+         the window to the inner run — including one an unrelated check
+         of the OUTER suite created while this was waiting. That made
+         the assertion fail on timing rather than on cleanup, and it
+         turned up the first time the inner filter grew long enough to
+         widen the window. A database whose pid is still alive belongs
+         to work in flight; only a dead one has been abandoned. */
+      const added = after.filter(d => !before.has(d)).filter(d => {
+        const m = d.match(/^(?:svc_)?chk_[a-z0-9_]+_(\d+)_[a-z0-9]+$/);
+        if (!m) return true;                       // unrecognised: report it
+        try { process.kill(Number(m[1]), 0); return false; }  // alive, not ours
+        catch (err) { return err.code !== 'EPERM'; }          // EPERM: alive too
+      });
 
       ok('no scratch database survives the run it belongs to',
          added.length === 0,
