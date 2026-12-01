@@ -92,6 +92,55 @@ console.log('\nnothing an article body contains reaches the page as live markup'
 }
 
 /* ── The links that should work ──────────────────────────────────────── */
+/* ── The new constructs, at the gate ──────────────────────────────────
+   The toolbar cases further down drive a button and a table with VALID
+   input, which is the happy path and says nothing about what the gate
+   refuses. These are the refusals. */
+console.log('\nand a button is a link, held to a link\u2019s rules');
+{
+  const bad = renderArticleBody('<a class="ins-btn" href="javascript:alert(1)">Press</a>');
+  ok('A BUTTON POINTING AT javascript: IS NOT RENDERED AS A LINK',
+     !/<a/.test(bad) && /Press/.test(bad), JSON.stringify(bad));
+  ok('  and leaves no close tag for an element it never opened',
+     !/<\/a>/.test(bad), JSON.stringify(bad));
+  ok('  and nothing live survives it', liveResidue(bad).length === 0, bad);
+
+  const other = renderArticleBody('<a class="sneaky" href="https://ok.test">Press</a>');
+  ok('AND A CLASS THAT IS NOT THE BUTTON CLASS IS NOT HONOURED',
+     !/<a/.test(other), JSON.stringify(other) + ' \u2014 one fixed class, or the '
+     + 'attribute is a free-text field on a public page');
+
+  const good = renderArticleBody('<a class="ins-btn" href="/signup">Start</a>');
+  ok('while a site-relative button works', /<a class="ins-btn" href="\/signup"/.test(good),
+     good);
+}
+
+console.log('\nand a table is allowed only the shape the gate can check');
+{
+  const aligned = renderArticleBody('<table><tbody><tr><td class="ta-right">R1 000</td></tr></tbody></table>');
+  ok('A CELL MAY CARRY AN ALIGNMENT CLASS', /<td class="ta-right">R1 000<\/td>/.test(aligned),
+     JSON.stringify(aligned) + ' \u2014 a column of rands ragged-left is the whole '
+     + 'reason cells were made alignable');
+
+  const span = renderArticleBody('<table><tbody><tr><td colspan="2">x</td></tr></tbody></table>');
+  ok('but colspan is refused', !/colspan/.test(span.replace(/&quot;|&lt;|&gt;/g, '')) || !/<td colspan/.test(span),
+     JSON.stringify(span));
+  ok('  and nothing live survives it', liveResidue(span).length === 0, span);
+
+  /* A table with no paragraph anywhere near it. The toolbar leaves a
+     trailing <p>, so every case below would pass on the strength of that
+     alone even if the table tags were not recognised at all. */
+  const only = '<table><tbody><tr><td>x</td></tr></tbody></table>';
+  ok('AN ARTICLE THAT IS ONLY A TABLE IS READ AS MARKUP',
+     renderArticleBody(only) === only,
+     JSON.stringify(renderArticleBody(only)) + ' \u2014 read as plain text it '
+     + 'publishes as one paragraph of escaped tags');
+
+  const script = renderArticleBody('<table><tbody><tr><td><script>alert(1)</script></td></tr></tbody></table>');
+  ok('and a script in a cell is words, not code',
+     !/<script/.test(script) && liveResidue(script).length === 0, script);
+}
+
 console.log('\nwhile a real link still works');
 {
   ok('https survives', /href="https:\/\/svcapital\.co\.za\/x\?a=1&amp;b=2"/.test(
@@ -236,7 +285,10 @@ async function throughTheEditor() {
       /* show() as well as the four levels: the button and table helpers
          call Toast.show, and a stub missing it throws inside the click
          handler, which reads here as "the button produced nothing". */
-      const Toast={info(){},error(){},success(){},warning(){},show(){}};
+      window.__toasts=[];
+      const _t=(m,k)=>window.__toasts.push({msg:String(m||''),kind:k||''});
+      const Toast={info(m){_t(m,'info')},error(m){_t(m,'error')},success(m){_t(m,'success')},
+                   warning(m){_t(m,'warning')},show(m,k){_t(m,k)}};
       ${EDITOR_JS}
       _insInitEditor();
     <\/script></body>`);
@@ -324,6 +376,14 @@ async function throughTheEditor() {
     done();
     ok('A BUTTON POINTING AT javascript: IS REFUSED IN THE EDITOR',
        !/ins-btn/.test(stored) && !/javascript/i.test(stored), JSON.stringify(stored));
+    /* AND SAYS SO. The normaliser would drop the anchor anyway, so the
+       markup is safe either way and the assertion above passes with the
+       prompt-time check deleted. What is lost then is the only thing the
+       author sees: a refusal with a reason, instead of a button that
+       silently never appeared. */
+    const said = await page.evaluate(() => window.__toasts.map(t => t.msg).join(' | '));
+    ok('  and the author is told why, rather than nothing happening',
+       /not allowed/i.test(said), JSON.stringify(said));
   }
 
   {
@@ -364,6 +424,68 @@ async function throughTheEditor() {
     ok('  AND IS NOT NESTED INSIDE A PARAGRAPH',
        !/<p>\s*<table/.test(stored) && !/<p>\s*<table/.test(published),
        JSON.stringify(stored).slice(0, 200));
+  }
+
+  {
+    /* THE CARET INSIDE A PARAGRAPH OF TEXT, which is where an author
+       actually is. The case above starts from an empty editor, and there
+       the caret sits in the editor itself — so a table inserted at it
+       lands at the top level whether or not the insert is block-aware,
+       and the assertion passes on an accident. With words already typed
+       the caret is inside a <p>, and execCommand drops the table in
+       there. */
+    const done = answer('1', '2');
+    await page.evaluate(() => { document.getElementById('insBodyRich').innerHTML = ''; });
+    await page.click('#insBodyRich');
+    await page.keyboard.type('Some words already here');
+    await page.click('[data-ins-table]');
+    const stored = await page.evaluate(() => { _insSync(); return document.getElementById('insBody').value; });
+    done();
+
+    ok('A TABLE INSERTED MID-ARTICLE IS A SIBLING, NOT A CHILD OF THE PARAGRAPH',
+       !/<p>[^<]*<table/.test(stored) && !/<p><table/.test(stored),
+       JSON.stringify(stored).slice(0, 240));
+    ok('  and the words already typed are still there',
+       /Some words already here/.test(stored), JSON.stringify(stored).slice(0, 240));
+    ok('  and the table came with them',
+       /<table>/.test(stored) && (stored.match(/<td>/g) || []).length === 2,
+       JSON.stringify(stored).slice(0, 240));
+    const published = renderArticleBody(stored);
+    ok('  …and it publishes unnested',
+       !/<p>[^<]*<table/.test(published) && liveResidue(published).length === 0,
+       JSON.stringify(published).slice(0, 240));
+  }
+
+  {
+    /* WHAT THE BLOCK-AWARE INSERT IS ACTUALLY FOR. With the caret inside
+       a cell the nearest block is that cell, so dropping a table at the
+       caret puts one table inside another's row — markup no stylesheet
+       can rescue. The insert walks up to the editor's own child instead,
+       which is the only case that distinguishes it from execCommand. */
+    const done = answer('1', '2', '1', '2');
+    await page.evaluate(() => { document.getElementById('insBodyRich').innerHTML = ''; });
+    await page.click('#insBodyRich');
+    await page.click('[data-ins-table]');
+    /* Put the caret in the first data cell, then insert another table. */
+    await page.evaluate(() => {
+      const td = document.querySelector('#insBodyRich td');
+      const r = document.createRange();
+      r.selectNodeContents(td); r.collapse(true);
+      const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    });
+    await page.click('[data-ins-table]');
+    const stored = await page.evaluate(() => { _insSync(); return document.getElementById('insBody').value; });
+    done();
+
+    ok('A TABLE INSERTED FROM INSIDE A CELL DOES NOT NEST IN THE ROW',
+       !/<t[dh]>\s*<table/.test(stored) && !/<tr>\s*<table/.test(stored),
+       JSON.stringify(stored).slice(0, 300));
+    ok('  and there are two of them, side by side',
+       (stored.match(/<table>/g) || []).length === 2,
+       `${(stored.match(/<table>/g) || []).length} tables`);
+    const published = renderArticleBody(stored);
+    ok('  …and nothing live comes of it',
+       liveResidue(published).length === 0, published.slice(0, 200));
   }
 
   /* Two formats at once, which is where a normaliser that rebuilds rather
