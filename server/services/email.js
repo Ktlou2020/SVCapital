@@ -149,6 +149,32 @@ const _fmt  = v => `R${parseFloat(v || 0).toLocaleString('en-ZA', { minimumFract
 const _pct  = v => `${(parseFloat(v || 0) * 100).toFixed(2)}%`;
 const _date = v => v ? new Date(v).toLocaleDateString('en-ZA', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Johannesburg' }) : '—';
 
+/* ── A return that has not been worked out yet is not R0,00 ──────────
+   REPORTED BY A CLIENT. The maturity reminders printed "Target Return
+   R0,00" for every investment whose return had not been posted — and
+   for most products it cannot be, because the figure is only calculated
+   near maturity. A client reads R0,00 as "this has earned nothing",
+   which is the opposite of "we do not know yet".
+
+   The old `_fmt(expected_return || 0)` could not tell the two apart:
+   the `|| 0` turned a NULL into a number before anything could ask.
+
+   Zero counts as absent here on purpose. There is no product with a
+   target return of exactly R0,00, so a zero in that column is a figure
+   nobody has filled in. A real loss is negative and still prints. */
+const PENDING_RETURN = 'Pending maturity';
+const _hasReturn = v => {
+  if (v === null || v === undefined || v === '') return false;
+  const n = parseFloat(v);
+  return Number.isFinite(n) && n !== 0;
+};
+/* Posted beats projected: once the actual return is in, that is the
+   number the client is owed and the one they should be reading. */
+const _returnFigure = (expected, actual) =>
+  _hasReturn(actual)   ? _fmt(actual)
+  : _hasReturn(expected) ? _fmt(expected)
+  : PENDING_RETURN;
+
 /* ── 1. Welcome ───────────────────────────────────────────── */
 function sendWelcome(investor) {
   const { email, first_name, id } = investor;
@@ -291,7 +317,7 @@ function sendInvestmentCreated(investor, { poolName, amount, termMonths, endDate
 }
 
 /* ── 4. Maturity alert (N days before end) ────────────────── */
-function sendMaturityAlert(investor, { poolName, amount, expectedReturn, endDate, daysLeft }) {
+function sendMaturityAlert(investor, { poolName, amount, expectedReturn, actualReturn, endDate, daysLeft }) {
   const { email, first_name, id } = investor;
   if (id) setImmediate(() => push.sendPushToInvestor(id, {
     title: 'Investment Maturing Soon ⏰',
@@ -308,7 +334,7 @@ function sendMaturityAlert(investor, { poolName, amount, expectedReturn, endDate
       <div class="box">
         <div class="row"><span class="lbl">Pool</span><span class="val">${poolName}</span></div>
         <div class="row"><span class="lbl">Principal</span><span class="val">${_fmt(amount)}</span></div>
-        <div class="row"><span class="lbl">Target Return</span><span class="val green">${_fmt(expectedReturn)}</span></div>
+        <div class="row"><span class="lbl">Target Return</span><span class="val green">${_returnFigure(expectedReturn, actualReturn)}</span></div>
         <div class="row"><span class="lbl">Maturity Date</span><span class="val gold">${_date(endDate)}</span></div>
       </div>
       <p>Please log in and submit your <strong>maturity instruction</strong> (reinvest or pay out) before the maturity date to avoid delays.</p>
@@ -319,7 +345,7 @@ function sendMaturityAlert(investor, { poolName, amount, expectedReturn, endDate
 }
 
 /* ── 4b. 3-day maturity reminder ────────────────────────── */
-function sendMaturity3DayAlert(investor, { poolName, amount, expectedReturn, endDate }) {
+function sendMaturity3DayAlert(investor, { poolName, amount, expectedReturn, actualReturn, endDate }) {
   const { email, first_name, id } = investor;
   if (id) setImmediate(() => push.sendPushToInvestor(id, {
     title: 'Investment Matures in 3 Days ⚠️',
@@ -336,7 +362,7 @@ function sendMaturity3DayAlert(investor, { poolName, amount, expectedReturn, end
       <div class="box">
         <div class="row"><span class="lbl">Pool</span><span class="val">${poolName}</span></div>
         <div class="row"><span class="lbl">Principal</span><span class="val">${_fmt(amount)}</span></div>
-        <div class="row"><span class="lbl">Target Return</span><span class="val green">${_fmt(expectedReturn)}</span></div>
+        <div class="row"><span class="lbl">Target Return</span><span class="val green">${_returnFigure(expectedReturn, actualReturn)}</span></div>
         <div class="row"><span class="lbl">Maturity Date</span><span class="val gold">${_date(endDate)}</span></div>
       </div>
       <p>If you haven't already, please log in and submit your <strong>maturity instruction</strong>
@@ -361,12 +387,20 @@ function sendMonthlyMaturitySummary(investor, investments) {
     </div>
     <div class="row" style="margin-bottom:10px">
       <span class="lbl" style="padding-left:16px;font-size:0.82em">Target Return</span>
-      <span class="val green">${_fmt(inv.expected_return || 0)}</span>
+      <span class="val green">${_returnFigure(inv.expected_return, inv.actual_return)}</span>
     </div>`).join('');
 
   const count = investments.length;
   const totalPrincipal = investments.reduce((s, i) => s + parseFloat(i.amount || 0), 0);
-  const totalReturn    = investments.reduce((s, i) => s + parseFloat(i.expected_return || 0), 0);
+  /* THE TOTAL ONLY ADDS UP WHAT IS KNOWN. Summing the pending ones as
+     zero produces a confident figure that is quietly too low — the same
+     fault as the row above, wearing a total's authority. So the known
+     ones are added, the pending ones are counted, and the line says
+     which it is rather than implying the sum is complete. */
+  const posted = investments.filter(i => _hasReturn(i.actual_return) || _hasReturn(i.expected_return));
+  const pendingCount = investments.length - posted.length;
+  const totalReturn    = posted.reduce(
+    (s, i) => s + parseFloat(_hasReturn(i.actual_return) ? i.actual_return : i.expected_return), 0);
 
   if (id) setImmediate(() => push.sendPushToInvestor(id, {
     title: 'Monthly Investment Update 📋',
@@ -388,9 +422,12 @@ function sendMonthlyMaturitySummary(investor, investments) {
         </div>
         <div class="row">
           <span class="lbl"><strong>Total Target Return</strong></span>
-          <span class="val green"><strong>${_fmt(totalReturn)}</strong></span>
+          <span class="val green"><strong>${posted.length ? _fmt(totalReturn) : PENDING_RETURN}</strong></span>
         </div>
       </div>
+      ${pendingCount ? `<p style="font-size:0.86em;color:#666">${pendingCount === investments.length
+          ? 'Returns are calculated and posted closer to maturity, so none of these show a figure yet.'
+          : `${pendingCount} of these ${pendingCount === 1 ? 'is' : 'are'} still to be calculated, so the total above covers the rest.`}</p>` : ''}
       <p>Please ensure you have submitted a <strong>maturity instruction</strong> for each investment
          before its maturity date to avoid any delays in processing.</p>
       <a href="${BASE_URL}/portal/" class="btn">Review My Investments →</a>

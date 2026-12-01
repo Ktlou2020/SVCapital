@@ -715,7 +715,12 @@ async function runMaturityAlerts() {
       await emailService.sendMaturityAlert(
         { email: inv.email, first_name: inv.first_name, id: inv.investor_id },
         { poolName: inv.pool_name || inv.pool_id || 'your investment',
-          amount: inv.amount, expectedReturn: inv.expected_return || 0,
+          /* NOT `|| 0`. That turned a return nobody has worked out yet
+             into a number before the email could tell the difference,
+             and the client read "Target Return R0,00" as "this has
+             earned nothing". email.js decides what to print. */
+          amount: inv.amount,
+          expectedReturn: inv.expected_return, actualReturn: inv.actual_return,
           endDate: inv.end_date, daysLeft }
       );
       await pool.query('UPDATE investments SET maturity_alert_sent_at = NOW() WHERE id = $1', [inv.id]);
@@ -741,7 +746,8 @@ async function runMaturityAlerts() {
       await emailService.sendMaturity3DayAlert(
         { email: inv.email, first_name: inv.first_name, id: inv.investor_id },
         { poolName: inv.pool_name || inv.pool_id || 'your investment',
-          amount: inv.amount, expectedReturn: inv.expected_return || 0,
+          amount: inv.amount,
+          expectedReturn: inv.expected_return, actualReturn: inv.actual_return,
           endDate: inv.end_date }
       );
       await pool.query(

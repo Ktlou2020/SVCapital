@@ -1399,7 +1399,7 @@ function _marketPoolCardHtml(pool, idx, walletBal, waitlist, investorId) {
         <div class="mpc2-metrics">
           <div class="mpc2-metric">
             <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${pi.color},${pi.color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${Utils.pct(pool.annual_rate)}</div>
-            <div class="mpc2-metric__lbl">benchmark</div>
+            <div class="mpc2-metric__lbl">target return</div>
           </div>
           <div class="mpc2-metric-sep"></div>
           <div class="mpc2-metric">
@@ -1534,7 +1534,7 @@ function openInvestModal(poolId) {
       <div class="invest-modal-pool-info">
         <div class="invest-modal-pool-name">${pool.name}</div>
         <div class="invest-modal-pool-meta">
-          <span style="color:${pi.color};font-weight:700">${Utils.pct(pool.annual_rate)} benchmark</span>
+          <span style="color:${pi.color};font-weight:700">${Utils.pct(pool.annual_rate)} target return</span>
           <span>·</span>
           <span>${pool.term_months}-month term</span>
           <span>·</span>
