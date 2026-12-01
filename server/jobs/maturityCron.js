@@ -262,8 +262,21 @@ async function runMaturityProcessing(opts = {}) {
               AND end_date <= NOW()
               AND status IN ('open','filling','active','waitlist')
               AND NOT EXISTS (
+                /* ACTIVE ONES ONLY, and that is the whole correction.
+                   This counted investments in ANY status, so a single
+                   CANCELLED investment — which has no maturity_processed_at
+                   and never will, because the loop above only selects
+                   status='active' — blocked its pool from ever maturing.
+                   Reported on Short Term Investment - June 2026: all 68
+                   investments matured on the night, the money moved, and
+                   the pool sat on ACTIVE the next morning.
+
+                   The filter now mirrors exactly what the loop processes,
+                   so "nothing left to process" means the same thing in
+                   both places. */
                 SELECT 1 FROM investments
                  WHERE pool_id = $1
+                   AND status = 'active'
                    AND maturity_processed_at IS NULL
               )`,
           [inv.pool_id]
@@ -327,6 +340,52 @@ async function runMaturityProcessing(opts = {}) {
     for (const [poolId, v] of Object.entries(byPool)) {
       console.warn(`[maturity]   ${poolId} ${v.name} — ${v.n} investment(s), ` +
                    `R${v.capital.toFixed(2)} of capital waiting`);
+    }
+  }
+
+  /* ── Pools whose term has ended and whose work is finished ──────────
+     THE POOL STATUS CANNOT ONLY BE A SIDE EFFECT OF PROCESSING AN
+     INVESTMENT. The update above runs inside an investment's transaction,
+     so a pool is only ever reconsidered on a night when one of its
+     investments happens to be processed. A pool whose investments were
+     all processed on an earlier run — or that was blocked once by the
+     status-blind check this fixes, or that has no active investments at
+     all — is never looked at again and stays open for ever.
+
+     This is the sweep that was removed as "FIX 10", put back where it is
+     safe: AFTER the loop rather than before it, so it can only see work
+     that is already finished, and carrying the same not-exists guard, so
+     it cannot mature a pool with an active investment still waiting. The
+     original fault was a bulk update running first and marking pools
+     matured ahead of the money; running last and guarded, it closes the
+     gap instead of reopening it. */
+  const swept = await pool.query(`
+    UPDATE investment_pools p
+       SET status = 'matured', updated_at = NOW()
+     WHERE p.end_date IS NOT NULL
+       AND p.end_date <= NOW()
+       AND p.status IN ('open','filling','active','waitlist')
+       AND NOT EXISTS (
+         SELECT 1 FROM investments
+          WHERE pool_id = p.id
+            AND status = 'active'
+            AND maturity_processed_at IS NULL
+       )
+     RETURNING p.id, p.name`);
+  if (swept.rowCount) {
+    console.log(`[maturity] ${swept.rowCount} pool(s) past their end date closed off: `
+      + swept.rows.map(r => `${r.name || r.id}`).join(', '));
+    /* The summary is stored by the per-investment path when it is the one
+       that closes the pool; a pool closed here may never have had that
+       moment, so it gets one now. */
+    for (const p of swept.rows) {
+      try {
+        const summary = await computePoolMaturitySummary(pool, p.id);
+        await pool.query(`UPDATE investment_pools SET maturity_summary = $1 WHERE id = $2`,
+                         [JSON.stringify(summary), p.id]);
+      } catch (e) {
+        console.error(`[maturity] summary compute failed for swept pool ${p.id}:`, e.message);
+      }
     }
   }
 

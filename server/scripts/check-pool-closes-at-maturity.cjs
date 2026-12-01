@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+/* A pool whose term has ended stops saying it is open.
+ *
+ * REPORTED FROM PRODUCTION. "Short Term Investment - June 2026", matures
+ * 30 November, still showing ACTIVE on 1 December — with 68 investors and
+ * R2 474 371,57 raised. The night before, the cron had reported:
+ *
+ *   [maturity] done — 68 matured (57 reinvested/rolled)
+ *
+ * All sixty-eight investments matured. The money moved. Only the pool row
+ * never changed, so every screen that reads a pool's status — the console
+ * card, the marketplace, anything counting open pools — went on calling a
+ * finished pool active.
+ *
+ * ── WHY ──────────────────────────────────────────────────────────────
+ *
+ * The pool's status was updated inside each investment's transaction,
+ * guarded by "no investment in this pool is still unprocessed". That
+ * guard counted investments in ANY status, and the loop that processes
+ * them only ever selects status='active'. So a CANCELLED investment —
+ * which has no maturity_processed_at and never will — blocked its pool
+ * for ever. With sixty-eight investors, one cancellation is ordinary.
+ *
+ * AND THE POOL WAS ONLY EVER RECONSIDERED while one of its investments
+ * was being processed. Once they were all done the pool was never looked
+ * at again, so the state was not merely wrong for a night: nothing in the
+ * system would ever have corrected it.
+ *
+ * ── WHAT IS CHECKED ──────────────────────────────────────────────────
+ *
+ * The real cron, against a real database, on the shape that broke:
+ *   · a matured pool carrying a cancelled investment closes anyway
+ *   · a pool with an active investment still to process does NOT close,
+ *     which is the guarantee "FIX 10" was written to protect
+ *   · a pool left behind by an earlier run is picked up on the next one
+ *   · a pool whose end date has not arrived is left alone
+ *
+ * Run: DATABASE_URL=… DATABASE_SSL=false node server/scripts/check-pool-closes-at-maturity.cjs
+ */
+'use strict';
+
+const path = require('path');
+const { Pool } = require('pg');
+
+const ROOT = path.join(__dirname, '..', '..');
+const SSL  = process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false };
+const db   = new Pool({ connectionString: process.env.DATABASE_URL, ssl: SSL });
+
+let pass = 0, fail = 0;
+const ok = (name, cond, detail) => {
+  if (cond) { pass++; console.log(`  ✓ ${name}`); }
+  else { fail++; console.log(`  ✗ ${name}${detail ? `\n      ${detail}` : ''}`); }
+};
+
+const P = (n) => `POOL-CLOSE-CHK-${n}`;
+const I = (n) => `INV-CLOSE-CHK-${n}`;
+const INVESTOR = 'INV-POOLCLOSE-1';
+
+(async () => {
+  try {
+    const { rows: [r] } = await db.query(
+      `SELECT to_regclass('public.investment_pools') IS NOT NULL AS ready`);
+    if (!r.ready) { console.log('\n  SKIP  no investment_pools table here'); return; }
+
+    const clean = async () => {
+      await db.query(`DELETE FROM investments WHERE id LIKE 'INV-CLOSE-CHK-%'`);
+      await db.query(`DELETE FROM investment_pools WHERE id LIKE 'POOL-CLOSE-CHK-%'`);
+      await db.query(`DELETE FROM investors WHERE id = $1`, [INVESTOR]);
+    };
+    await clean();
+    await db.query(
+      `INSERT INTO investors (id, first_name, last_name, email, status, kyc_status)
+       VALUES ($1,'Pool','Close','pool-close@example.test','active','approved')`, [INVESTOR]);
+
+    /* end_date yesterday: the term has ended, as the reported pool's had. */
+    const mkPool = async (id, status, endOffsetDays) => db.query(
+      `INSERT INTO investment_pools
+         (id, name, product_type, status, min_investment, end_date, created_at)
+       VALUES ($1,$2,'shortterm',$3,1000, CURRENT_DATE + ($4 || ' days')::interval, NOW())`,
+      [id, `Close check ${id}`, status, String(endOffsetDays)]);
+
+    const mkInv = async (id, poolId, status, processed) => db.query(
+      `INSERT INTO investments
+         (id, investor_id, pool_id, pool_name, amount, status, start_date, end_date,
+          maturity_processed_at, created_at)
+       VALUES ($1,$2,$3,'Close check',1000,$4,
+               CURRENT_DATE - INTERVAL '60 days', CURRENT_DATE - INTERVAL '1 day',
+               $5, NOW())`,
+      [id, INVESTOR, poolId, status, processed ? new Date() : null]);
+
+    const statusOf = async id => (await db.query(
+      `SELECT status FROM investment_pools WHERE id = $1`, [id])).rows[0].status;
+
+    /* ── The shape that broke ───────────────────────────────────────── */
+    await mkPool(P('A'), 'active', -1);
+    await mkInv(I('A1'), P('A'), 'matured',   true);   // done on the night
+    await mkInv(I('A2'), P('A'), 'cancelled', false);  // never will be
+
+    /* A pool still owed work, which must NOT close. */
+    await mkPool(P('B'), 'active', -1);
+    await mkInv(I('B1'), P('B'), 'active', false);
+
+    /* A pool whose term has not ended. */
+    await mkPool(P('C'), 'open', +30);
+    await mkInv(I('C1'), P('C'), 'active', false);
+
+    /* An ended pool with nothing left in any state — the "left behind by
+       an earlier run" case, which the per-investment path can never
+       revisit because it has no investment to ride in on. */
+    await mkPool(P('D'), 'active', -5);
+    await mkInv(I('D1'), P('D'), 'matured', true);
+
+    const { runMaturityProcessing } = require(path.join(ROOT, 'server/jobs/maturityCron.js'));
+    await runMaturityProcessing();
+
+    console.log('\na pool whose term has ended closes off');
+    {
+      ok('A MATURED POOL CLOSES EVEN WITH A CANCELLED INVESTMENT IN IT',
+         (await statusOf(P('A'))) === 'matured',
+         `${await statusOf(P('A'))} — this is the reported case: every active `
+         + 'investment processed, one cancelled row, and the pool stuck on active '
+         + 'for ever because the guard counted it as unfinished work');
+
+      ok('AND ONE LEFT BEHIND BY AN EARLIER RUN IS PICKED UP',
+         (await statusOf(P('D'))) === 'matured',
+         `${await statusOf(P('D'))} — its investments were processed on a `
+         + 'previous night, so nothing rides in to reconsider the pool: without '
+         + 'a sweep it stays open for ever');
+    }
+
+    console.log('\nbut one that still owes somebody money does not');
+    {
+      ok('A POOL WITH AN ACTIVE INVESTMENT STILL TO PROCESS STAYS OPEN',
+         (await statusOf(P('B'))) !== 'matured',
+         `${await statusOf(P('B'))} — closing a pool before its money has `
+         + 'moved is the fault the per-investment guard was written to prevent, '
+         + 'and the sweep must not reintroduce it');
+
+      ok('and a pool whose end date has not arrived is left alone',
+         (await statusOf(P('C'))) === 'open', await statusOf(P('C')));
+    }
+
+    console.log('\nand the close is recorded, not just applied');
+    {
+      const { rows: [p] } = await db.query(
+        `SELECT maturity_summary FROM investment_pools WHERE id = $1`, [P('D')]);
+      ok('a pool closed by the sweep still gets its maturity summary',
+         p.maturity_summary != null,
+         'the per-investment path stores it when IT closes the pool; one '
+         + 'closed here would otherwise never have a summary at all');
+    }
+
+    await clean();
+  } catch (e) {
+    fail++;
+    console.log(`  ✗ the cron could not be driven\n      ${e.stack || e.message}`);
+  } finally {
+    await db.end().catch(() => {});
+    console.log(`\n${pass} passed, ${fail} failed`);
+    process.exit(fail ? 1 : 0);
+  }
+})();
