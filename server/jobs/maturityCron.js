@@ -359,6 +359,42 @@ async function runMaturityProcessing(opts = {}) {
      original fault was a bulk update running first and marking pools
      matured ahead of the money; running last and guarded, it closes the
      gap instead of reopening it. */
+  await closeMaturedPools();
+
+  console.log(`[maturity] done — ${processed} matured (${reinvestPending} reinvested/rolled)` +
+              (awaitingRate.length ? `, ${awaitingRate.length} held back awaiting a posted rate` : ''));
+  return processed;
+}
+
+/* ────────────────────────────────────────────────────────────
+   closeMaturedPools — a pool whose term has ended and whose work is
+   finished stops saying it is open.
+
+   ITS OWN FUNCTION, AND NOT A STEP INSIDE THE PROCESSING LOOP, because
+   that is the mistake twice over. The pool's status used to be set only
+   inside an investment's transaction, so a pool was reconsidered only on
+   a night when one of its investments happened to be processed — and the
+   reported pool, whose investments had all matured correctly, was never
+   looked at again.
+
+   Putting the sweep at the end of runMaturityProcessing fixed the nightly
+   run and left the boot catch-up out, because that returns early when no
+   investment is overdue:
+
+       const overdue = …;
+       if (!overdue) return { overdue: 0 };
+
+   A pool stranded with nothing left to process hits exactly that path, so
+   the correction it needed was once again gated behind investment-level
+   work. Both callers now ask this directly.
+
+   The guard is the same one the per-investment close carries: only an
+   ACTIVE investment with no maturity_processed_at counts as work
+   outstanding, because that is precisely what the loop processes. A
+   cancelled investment is not unfinished work, and treating it as such is
+   what held the reported pool open.
+   ──────────────────────────────────────────────────────────── */
+async function closeMaturedPools() {
   const swept = await pool.query(`
     UPDATE investment_pools p
        SET status = 'matured', updated_at = NOW()
@@ -372,26 +408,23 @@ async function runMaturityProcessing(opts = {}) {
             AND maturity_processed_at IS NULL
        )
      RETURNING p.id, p.name`);
-  if (swept.rowCount) {
-    console.log(`[maturity] ${swept.rowCount} pool(s) past their end date closed off: `
-      + swept.rows.map(r => `${r.name || r.id}`).join(', '));
-    /* The summary is stored by the per-investment path when it is the one
-       that closes the pool; a pool closed here may never have had that
-       moment, so it gets one now. */
-    for (const p of swept.rows) {
-      try {
-        const summary = await computePoolMaturitySummary(pool, p.id);
-        await pool.query(`UPDATE investment_pools SET maturity_summary = $1 WHERE id = $2`,
-                         [JSON.stringify(summary), p.id]);
-      } catch (e) {
-        console.error(`[maturity] summary compute failed for swept pool ${p.id}:`, e.message);
-      }
+  if (!swept.rowCount) return 0;
+
+  console.log(`[maturity] ${swept.rowCount} pool(s) past their end date closed off: `
+    + swept.rows.map(r => `${r.name || r.id}`).join(', '));
+  /* The summary is stored by the per-investment path when that is what
+     closes the pool; a pool closed here may never have had that moment,
+     so it gets one now. */
+  for (const p of swept.rows) {
+    try {
+      const summary = await computePoolMaturitySummary(pool, p.id);
+      await pool.query(`UPDATE investment_pools SET maturity_summary = $1 WHERE id = $2`,
+                       [JSON.stringify(summary), p.id]);
+    } catch (e) {
+      console.error(`[maturity] summary compute failed for swept pool ${p.id}:`, e.message);
     }
   }
-
-  console.log(`[maturity] done — ${processed} matured (${reinvestPending} reinvested/rolled)` +
-              (awaitingRate.length ? `, ${awaitingRate.length} held back awaiting a posted rate` : ''));
-  return processed;
+  return swept.rowCount;
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -786,7 +819,13 @@ async function runMaturityCatchUp() {
          AND end_date < ${TODAY}
          AND maturity_processed_at IS NULL`);
     const overdue = rows[0].n;
-    if (!overdue) return { overdue: 0 };
+    /* BEFORE THE EARLY RETURN, AND UNCONDITIONALLY. A pool left open
+       after all its investments were processed has no overdue investment
+       by definition, so gating this on `overdue` would skip exactly the
+       case it exists for — which is how the fix missed the catch-up the
+       first time. */
+    const closed = await closeMaturedPools();
+    if (!overdue) return { overdue: 0, poolsClosed: closed };
 
     console.warn(`[maturity] BOOT CATCH-UP: ${overdue} investment(s) matured before today and ` +
                  'were never processed — a scheduled run was missed. Processing them now.');
@@ -840,6 +879,7 @@ module.exports = {
   startMaturityCron,
   runMaturityCatchUp,
   runMaturityProcessing,
+  closeMaturedPools,
   runMaturityAlerts,
   runMonthlyMaturityReminder,
 };

@@ -123,8 +123,8 @@ const INVESTOR = 'INV-POOLCLOSE-1';
     await mkPool(P('F'), 'closed', -5);
     await mkInv(I('F1'), P('F'), 'matured', true);
 
-    const { runMaturityProcessing } = require(path.join(ROOT, 'server/jobs/maturityCron.js'));
-    await runMaturityProcessing();
+    const CRON_MOD = require(path.join(ROOT, 'server/jobs/maturityCron.js'));
+    await CRON_MOD.runMaturityProcessing();
 
     console.log('\na pool whose term has ended closes off');
     {
@@ -161,6 +161,46 @@ const INVESTOR = 'INV-POOLCLOSE-1';
          (await statusOf(P('F'))) === 'closed',
          `${await statusOf(P('F'))} — the status list is what stops a sweep `
          + 'rewriting a pool somebody has already settled');
+    }
+
+    /* ── THE BOOT CATCH-UP, WHICH THE FIRST FIX MISSED ──────────────
+       runMaturityCatchUp counts overdue ACTIVE investments and returns
+       early when there are none:
+
+           if (!overdue) return { overdue: 0 };
+
+       A pool stranded after all its investments were processed has no
+       overdue investment by definition, so a sweep living only inside
+       runMaturityProcessing never ran for it on boot — the correction was
+       gated behind investment-level work, which is the original bug in a
+       second place. Driven here on exactly that state. */
+    console.log('\nand the boot catch-up closes one even with nothing overdue');
+    {
+      /* The pools above deliberately hold ACTIVE unprocessed investments
+         (they are held back awaiting a posted rate, which is why B and C
+         correctly stayed open). Those count as overdue, so they are
+         cleared here — their assertions have already run — to reach the
+         early-return path this section is about. */
+      await db.query(`DELETE FROM investments WHERE id IN ($1,$2)`, [I('B1'), I('C1')]);
+      await db.query(`DELETE FROM investment_pools WHERE id = $1`, [P('G')]);
+      await mkPool(P('G'), 'active', -3);
+      await mkInv(I('G1'), P('G'), 'matured',   true);
+      await mkInv(I('G2'), P('G'), 'cancelled', false);
+
+      const { rows: [o] } = await db.query(
+        `SELECT COUNT(*)::int n FROM investments
+          WHERE status = 'active' AND end_date IS NOT NULL
+            AND end_date < CURRENT_DATE AND maturity_processed_at IS NULL`);
+      ok('the fixture really has nothing overdue to process', o.n === 0,
+         `${o.n} overdue — the early return is not being exercised, so this `
+         + 'section proves nothing');
+
+      const res = await CRON_MOD.runMaturityCatchUp();
+      ok('AND THE CATCH-UP STILL CLOSES THE STRANDED POOL',
+         (await statusOf(P('G'))) === 'matured',
+         `${await statusOf(P('G'))} — returned ${JSON.stringify(res)}; a pool `
+         + 'with nothing left to process is exactly the one that needs the '
+         + 'sweep, and exactly the one the early return skips');
     }
 
     /* ── The in-transaction guard, asserted in the source ────────────
