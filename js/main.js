@@ -1263,10 +1263,30 @@ async function _applyLiveProductAverages() {
     short:    'short',
   };
 
-  // A home key is visible only if at least one of its product_types has display_on_homepage === true
+  /* A home key is visible when at least one product in its family asks to
+     be on the home page.
+
+     THE FAMILY IS NOT JUST THE HARDCODED LIST. calcKeyMap names the
+     product types that existed when it was written — solar_7yr, solar_6yr,
+     solar_5yr — so a solar product added since could set "Show on home
+     page" and change nothing: there is no card bound to it, and the Solar
+     card only listens to those three. The toggle was a control with no
+     effect, which is the hardest kind of bug to see from the console.
+
+     Any type that IS the key, or begins with the key and an underscore,
+     now counts as part of that family. It can only ever make a card
+     visible that a product asked to show, so it cannot reveal something
+     nobody opted into. The listed types stay, because 'smme' belongs to
+     the short family and no prefix would find it. */
+  const familyTypes = homeKey => {
+    const listed = calcKeyMap[homeKey] || [];
+    const byName = Object.keys(prodByType)
+      .filter(t => t === homeKey || t.startsWith(homeKey + '_'));
+    return Array.from(new Set(listed.concat(byName)));
+  };
   const homeVisible = {};
   Object.keys(calcKeyMap).forEach(homeKey => {
-    homeVisible[homeKey] = calcKeyMap[homeKey].some(t => {
+    homeVisible[homeKey] = familyTypes(homeKey).some(t => {
       const p = prodByType[t];
       return p && !!p.display_on_homepage;
     });
