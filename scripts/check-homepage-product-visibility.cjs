@@ -47,62 +47,101 @@ const ok = (name, cond, detail) => {
 const MAIN  = read('js/main.js');
 const INDEX = read('index.html');
 
-/* ── The rule, lifted out and run ─────────────────────────────────── */
+/* ── The real definitions, lifted one at a time ───────────────────────
+   Not one wide slice. familyTypes used to sit next to the visibility
+   loop, so a cut between two landmarks caught exactly it; now it is
+   defined up beside homeMap and the same cut swept in calcKeyMap as
+   well, declaring it twice and failing to parse. Each piece is taken by
+   its own bounds and assembled here, so moving code around the file
+   cannot quietly change what is under test. */
+function slice(from, to, label) {
+  const a = MAIN.indexOf(from);
+  const b = a >= 0 ? MAIN.indexOf(to, a + from.length) : -1;
+  ok(`the ${label} is findable`, a >= 0 && b > a,
+     `${label}: ${a} \u2192 ${b} — a slice that misses reads nothing and passes`);
+  return a >= 0 && b > a ? MAIN.slice(a, b + to.length) : '';
+}
+
+const DECL  = slice('const _declaredTypes', '|| [];',              'declared-types rule');
+const FAM   = slice('const familyTypes = homeKey =>', '\n  };',    'family rule');
+const PRIM  = slice('const primaryFor = key =>', '\n  };',         'primary resolver');
+const HMAP  = slice('const homeMap = {', '\n  };',                 'homeMap');
+const CMAP  = slice('const calcKeyMap = {', '\n  };',              'calcKeyMap');
+const VLOOP = slice('const homeVisible = {};', '// Resolve visibility for any key',
+                    'visibility loop');
+
+const build = (parts, ret) => prodByType => {
+  // eslint-disable-next-line no-new-func
+  return new Function('prodByType', `${parts.join('\n')}\n${ret}`)(prodByType);
+};
+
 console.log('\na product that asks for the home page gets it');
 {
-  const at = MAIN.indexOf('const familyTypes = homeKey =>');
-  ok('the family rule is in main.js', at > 0,
-     'the assertions below would be testing a reimplementation of nothing');
-
-  /* Lifted from the file rather than retyped: a copy here would pass
-     while the page did something else. */
-  const mapAt = MAIN.indexOf('const calcKeyMap = {');
-  const mapSrc = MAIN.slice(mapAt, MAIN.indexOf('};', mapAt) + 2);
-  /* SLICED TO THE COMMENT THAT FOLLOWS, not to the next '};'.
-     `const homeVisible = {};` ends in '};' itself, so an index-of cut
-     stopped there and left the loop that FILLS homeVisible outside the
-     slice — every assertion then read an empty object and failed
-     against code that was fine. */
-  const famEnd = MAIN.indexOf('// Resolve visibility for any key', at);
-  const famSrc = MAIN.slice(at, famEnd);
-  ok('and so is calcKeyMap', mapAt > 0 && /solar:/.test(mapSrc), mapSrc.slice(0, 80));
-  ok('and the slice holds the loop that fills homeVisible',
-     famEnd > at && /homeVisible\[homeKey\] = familyTypes/.test(famSrc),
-     'a slice that stops short leaves every assertion below reading an '
-     + 'empty object: ' + famSrc.slice(-120));
-
-  const visibleFor = prodByType => {
-    const sandbox = { prodByType };
-    // eslint-disable-next-line no-new-func
-    const fn = new Function('prodByType', `${mapSrc}\n${famSrc}\nreturn homeVisible;`);
-    return fn(sandbox.prodByType);
-  };
+  const visibleFor = build([HMAP, CMAP, DECL, FAM, VLOOP], 'return homeVisible;');
   const T = on => ({ display_on_homepage: on });
 
-  /* THE REPORTED CASE: a solar product that is not one of the three. */
-  ok('A NEW SOLAR TYPE SHOWS THE SOLAR CARD',
-     visibleFor({ solar_7yr: T(false), solar_8yr: T(true) }).solar === true,
+  /* THE REPORTED CASE: the product is typed simply `solar`, and the
+     Solar card listened only to solar_7yr, solar_6yr and solar_5yr. */
+  ok('A PRODUCT TYPED solar SHOWS THE SOLAR CARD',
+     visibleFor({ solar: T(true) }).solar === true,
      'this is the report: the toggle was on and the card stayed hidden '
      + 'because no card was bound to that product type');
 
+  ok('and so does a new solar variant',
+     visibleFor({ solar_7yr: T(false), solar_8yr: T(true) }).solar === true);
   ok('and one of the original three still does',
      visibleFor({ solar_7yr: T(true) }).solar === true);
 
   /* THE HALF THAT MATTERS ON A PUBLIC PAGE. A rule that widens what is
      shown must not show something nobody asked for. */
   ok('BUT A FAMILY WITH NOTHING SWITCHED ON STAYS HIDDEN',
-     visibleFor({ solar_7yr: T(false), solar_8yr: T(false) }).solar === false,
+     visibleFor({ solar: T(false), solar_8yr: T(false) }).solar === false,
      'widening the match must not reveal a product nobody opted into');
   ok('and an empty product list hides everything',
      visibleFor({}).solar === false && visibleFor({}).cattle === false);
 
-  /* smme is in the short family and no prefix would ever find it, which
-     is why the listed types are kept alongside the name match. */
-  ok('a listed type no prefix would find still counts',
+  /* smme is in the short family and no name match would find it, which
+     is why the declared list is kept alongside. */
+  ok('a declared type no name match would find still counts',
      visibleFor({ smme: T(true) }).short === true,
-     'dropping calcKeyMap for prefixes alone would lose smme');
+     'dropping the declared lists for name matching alone would lose smme');
   ok('and the plain key matches its own product',
      visibleFor({ cattle: T(true) }).cattle === true);
+}
+
+/* ── The colour and copy the card wears ───────────────────────────── */
+console.log('\nand the card wears the colour and copy of a product that exists');
+{
+  /* Lifted and run, like the rule above. `primary` names one type, and a
+     family whose primary is not in the API — because the product was
+     replaced by one typed differently — left the card with the page's
+     hand-written defaults and none of the admin's colour. Visibility
+     alone would have put the card back saying the wrong thing. */
+  const body = [HMAP, DECL, FAM, PRIM].join('\n');
+  const run = (prodByType, key) =>
+    build([HMAP, DECL, FAM, PRIM], 'return primaryFor;')(prodByType)(key);
+
+  ok('A PRODUCT TYPED simply solar SPEAKS FOR THE SOLAR CARD',
+     run({ solar: { color: '#65ed00' } }, 'solar') === 'solar',
+     'otherwise the card shows with the page\u2019s default copy and none '
+     + 'of the admin\u2019s colour');
+  ok('and the declared primary still wins where it exists',
+     run({ solar_7yr: {}, solar: {} }, 'solar') === 'solar_7yr',
+     'nothing may move for a family whose primary is still there');
+  ok('and a family with no product at all falls back to the declared name',
+     run({}, 'solar') === 'solar_7yr', 'rather than undefined');
+
+  /* THE DEAD-END THIS NEARLY SHIPPED WITH. _declaredTypes first reached
+     for calcKeyMap, which is a `const` declared further down the file —
+     so it ran in that variable's temporal dead zone, where even `typeof`
+     throws instead of answering "undefined", and the whole home page
+     would have failed on load. */
+  ok('AND IT DOES NOT REACH FOR calcKeyMap, WHICH IS DECLARED LATER',
+     !/calcKeyMap/.test(body),
+     'reading a const before its declaration throws, even through typeof, '
+     + 'and this runs on every home page load');
+  ok('  reading the families from homeMap instead',
+     /homeMap\[k\] && homeMap\[k\]\.types/.test(body), body.slice(0, 160));
 }
 
 /* ── And the part that is still a gap ─────────────────────────────── */

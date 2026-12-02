@@ -1103,6 +1103,43 @@ async function _applyLiveProductAverages() {
     if (y != null && !isNaN(y)) annualByType[p.product_type] = y;
   });
 
+  /* The product types a home-page key stands for.
+
+     NOT JUST THE DECLARED LIST. The lists below name the types that
+     existed when they were written, so a product added since — one typed
+     simply `solar` rather than `solar_7yr` — belonged to no family: its
+     "Show on home page" switched nothing, and its colour and copy were
+     read from a product that may not even be there. A type that IS the
+     key, or begins with the key and an underscore, is part of that
+     family too. The declared list stays, because 'smme' is in the short
+     family and no name match would find it.
+
+     READ FROM homeMap, NOT calcKeyMap. The two name the same families,
+     and calcKeyMap is a `const` declared further down for the calculator
+     tabs — so reaching for it here runs in its temporal dead zone, where
+     even `typeof` throws rather than answering "undefined". That would
+     have taken the whole home page down on load. homeMap is initialised
+     just below and before anything calls this. */
+  const _declaredTypes = k => (homeMap[k] && homeMap[k].types) || [];
+  const familyTypes = homeKey => {
+    const byName = Object.keys(prodByType)
+      .filter(t => t === homeKey || t.startsWith(homeKey + '_'));
+    return Array.from(new Set(_declaredTypes(homeKey).concat(byName)));
+  };
+
+  /* WHICH PRODUCT'S COLOUR AND COPY THE CARD WEARS. `primary` names one
+     type, and a family whose primary is not in the API — because the
+     product was replaced by one with a different type — left the card
+     with the page's hand-written defaults and none of the admin's
+     colour. The declared primary still wins when it exists, so nothing
+     moves for a family that has one; otherwise the first product in the
+     family that is actually there speaks for it. */
+  const primaryFor = key => {
+    const declared = homeMap[key] && homeMap[key].primary;
+    if (declared && prodByType[declared]) return declared;
+    return familyTypes(key).find(t => prodByType[t]) || declared;
+  };
+
   // Map each home-page product key → the product_type(s) it represents.
   // `primary` is the single product whose admin-managed copy backs the modal.
   const homeMap = {
@@ -1135,7 +1172,7 @@ async function _applyLiveProductAverages() {
 
   Object.keys(homeMap).forEach(key => {
     const rate = avgForHome(key);
-    const prod = prodByType[homeMap[key].primary];
+    const prod = prodByType[primaryFor(key)];
 
     // 1) Average return (auto-calculated) — card + modal + calculator
     if (rate != null) {
@@ -1216,7 +1253,7 @@ async function _applyLiveProductAverages() {
     }
 
     // 2) Apply API color to product card elements on the homepage
-    const primaryType = homeMap[key].primary;
+    const primaryType = primaryFor(key);
     const apiColor = prodByType[primaryType]?.color;
     if (apiColor) {
       const card = document.querySelector(`.product-card[data-product="${key}"]`);
@@ -1278,12 +1315,6 @@ async function _applyLiveProductAverages() {
      visible that a product asked to show, so it cannot reveal something
      nobody opted into. The listed types stay, because 'smme' belongs to
      the short family and no prefix would find it. */
-  const familyTypes = homeKey => {
-    const listed = calcKeyMap[homeKey] || [];
-    const byName = Object.keys(prodByType)
-      .filter(t => t === homeKey || t.startsWith(homeKey + '_'));
-    return Array.from(new Set(listed.concat(byName)));
-  };
   const homeVisible = {};
   Object.keys(calcKeyMap).forEach(homeKey => {
     homeVisible[homeKey] = familyTypes(homeKey).some(t => {
