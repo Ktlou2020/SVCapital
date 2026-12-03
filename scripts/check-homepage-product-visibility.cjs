@@ -69,6 +69,8 @@ const HMAP  = slice('const homeMap = {', '\n  };',                 'homeMap');
 const CMAP  = slice('const calcKeyMap = {', '\n  };',              'calcKeyMap');
 const VLOOP = slice('const homeVisible = {};', '// Resolve visibility for any key',
                     'visibility loop');
+const WARN  = slice('  try {\n    const cardKeys = Array.from', 'err && err.message);\n  }',
+                    'orphan warning');
 
 const build = (parts, ret) => prodByType => {
   // eslint-disable-next-line no-new-func
@@ -142,6 +144,60 @@ console.log('\nand the card wears the colour and copy of a product that exists')
      + 'and this runs on every home page load');
   ok('  reading the families from homeMap instead',
      /homeMap\[k\] && homeMap\[k\]\.types/.test(body), body.slice(0, 160));
+}
+
+/* ── A switch with nowhere to act says so ─────────────────────────── */
+console.log('\nand a product with no card at all is named in the console');
+{
+  /* The cards are hand-written markup; this script only shows and
+     hides them. A product whose type belongs to no card can set the
+     toggle and nothing happens anywhere — no error, no log, and the
+     setting reads as applied. That is how the Solar product came to be
+     reported as missing. Matching by family fixed the case where a card
+     existed under other names; it cannot invent a card that is not
+     there, so the least this can do is say which product and why. */
+  const warnFor = (products, cardKeys) => {
+    const warnings = [];
+    const doc = { querySelectorAll: () => cardKeys.map(k => ({ dataset: { product: k } })) };
+    const con = { warn: (...a) => warnings.push(a.join(' ')) };
+    const prodByType = {};
+    products.forEach(x => { prodByType[x.product_type] = x; });
+    // eslint-disable-next-line no-new-func
+    new Function('products', 'prodByType', 'document', 'console',
+      [HMAP, CMAP, DECL, FAM, VLOOP, WARN].join('\n'))(products, prodByType, doc, con);
+    return warnings;
+  };
+  const CARDS = ['cattle', 'solar', 'short', 'gridfarmer', 'eif_ijara'];
+  const P = (t, on, label) => ({ product_type: t, display_on_homepage: on, label });
+
+  ok('A PRODUCT WITH NO CARD IS WARNED ABOUT',
+     warnFor([P('biogas', true, 'Biogas')], CARDS).length === 1,
+     'the switch does nothing and nothing says so, which is the whole '
+     + 'reported failure');
+  const msg = warnFor([P('biogas', true, 'Biogas')], CARDS)[0] || '';
+  ok('  naming the product and its type', /Biogas \(biogas\)/.test(msg), msg);
+  ok('  saying the setting does nothing', /the setting does nothing/.test(msg), msg);
+  ok('  and what would have to change', /static markup/.test(msg)
+     && /existing family/.test(msg), msg);
+
+  /* A WARNING THAT CRIES WOLF IS TURNED OFF. Every product that does
+     have somewhere to go must stay silent, or the one that matters is
+     lost among them. */
+  for (const [label, type] of [['one with a card', 'solar'],
+                               ['one with its own card', 'gridfarmer'],
+                               ['a declared family member', 'smme'],
+                               ['a name match', 'solar_8yr']]) {
+    ok(`  and ${label} is not warned about`,
+       warnFor([P(type, true, type)], CARDS).length === 0, type);
+  }
+  ok('  nor is one that is switched off',
+     warnFor([P('biogas', false, 'Biogas')], CARDS).length === 0,
+     'it is not asking to be on the home page');
+
+  ok('AND THE CHECK ITSELF CANNOT BREAK THE PAGE',
+     /catch \(err\) \{/.test(WARN) && /could not check product placement/.test(WARN),
+     'a diagnostic must never be the thing that breaks the page it is '
+     + 'diagnosing');
 }
 
 /* ── And the part that is still a gap ─────────────────────────────── */

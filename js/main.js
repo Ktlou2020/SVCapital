@@ -1339,6 +1339,41 @@ async function _applyLiveProductAverages() {
     card.classList.toggle('product-card--hp-hidden', !visible);
   });
 
+  /* ── A switch with nowhere to act says so ─────────────────────────
+     The cards on this page are hand-written markup, each with its own
+     copy, figures and calculator; this script only shows and hides
+     them. So a product whose type belongs to no card can set "Show on
+     home page" and nothing happens anywhere — no error, no log, and
+     the setting reads as applied in the console. That is how a Solar
+     product came to be reported as missing from the home page.
+
+     Matching by family fixed the case where a card existed and was
+     listening for the wrong names. It cannot fix a product that has no
+     card at all: that needs somebody to write one. The least this can
+     do is say which product, and why nothing happened, rather than
+     leave it to be discovered. */
+  try {
+    const cardKeys = Array.from(document.querySelectorAll('.product-card[data-product]'))
+      .map(c => c.dataset.product);
+    const placed = type => cardKeys.some(k =>
+      (k in homeVisible) ? familyTypes(k).includes(type) : k === type);
+    const orphans = products
+      .filter(p => p && p.display_on_homepage && !placed(p.product_type))
+      .map(p => `${p.label || p.product_type} (${p.product_type})`);
+    if (orphans.length) {
+      console.warn(
+        `[home] ${orphans.length} product(s) are set to show on the home page but have no `
+        + `card to appear in, so the setting does nothing: ${orphans.join(', ')}. `
+        + `The cards on this page are static markup — one has to be added for a new `
+        + `product type, or the type has to belong to an existing family `
+        + `(${Object.keys(homeVisible).join(', ')}).`);
+    }
+  } catch (err) {
+    /* A diagnostic must never be the thing that breaks the page it is
+       diagnosing. */
+    console.warn('[home] could not check product placement:', err && err.message);
+  }
+
   /* The EIF section as a whole. Its cards are governed above like any other,
      but a section left standing with three hidden cards inside it is a header,
      four principles and a governance note about an offering that is not there.
