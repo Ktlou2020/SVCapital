@@ -57,7 +57,26 @@ router.get('/', async (req, res) => {
         (SELECT COUNT(*)
            FROM investment_pools ip4
           WHERE ip4.product_type = p.product_type
-            AND ip4.status IN ('open','filling','active')) AS open_pool_count
+            AND ip4.status IN ('open','filling','active')) AS open_pool_count,
+        /* WHAT A POOL YOU CAN INVEST IN NOW AIMS TO RETURN — the target,
+           set per pool, not the product's benchmark_rate, which is the
+           hurdle a performance fee is charged above.
+
+           The home page had no way to ask for this. Its Solar card said
+           "Avg. Return 12.00%" with no matured pool behind it, because
+           the only figures here were averages of pools that have ended
+           and the product's hurdle. A card cannot show an average of
+           nothing; it can show what the open pool is aiming at, and say
+           that is what it is.
+
+           MAX across the open pools, matching the headline rule the home
+           page already applies to solar — the card carries a "best
+           returns" ribbon and shows the best of the family. */
+        (SELECT MAX(ip5.annual_rate)
+           FROM investment_pools ip5
+          WHERE ip5.product_type = p.product_type
+            AND ip5.status IN ('open','filling','active')
+            AND COALESCE(ip5.annual_rate, 0) > 0)         AS open_target_rate
       FROM products p
       ${includeInactive ? '' : 'WHERE p.is_active = true'}
       ORDER BY p.sort_order, p.label

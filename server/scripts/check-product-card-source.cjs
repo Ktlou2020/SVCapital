@@ -39,6 +39,17 @@ const ok = (name, cond, detail) => {
 function El(tag, cls, text) {
   return {
     tag, cls: cls || '', textContent: text || '', style: {}, children: [],
+    parent: null, hidden: false, attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    removeAttribute(k) { delete this.attrs[k]; },
+    /* The block reaches UPWARDS from the gold figure to relabel the tile
+       around it, so a shim with no parent links cannot run it. */
+    closest(sel) {
+      const want = sel.replace(/^\./, '');
+      let n = this.parent;
+      while (n) { if (n.cls.split(/\s+/).includes(want)) return n; n = n.parent; }
+      return null;
+    },
     querySelector(sel) { return this.find(sel)[0] || null; },
     querySelectorAll(sel) { return this.find(sel); },
     find(sel) {
@@ -50,7 +61,7 @@ function El(tag, cls, text) {
       }
       return out;
     },
-    add(c) { this.children.push(c); return c; },
+    add(c) { c.parent = this; this.children.push(c); return c; },
   };
 }
 
@@ -68,24 +79,58 @@ function makeCard({ title, desc, rate, min, term, rateLabel = 'Target Share' }) 
   return card;
 }
 
-/* ── The code that ships, lifted ────────────────────────────────── */
+/* ── The code that ships, lifted ──────────────────────────────────
+   The block alone is not enough any more: it reads the term through a
+   formatter and the headline figure through a family-wide selector, and
+   stubbing those here would test the stubs. They are lifted from the
+   same file and run beside it, so what is under test is still only
+   code that ships. */
 function lift(file) {
   const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
   const i = src.indexOf('    if (prod) {\n      const card = document.querySelector');
   const j = src.indexOf('    // 2) Apply API color', i);
   if (i === -1 || j === -1) return null;
-  return src.slice(i, j);
+  const cut = (from, to) => {
+    const a = src.indexOf(from);
+    const b = a >= 0 ? src.indexOf(to, a + from.length) : -1;
+    return a >= 0 && b > a ? src.slice(a, b + to.length) : null;
+  };
+  const helpers = cut('const forHome = (key, src) => {', '? `${m} Months` : null;\n  };');
+  const family  = cut('const _declaredTypes', '|| [];');
+  const famFn   = cut('const familyTypes = homeKey =>', '\n  };');
+  const hmap    = cut('const homeMap = {', '\n  };');
+  if (!helpers || !family || !famFn || !hmap) return null;
+  return { block: src.slice(i, j), helpers: [hmap, family, famFn, helpers].join('\n') };
 }
 
-function render(block, { key = 'eif_murabaha', prod, rate = null, card }) {
+function render(lifted, { key = 'eif_murabaha', prod, rate = null, card,
+                          products = null }) {
+  const rows = products || (prod ? [Object.assign({ product_type: key }, prod)] : []);
+  const prodByType = {};
+  rows.forEach(r => { prodByType[r.product_type] = r; });
+  /* The two rate maps the selectors read, built the way the page builds
+     them: a target from a pool somebody can invest in now, the
+     product's hurdle only where there is no such pool. */
+  const poolTargetByType = {}, benchByType = {}, avgByType = {}, annualByType = {};
+  rows.forEach(r => {
+    const o = parseFloat(r.open_target_rate);
+    if (Number.isFinite(o) && o > 0) poolTargetByType[r.product_type] = o;
+    const b = parseFloat(r.benchmark_rate);
+    if (Number.isFinite(b) && b > 0) benchByType[r.product_type] = b;
+  });
+  const opened = [];
   const ctx = {
     document: { querySelector: sel =>
       (new RegExp(`\\[data-product="${key}"\\]`).test(sel) ? card : null) },
-    key, prod, rate, parseFloat, console,
+    key, prod, rate, parseFloat, console, Number, Array, Object, Set, String, RegExp,
+    prodByType, poolTargetByType, benchByType, avgByType, annualByType,
+    PARTNER_PROFILES: { 'The Solar Experts': { tagline: 't', profile: 'p' } },
+    _showPartnerModal: n => opened.push(n),
     fmtR: n => 'R' + Number(n || 0).toLocaleString('en-ZA'),
   };
   vm.createContext(ctx);
-  vm.runInContext(block, ctx);
+  vm.runInContext(lifted.helpers, ctx);
+  vm.runInContext(lifted.block, ctx);
   /* toLocaleString('en-ZA') separates thousands with a NON-BREAKING space,
      which renders identically and compares unequal. Normalised here rather
      than written into the expectation, so the assertion stays readable. */
@@ -102,12 +147,20 @@ function render(block, { key = 'eif_murabaha', prod, rate = null, card }) {
   };
 }
 
-for (const file of ['js/main.js', 'mobile/src/js/main.js']) {
+/* ONE COPY OF THE LANDING-PAGE SCRIPT, and the reason is below.
+   mobile/src/js/main.js was a copy of this file that SHADOWED it, so
+   every landing-page fix had to be made twice or silently missed the
+   app. It had already missed one: the family rule that lets a product
+   typed plainly `solar` reach its card never arrived there. And nothing
+   in the bundle loads main.js at all — the app opens straight into the
+   portal — so the copy was maintained for no reader. Deleted, which
+   hands it back to the shared layer, the remedy CLAUDE.md names. */
+for (const file of ['js/main.js']) {
   console.log(`\n${file}`);
-  const block = lift(file);
-  ok('the card updater is there to be run', !!block,
+  const lifted = lift(file);
+  ok('the card updater is there to be run', !!lifted,
      'it is lifted by its opening line — if that moved, this check is testing nothing');
-  if (!block) continue;
+  if (!lifted) continue;
 
   const STALE = { title: 'Murabaha Trade Finance', desc: 'hand-written copy',
                   rate: '11.50%', min: 'R500', term: '6 mo' };
@@ -116,7 +169,7 @@ for (const file of ['js/main.js', 'mobile/src/js/main.js']) {
                   min_investment: 100000, term_months: 6, benchmark_rate: 0.0925 };
 
   {
-    const out = render(block, { prod: PROD, card: makeCard(STALE) });
+    const out = render(lifted, { prod: PROD, card: makeCard(STALE) });
     ok('the minimum comes from the product record', out.min === 'R100 000', out.min);
     /* NOT the description. It is long-form copy for a detail view — the
        cattle one runs to several hundred words — and on a card it pushed the
@@ -131,28 +184,37 @@ for (const file of ['js/main.js', 'mobile/src/js/main.js']) {
   {
     /* An achieved average is written by the block before this one, so this
        must not overwrite it with the target. */
-    const out = render(block, { prod: PROD, rate: 0.0932, card: makeCard({ ...STALE, rate: '9.32%' }) });
+    const out = render(lifted, { prod: PROD, rate: 0.0932, card: makeCard({ ...STALE, rate: '9.32%' }) });
     ok('an achieved average is left alone', out.rate === '9.32%', out.rate);
   }
 
   {
-    const out = render(block, { prod: null, card: makeCard(STALE) });
+    const out = render(lifted, { prod: null, card: makeCard(STALE) });
     ok('a product the API does not carry leaves the card untouched',
        out.min === 'R500' && out.rate === '11.50%', JSON.stringify(out));
   }
 
   {
-    const out = render(block, { prod: { label: 'Murabaha Trade Finance' }, card: makeCard(STALE) });
+    const out = render(lifted, { prod: { label: 'Murabaha Trade Finance' }, card: makeCard(STALE) });
     ok('and a field it does not carry is not blanked',
        out.min === 'R500' && out.term === '6 mo', JSON.stringify(out));
   }
 
   {
-    /* Solar is three products behind one card, so its term is a range the
-       card states for itself — the same exception the modal already makes. */
-    const out = render(block, { key: 'solar', prod: { ...PROD, term_months: 84 },
-                                card: makeCard({ ...STALE, term: '5 / 6 / 7 yrs' }) });
-    ok('solar keeps the term range its own card states', out.term === '5 / 6 / 7 yrs', out.term);
+    /* SOLAR USED TO BE EXCEPTED HERE BY NAME, because one card stood for
+       solar_7yr, solar_6yr and solar_5yr and said "5 / 6 / 7 yrs" for
+       all three. One product replaced the three, so the exception
+       stopped protecting a range and started hiding the only term the
+       product has — which is what was reported. The term now comes from
+       the product like every other card's, and it is the TIER ROW, not
+       the term, that is dropped when a family has one product.
+       check-homepage-card-from-product.cjs holds that half. */
+    const out = render(lifted, { key: 'solar', prod: { ...PROD, term_months: 96 },
+                                 card: makeCard({ ...STALE, term: '5 / 6 / 7 yrs' }) });
+    ok('solar’s term comes from the product like every other card’s',
+       out.term === '8 yrs', out.term);
+    ok('  spelled in years, because 96 months is how nobody says it',
+       !/mo/.test(out.term), out.term);
   }
 }
 
@@ -162,7 +224,7 @@ console.log('\nthe description is in View Details, and nowhere on the card');
   ok('no card carries a description any more',
      !/class="product-card__desc"/.test(html),
      'a card with the product description on it is the layout this was changed to fix');
-  for (const file of ['js/main.js', 'mobile/src/js/main.js']) {
+  for (const file of ['js/main.js']) {
     const src = fs.readFileSync(path.join(ROOT, file), 'utf8');
     ok(`${file}: the detail view takes it from the product record`,
        /if \(prod\.description\) m\.desc\s*=\s*prod\.description;/.test(src),
@@ -185,6 +247,31 @@ console.log('\nand the markup a client reads before the API answers is not a wro
     const want = 'R' + Number(min).toLocaleString('en-US');
     ok(`${type}: the card's own minimum matches the product`, card.includes(want),
        `card does not say ${want} — on a slow connection this is the figure that is read`);
+  }
+}
+
+console.log('\nand the landing-page script has one copy, not two');
+{
+  /* A file in mobile/src/ shadows the shared one, so a fix made on the
+     web never reaches the app. That is what an override is FOR; it is
+     also how files quietly fall months behind. This one had, and had no
+     reader to fall behind for. Asserted so it cannot drift back in
+     without somebody deciding to. */
+  ok('mobile/src/ does not shadow the landing-page script',
+     !fs.existsSync(path.join(ROOT, 'mobile', 'src', 'js', 'main.js')),
+     'an override here means every card fix has to be made twice, and '
+     + 'the one that is forgotten fails silently');
+  const bundled = path.join(ROOT, 'mobile', 'www');
+  if (fs.existsSync(bundled)) {
+    const loaders = [];
+    for (const f of fs.readdirSync(bundled)) {
+      if (!f.endsWith('.html')) continue;
+      if (/\bjs\/main\.js/.test(fs.readFileSync(path.join(bundled, f), 'utf8'))) loaders.push(f);
+    }
+    ok('  and nothing in the app loads it, which is why there is no override',
+       loaders.length === 0,
+       `loaded by ${loaders.join(', ')} — if the app ever does render the `
+       + 'landing page, this script needs a deliberate decision, not a copy');
   }
 }
 

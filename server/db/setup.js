@@ -6565,6 +6565,35 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("62. Announce that the home page cards follow the product record", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-house-chimney', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['homepage-cards-from-products-2026-12',
+         'Editing a product now changes its card on the public home page',
+         'The product cards on svcapital.co.za were hand-written markup, and the page only '
+         + 'showed or hid them — so a product edited in the console changed its own detail view '
+         + 'and left the card in front of it saying something else. The solar card was the one '
+         + 'where every leftover showed at once: “5–7 yrs”, three tier rows quoting 5, 6 and '
+         + '7-year pools that have closed, a R10 000 minimum, and “Avg. Return 12.00%” on a '
+         + 'product with no matured pool anywhere behind it. The term, the minimum, the partner '
+         + 'and the headline figure are now read from the product, and the tier rows only show '
+         + 'where a family really has more than one product to compare. THE HEADLINE FIGURE IS '
+         + 'THREE DIFFERENT NUMBERS AND THE CARD NOW SAYS WHICH: the average a product’s '
+         + 'matured pools actually paid, labelled “Avg. Return”; failing that, the target of a '
+         + 'pool it is raising now, labelled “Target Return”; and only failing both, the '
+         + 'product’s benchmark — which is the hurdle a performance fee is charged above, not a '
+         + 'return anybody was paid, and is never labelled an average. A field you leave empty '
+         + 'is left as the page has it, so a half-filled product cannot blank a card.',
+         'Console → Products → open a product → Term (months), Minimum Investment, Partner Name '
+         + 'and Benchmark Rate, plus “Show on home page”. The target return comes from the pool: '
+         + 'Console → Investment Pools → the open pool → “Target Return”. The home page is '
+         + 'svcapital.co.za; the card updates on the next load.']);
+      if (rowCount) console.log('✅ Announced the product-driven home page cards.');
+    });
+
     await step("61. Announce one name for the target return", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

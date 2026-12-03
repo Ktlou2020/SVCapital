@@ -37,9 +37,9 @@ const PRODUCTS = {
     infoItems: [
       { label: 'Partner', value: 'The Solar Experts' },
       { label: 'Sector', value: 'Energy' },
-      { label: 'Benchmark', value: '13.00% p.a.' },
-      { label: 'Perf. Fee', value: 'N/A' },
-      { label: 'Pool Type', value: 'Time-based pool' },
+      { label: 'Location', value: 'Cape Town, SA' },
+      { label: 'Returns', value: 'Annual payouts' },
+      { label: 'Capital', value: 'End of term' },
     ]
   },
   solar5: {
@@ -55,9 +55,27 @@ const PRODUCTS = {
     infoItems: [
       { label: 'Partner', value: 'The Solar Experts' },
       { label: 'Sector', value: 'Energy' },
-      { label: 'Benchmark', value: '13.00% p.a.' },
-      { label: 'Perf. Fee', value: 'N/A' },
-      { label: 'Pool Type', value: 'Time-based pool' },
+      { label: 'Location', value: 'Cape Town, SA' },
+      { label: 'Returns', value: 'Annual payouts' },
+      { label: 'Capital', value: 'End of term' },
+    ]
+  },
+  solar6: {
+    name: 'Solar Investment (6yr)',
+    rate: 0.1390,
+    minInvest: 10000,
+    term: 72,
+    termUnit: 'months',
+    termYears: 6,
+    icon: 'fa-solar-panel',
+    color: '#4CAF50',
+    partner: 'The Solar Experts',
+    infoItems: [
+      { label: 'Partner', value: 'The Solar Experts' },
+      { label: 'Sector', value: 'Energy' },
+      { label: 'Location', value: 'Cape Town, SA' },
+      { label: 'Returns', value: 'Annual payouts' },
+      { label: 'Capital', value: 'End of term' },
     ]
   },
   short: {
@@ -73,8 +91,8 @@ const PRODUCTS = {
     infoItems: [
       { label: 'Partner', value: 'MoolaLend Pty Ltd' },
       { label: 'Sector', value: 'Credit' },
+      { label: 'Focus', value: 'SMME Finance' },
       { label: 'Benchmark', value: '12.00% p.a.' },
-      { label: 'Perf. Fee', value: 'N/A' },
       { label: 'Pool Type', value: 'Time-based pool' },
     ]
   },
@@ -145,6 +163,10 @@ const FAQ_DATA = {
     {
       q: 'Do you have a mobile app?',
       a: 'Yes! The SV Capital app is available on both the Apple App Store and Google Play Store. It gives you real-time visibility into your portfolio, pool progress, and payout tracking — all from your phone.'
+    },
+    {
+      q: 'What fees does SV Capital charge?',
+      a: 'A platform fee of 1% of your investment amount is charged once, at the time you invest. It covers running the platform — account administration, payment processing, reporting and support. The amount you enter when investing is the total that leaves your wallet: if you apply R1 010, then R1 000 goes into the pool and R10 is the platform fee. It shows as a separate fee line on your transaction history. No platform fee is charged when a matured investment is reinvested — the full matured amount rolls over. Each product also carries its own fees, set out in clause 9 of the Terms of Use.'
     },
     {
       q: 'Can I withdraw my funds early?',
@@ -265,7 +287,69 @@ const MODAL_DATA = {
       'Auto-reinvest option available at maturity'
     ]
   },
+
+  /* Ethical and Interest-Free. Keyed by product_type rather than by a home key,
+     because each is a single product rather than a family the way solar is —
+     which also means _applyLiveProductAverages() finds them by direct lookup
+     and overwrites this copy with whatever the admin console holds. What is
+     written here is the fallback for a first paint or a failed fetch. */
+  eif_murabaha: {
+    eyebrow: 'Murabaha Trade Finance',
+    title: 'A known mark-up on real goods.',
+    desc: 'SV Capital buys goods a business needs — stock, equipment, raw materials — and sells them on at a mark-up agreed and disclosed in full before the sale. The business pays in instalments. Your return is your share of that mark-up: a trading profit on an asset that was actually bought and actually sold, not a charge for the use of money.',
+    stats: [
+      { label: 'Target Profit Share', val: '11.50% p.a.' },
+      { label: 'Minimum', val: 'R500' },
+      { label: 'Term', val: '6 Months' }
+    ],
+    points: [
+      'SV Capital takes ownership of the goods before selling them on',
+      'The mark-up is fixed and disclosed in the contract — it never increases',
+      'No penalty interest: a late payer owes the same amount they always owed',
+      'Backed by the goods and by the buyer\'s trade receivables',
+      'Shorter term than most products on the platform'
+    ]
+  },
+  eif_ijara: {
+    eyebrow: 'Ijara Asset Leasing',
+    title: 'Rent from something you own.',
+    desc: 'The pool buys an income-producing asset — solar plant, delivery vehicles, plant and machinery — and leases it to an operator. Your return is rent. Because the pool owns the asset, it carries the ownership risks: if the asset cannot be used, the rent stops. That is what makes the income rent rather than interest.',
+    stats: [
+      { label: 'Target Profit Share', val: '12.50% p.a.' },
+      { label: 'Minimum', val: 'R1,000' },
+      { label: 'Term', val: '36 Months' }
+    ],
+    points: [
+      'The pool holds title to the asset for the life of the lease',
+      'Return is contracted rental income, paid over the lease term',
+      'Ownership risk sits with the pool — rent stops if the asset cannot be used',
+      'Major maintenance and insurance are the owner\'s cost, not the lessee\'s',
+      'Option to transfer the asset to the lessee at the end of the term'
+    ]
+  },
+  eif_mudarabah: {
+    eyebrow: 'Mudarabah Enterprise',
+    title: 'A share of the profit, and of the risk.',
+    desc: 'You provide the capital; a vetted operating partner provides the work. Profit is divided on a ratio agreed before a rand is deployed. If the venture loses money, the loss falls on the capital rather than on the partner — they lose their effort instead. Nothing is promised in advance, because a promised return on a partnership would be the thing this structure exists to avoid.',
+    stats: [
+      { label: 'Target Profit Share', val: '14.50% p.a.' },
+      { label: 'Minimum', val: 'R2,500' },
+      { label: 'Term', val: '12 Months' }
+    ],
+    points: [
+      'Profit split on a ratio fixed in advance — 80% investors, 20% manager',
+      'The figure shown is a target drawn from the venture\'s own projections, not a promise',
+      'Losses are borne by the capital; the operating partner forfeits their share of profit',
+      'Quarterly reporting on the underlying venture',
+      'Highest risk of the three EIF structures, and the highest potential share'
+    ]
+  },
 };
+
+/* The product_types that make up the Ethical and Interest-Free offering.
+   Named once: the section's visibility, its nav link and its cards all key
+   off this list. */
+const EIF_TYPES = ['eif_murabaha', 'eif_ijara', 'eif_mudarabah'];
 
 /* ═══════════════════════════════════════════════
    INITIALISATION
@@ -446,15 +530,36 @@ function initCalculator() {
 
   if (!slider) return;
 
+  const solarTerms = document.getElementById('calcSolarTerms');
+
   // Tab switching
   tabs.forEach(tab => {
     tab.addEventListener('click', () => {
       tabs.forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
-      currentCalcProduct = tab.dataset.calc;
+      const calc = tab.dataset.calc;
+      const isSolar = String(calc).startsWith('solar');
+      // Show the 5/6/7-year term selector only for Solar; default to the
+      // currently-selected solar term (or 7yr).
+      if (solarTerms) solarTerms.style.display = isSolar ? 'flex' : 'none';
+      currentCalcProduct = isSolar
+        ? (String(currentCalcProduct).startsWith('solar') ? currentCalcProduct : 'solar7')
+        : calc;
       updateCalculator();
     });
   });
+
+  // Solar term selector (5 / 6 / 7 years)
+  if (solarTerms) {
+    solarTerms.querySelectorAll('.calc-term-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        solarTerms.querySelectorAll('.calc-term-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentCalcProduct = btn.dataset.solar;   // solar5 | solar6 | solar7
+        updateCalculator();
+      });
+    });
+  }
 
   // Slider input
   slider.addEventListener('input', () => {
@@ -487,7 +592,7 @@ function updateCalculator() {
   const years = product.termYears;
   let returnsEarned, totalPayout;
 
-  if (currentCalcProduct === 'solar7' || currentCalcProduct === 'solar5') {
+  if (String(currentCalcProduct).startsWith('solar')) {
     // Solar: annual returns + capital at end
     returnsEarned = amount * ratePerYear * years;
     totalPayout = amount + returnsEarned;
@@ -578,12 +683,7 @@ function updateCalcChart(amount, totalReturns, product) {
         {
           label: 'Returns',
           data: returnsData,
-          backgroundColor: (ctx) => {
-            const gradient = ctx.chart.ctx.createLinearGradient(0, 0, 0, 180);
-            gradient.addColorStop(0, 'rgba(254,194,79,0.9)');
-            gradient.addColorStop(1, 'rgba(254,194,79,0.3)');
-            return gradient;
-          },
+          backgroundColor: '#fec24f',
           borderColor: '#fec24f',
           borderWidth: 1,
           borderRadius: 4,
@@ -592,7 +692,7 @@ function updateCalcChart(amount, totalReturns, product) {
     },
     options: {
       responsive: true,
-      maintainAspectRatio: true,
+      maintainAspectRatio: false,
       plugins: {
         legend: {
           labels: {
@@ -710,7 +810,7 @@ window.openModal = function(productKey) {
     <ul>
       ${data.points.map(p => `<li>${p}</li>`).join('')}
     </ul>
-    <a href="https://app.svcapital.co.za/register" class="btn btn--gold btn--full" target="_blank" style="margin-top:8px;">
+    <a href="signup.html" class="btn btn--gold btn--full" style="margin-top:8px;">
       Start Investing <i class="fa-solid fa-arrow-right"></i>
     </a>
     <p style="font-size:0.72rem; color:var(--text-dim); margin-top:12px; text-align:center;">
@@ -775,20 +875,21 @@ function initScrollAnimations() {
 
   document.querySelectorAll('.fade-up').forEach(el => fadeObserver.observe(el));
 
-  // Data-reveal system
-  const revealObserver = new IntersectionObserver(
+  // Data-reveal system — exposed globally so dynamically injected elements
+  // (e.g. testimonials loaded after DOMContentLoaded) can be observed.
+  window._revealObserver = new IntersectionObserver(
     (entries) => {
       entries.forEach(entry => {
         if (entry.isIntersecting) {
           entry.target.classList.add('in-view');
-          revealObserver.unobserve(entry.target);
+          window._revealObserver.unobserve(entry.target);
         }
       });
     },
     { threshold: 0.1, rootMargin: '0px 0px -30px 0px' }
   );
 
-  document.querySelectorAll('[data-reveal]').forEach(el => revealObserver.observe(el));
+  document.querySelectorAll('[data-reveal]').forEach(el => window._revealObserver.observe(el));
 }
 
 /* ═══════════════════════════════════════════════
@@ -860,6 +961,59 @@ document.querySelectorAll('.tier').forEach(tier => {
   });
 });
 
+/* ═══════════════════════════════════════════════
+   PRODUCTS SUBMENU
+
+   Products is the heading for the two items under it, not a third link beside
+   them. CSS opens the submenu on hover and on keyboard focus; neither of those
+   exists on a phone, where the nav is a slide-in panel, so the click is what
+   makes it reachable at all — and it is what a heading with a chevron looks
+   like it should do anyway.
+
+   The toggle is a <button>, which is also what keeps the panel open long
+   enough to use: every <a> inside the panel closes it, so while Products was a
+   link, tapping it shut the menu and jumped to the section before either
+   sub-item could be seen.
+   ═══════════════════════════════════════════════ */
+function initProductsSubmenu() {
+  const li     = document.querySelector('.nav-has-sub');
+  const toggle = document.getElementById('navProductsToggle');
+  const sub    = document.getElementById('navProductsSub');
+  if (!li || !toggle || !sub) return;
+
+  const setOpen = (open) => {
+    li.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+
+  toggle.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(!li.classList.contains('open'));
+  });
+
+  /* Choosing something closes it, so coming back to the panel does not find it
+     already open on a heading nobody pressed. */
+  sub.querySelectorAll('a').forEach(a => a.addEventListener('click', () => setOpen(false)));
+
+  document.addEventListener('click', (e) => {
+    if (!li.contains(e.target)) setOpen(false);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !li.classList.contains('open')) return;
+    setOpen(false);
+    toggle.focus();
+  });
+
+  /* Crossing the breakpoint swaps a floating card for an inline list. Leaving
+     it open across that means arriving at the other layout with a menu open
+     that nothing on screen explains. */
+  window.addEventListener('resize', () => setOpen(false));
+}
+
+document.addEventListener('DOMContentLoaded', initProductsSubmenu);
+
 /* ─── Active Nav Link Highlighting ─── */
 function initActiveNav() {
   const sections = document.querySelectorAll('section[id]');
@@ -904,14 +1058,22 @@ document.querySelectorAll('a[href^="#"]').forEach(anchor => {
    achieved average across each product's matured pools. Falls back silently
    to the static copy when there is no matured-pool data yet. */
 async function _applyLiveProductAverages() {
-  let products = [];
+  // Hide all product cards immediately so nothing flashes while the API fetch
+  // is in-flight. Cards are selectively un-hidden after the response arrives.
+  // Using visibility:hidden (not display:none) preserves grid layout during load.
+  const _allCards = document.querySelectorAll('.product-card[data-product]');
+  _allCards.forEach(c => { c.style.visibility = 'hidden'; });
+
+  let products = [], fetchOk = false;
   try {
-    const r = await fetch('/api/products');
-    if (!r.ok) return;
-    const d = await r.json();
-    products = d.data || [];
-  } catch (_) { return; }
-  if (!products.length) return;
+    const r = await fetch('/api/products?_=' + Date.now());
+    if (r.ok) { const d = await r.json(); products = d.data || []; fetchOk = true; }
+  } catch (_) {}
+
+  // If the fetch failed entirely, restore cards so a network error doesn't
+  // produce a blank product section. The admin's hide setting will apply on
+  // the next successful load.
+  if (!fetchOk) { _allCards.forEach(c => { c.style.visibility = ''; }); return; }
 
   // Populate the shared Utils cache so productInfo() returns API colors everywhere
   if (typeof Utils !== 'undefined') Utils.setProductCache(products);
@@ -931,8 +1093,28 @@ async function _applyLiveProductAverages() {
      calculator came out at 5/12 of what the product pays; a seven-year solar
      rate came out at seven TIMES it. */
   const avgByType = {}, annualByType = {}, prodByType = {};
+  /* THE TARGET, kept apart from the hurdle, because they are not the
+     same number and the card was showing one under the other's name.
+
+       open_target_rate  the annual_rate of a pool you can invest in
+                         today: what it AIMS to return. The admin console
+                         holds it per pool.
+       benchmark_rate    the hurdle. Anything a pool earns ABOVE it is
+                         split 80 to the client, 20 to SV Capital. Not a
+                         return, not a target, and not a promise.
+
+     The solar card read "Avg. Return 12.00%" with no matured pool
+     anywhere behind it — 12% being the hurdle, the only figure the page
+     could reach. Two maps rather than one so a family never averages a
+     pool's target together with a product's hurdle: pools first, and
+     the hurdle only where the family has no open pool at all. */
+  const poolTargetByType = {}, benchByType = {};
   products.forEach(p => {
     prodByType[p.product_type] = p;
+    const o = parseFloat(p.open_target_rate);
+    if (Number.isFinite(o) && o > 0) poolTargetByType[p.product_type] = o;
+    const b = parseFloat(p.benchmark_rate);
+    if (Number.isFinite(b) && b > 0) benchByType[p.product_type] = b;
     const c = parseInt(p.matured_pool_count) || 0;
     if (!(c > 0)) return;
     const a = p.avg_actual_rate != null ? parseFloat(p.avg_actual_rate) : null;
@@ -941,12 +1123,57 @@ async function _applyLiveProductAverages() {
     if (y != null && !isNaN(y)) annualByType[p.product_type] = y;
   });
 
+  /* The product types a home-page key stands for.
+
+     NOT JUST THE DECLARED LIST. The lists below name the types that
+     existed when they were written, so a product added since — one typed
+     simply `solar` rather than `solar_7yr` — belonged to no family: its
+     "Show on home page" switched nothing, and its colour and copy were
+     read from a product that may not even be there. A type that IS the
+     key, or begins with the key and an underscore, is part of that
+     family too. The declared list stays, because 'smme' is in the short
+     family and no name match would find it.
+
+     READ FROM homeMap, NOT calcKeyMap. The two name the same families,
+     and calcKeyMap is a `const` declared further down for the calculator
+     tabs — so reaching for it here runs in its temporal dead zone, where
+     even `typeof` throws rather than answering "undefined". That would
+     have taken the whole home page down on load. homeMap is initialised
+     just below and before anything calls this. */
+  const _declaredTypes = k => (homeMap[k] && homeMap[k].types) || [];
+  const familyTypes = homeKey => {
+    const byName = Object.keys(prodByType)
+      .filter(t => t === homeKey || t.startsWith(homeKey + '_'));
+    return Array.from(new Set(_declaredTypes(homeKey).concat(byName)));
+  };
+
+  /* WHICH PRODUCT'S COLOUR AND COPY THE CARD WEARS. `primary` names one
+     type, and a family whose primary is not in the API — because the
+     product was replaced by one with a different type — left the card
+     with the page's hand-written defaults and none of the admin's
+     colour. The declared primary still wins when it exists, so nothing
+     moves for a family that has one; otherwise the first product in the
+     family that is actually there speaks for it. */
+  const primaryFor = key => {
+    const declared = homeMap[key] && homeMap[key].primary;
+    if (declared && prodByType[declared]) return declared;
+    return familyTypes(key).find(t => prodByType[t]) || declared;
+  };
+
   // Map each home-page product key → the product_type(s) it represents.
   // `primary` is the single product whose admin-managed copy backs the modal.
   const homeMap = {
     cattle:   { types: ['cattle'], primary: 'cattle' },
     solar:    { types: ['solar_7yr', 'solar_6yr', 'solar_5yr'], primary: 'solar_7yr' },
     short:    { types: ['short_term', 'smme'], primary: 'short_term' },
+    /* Each EIF product is one product rather than a family the way solar is,
+       so its home key and its product_type are the same string. Being in here
+       is what gives these cards the same treatment as every other one: the
+       achieved average once pools mature, the admin's colour, and the admin's
+       copy in the View Details modal. */
+    eif_murabaha:  { types: ['eif_murabaha'],  primary: 'eif_murabaha' },
+    eif_ijara:     { types: ['eif_ijara'],     primary: 'eif_ijara' },
+    eif_mudarabah: { types: ['eif_mudarabah'], primary: 'eif_mudarabah' },
   };
 
   const fmtR = n => 'R' + Number(n || 0).toLocaleString('en-ZA');
@@ -954,18 +1181,50 @@ async function _applyLiveProductAverages() {
   /* One selection rule, applied to whichever of the two averages is being
      asked for, so the figure the card shows and the figure the calculator
      works from describe the same pools. */
+  /* familyTypes, NOT homeMap[key].types. The declared list names the
+     types that existed when it was written, and the one product that
+     replaced solar_7yr/6yr/5yr is typed simply `solar` — so its figures
+     were in none of the lists this selected over, and the card averaged
+     an empty set. The family rule already decides what the card shows
+     and hides; it decides what the card counts too. */
   const forHome = (key, src) => {
-    const vals = (homeMap[key].types || []).map(t => src[t]).filter(v => v != null);
+    const vals = familyTypes(key).map(t => src[t]).filter(v => v != null);
     if (!vals.length) return null;
     if (key === 'solar') return Math.max(...vals);           // headline shows best
     return vals.reduce((s, v) => s + v, 0) / vals.length;
   };
   const avgForHome    = key => forHome(key, avgByType);
   const annualForHome = key => forHome(key, annualByType);
+  /* Pools the family is raising now, else the family's hurdle. Never a
+     mixture of the two. */
+  const targetForHome = key => {
+    const fromPools = forHome(key, poolTargetByType);
+    return fromPools != null ? fromPools : forHome(key, benchByType);
+  };
+
+  /* 96 months is eight years, and the tile has room for the shorter of
+     the two readings. Months below two years, because "1 yrs" reads
+     worse than "12 mo" and a five-month pool has no years to state. */
+  const _termYears = months => {
+    const m = parseInt(months, 10);
+    return (Number.isFinite(m) && m >= 24 && m % 12 === 0) ? m / 12 : null;
+  };
+  const fmtTermShort = months => {
+    const y = _termYears(months);
+    if (y != null) return `${y} yrs`;
+    const m = parseInt(months, 10);
+    return (Number.isFinite(m) && m > 0) ? `${m} mo` : null;
+  };
+  const fmtTermLong = months => {
+    const y = _termYears(months);
+    if (y != null) return `${y} Years (${parseInt(months, 10)} Months)`;
+    const m = parseInt(months, 10);
+    return (Number.isFinite(m) && m > 0) ? `${m} Months` : null;
+  };
 
   Object.keys(homeMap).forEach(key => {
     const rate = avgForHome(key);
-    const prod = prodByType[homeMap[key].primary];
+    const prod = prodByType[primaryFor(key)];
 
     // 1) Average return (auto-calculated) — card + modal + calculator
     if (rate != null) {
@@ -1028,25 +1287,90 @@ async function _applyLiveProductAverages() {
         };
         const minEl = statVal(/min/i);
         if (minEl && prod.min_investment != null) minEl.textContent = fmtR(prod.min_investment);
-        /* Solar is three products behind one card, so its term is a range the
-           card states for itself — the same exception the modal makes. */
+        /* THE TERM. Solar was excepted here because one card stood for
+           three products and said "5\u20137 yrs" for all of them. One
+           product replaced the three, so the exception stopped
+           protecting a range and started hiding the only term there is.
+           It is gone; the tier row below is what goes instead when a
+           family has one product. */
         const termEl = statVal(/term/i);
-        if (termEl && prod.term_months != null && key !== 'solar') {
-          termEl.textContent = `${prod.term_months} mo`;
-        }
-        /* The rate only when there is no achieved average to prefer: a
-           product with no matured pool has nothing to average, and its
-           target — the figure the admin console holds — is what the label
-           beside it ("Target Share") is already promising. */
+        const termTxt = fmtTermShort(prod.term_months);
+        if (termEl && termTxt) termEl.textContent = termTxt;
+
+        /* THE FIGURE, and what the card calls it. Three numbers were
+           being used interchangeably under one label:
+
+             achieved   avg_actual_rate, over pools that have ENDED.
+                        A real average, and the only thing "Avg. Return"
+                        can honestly sit above.
+             target     the open pool's annual_rate. What it aims at.
+             hurdle     benchmark_rate. Where the 80/20 split starts.
+
+           The achieved average wherever there is one. Otherwise the
+           target, with the label corrected to say so — a card that
+           calls a target an average is claiming investors were paid it. */
         const rateEl = card.querySelector('.stat__value--gold');
-        if (rateEl && rate == null && prod.benchmark_rate != null) {
-          rateEl.textContent = (parseFloat(prod.benchmark_rate) * 100).toFixed(2) + '%';
+        const rateStat = rateEl && rateEl.closest('.stat');
+        if (rateEl && rate == null) {
+          const target = targetForHome(key);
+          if (target != null) {
+            rateEl.textContent = (target * 100).toFixed(2) + '%';
+            const lblEl = rateStat && rateStat.querySelector('.stat__label');
+            if (lblEl && /avg/i.test(lblEl.textContent || '')) {
+              lblEl.textContent = 'Target Return';
+            }
+          }
+        }
+        /* "p.a. (7yr)" names a term no product on this card has any
+           more. The term is in the tile beside it, so the qualifier goes
+           rather than be given a fresh number to go stale. */
+        const unitEl = rateStat && rateStat.querySelector('.stat__unit');
+        if (unitEl && /\(\s*\d+\s*yr/i.test(unitEl.textContent || '')) {
+          unitEl.textContent = 'p.a.';
+        }
+
+        /* THE TIER ROW: "5 Years 6.41% / 6 Years 15.53% / 7 Years
+           21.40%", hand-written, for three products that are no longer
+           sold. A family with one product has one term and one target,
+           both already in the tiles above; the rows beneath were
+           quoting pools that closed. Shown only where there really is
+           more than one product to compare. */
+        const tiersEl = card.querySelector('.product-card__tiers');
+        if (tiersEl && familyTypes(key).filter(t => prodByType[t]).length < 2) {
+          tiersEl.hidden = true;
+          tiersEl.style.display = 'none';
+        }
+
+        /* THE PARTNER, from the product record. The name AND the click
+           together: the button's handler looks the partner up by the
+           name passed to it, so renaming the label alone would open the
+           previous partner's profile. A name with no profile behind it
+           opens nothing at all, so the button stops pretending to be
+           one and the icon goes with it. */
+        const partnerBtn = card.querySelector('.product-card__partner');
+        const partnerEl  = partnerBtn && partnerBtn.querySelector('.pcp-name');
+        if (partnerEl && prod.partner_name
+            && prod.partner_name !== partnerEl.textContent.trim()) {
+          const name = prod.partner_name;
+          partnerEl.textContent = name;
+          const hasProfile = typeof PARTNER_PROFILES !== 'undefined'
+            && !!PARTNER_PROFILES[name];
+          partnerBtn.removeAttribute('onclick');
+          const icon = partnerBtn.querySelector('i');
+          if (hasProfile) {
+            partnerBtn.onclick = () => _showPartnerModal(name);
+            partnerBtn.setAttribute('aria-label', `About ${name}`);
+          } else {
+            partnerBtn.onclick = null;
+            partnerBtn.style.cursor = 'default';
+            if (icon) icon.style.display = 'none';
+          }
         }
       }
     }
 
     // 2) Apply API color to product card elements on the homepage
-    const primaryType = homeMap[key].primary;
+    const primaryType = primaryFor(key);
     const apiColor = prodByType[primaryType]?.color;
     if (apiColor) {
       const card = document.querySelector(`.product-card[data-product="${key}"]`);
@@ -1073,8 +1397,30 @@ async function _applyLiveProductAverages() {
       if (Array.isArray(m.stats)) {
         const minSt  = m.stats.find(s => /min/i.test(s.label));
         if (minSt && prod.min_investment != null)  minSt.val  = fmtR(prod.min_investment);
+        const famCount = familyTypes(key).filter(t => prodByType[t]).length;
         const termSt = m.stats.find(s => /term/i.test(s.label));
-        if (termSt && prod.term_months != null && key !== 'solar') termSt.val = `${prod.term_months} Months`;
+        const termLong = fmtTermLong(prod.term_months);
+        if (termSt && termLong) {
+          termSt.val = termLong;
+          /* "Terms: 8 Years" \u2014 the plural was for the three solar
+             products the one product replaced. */
+          if (famCount < 2 && /^terms$/i.test(termSt.label)) termSt.label = 'Term';
+        }
+        /* THE MODAL IS ONE CLICK FROM THE CARD AND MUST NOT CONTRADICT
+           IT. The achieved average is written in further up wherever
+           there is one. Where there is not, the card now shows the
+           target, so this shows the same target under the same name
+           rather than the figure somebody typed into the page \u2014 which
+           is how the modal came to offer 21.40% beside a card the admin
+           console had moved to 15%. */
+        const retSt = m.stats.find(s => /return|share/i.test(s.label));
+        if (retSt && avgForHome(key) == null) {
+          const target = targetForHome(key);
+          if (target != null) {
+            retSt.val = (target * 100).toFixed(2) + '%' + (key === 'short' ? '' : ' p.a.');
+            if (/avg/i.test(retSt.label)) retSt.label = 'Target Return';
+          }
+        }
       }
     }
   });
@@ -1085,26 +1431,113 @@ async function _applyLiveProductAverages() {
     solar:    ['solar_7yr', 'solar_6yr', 'solar_5yr'],
     short:    ['short_term', 'smme'],
   };
-  const calcTabMap = {
+  const calcTabMap = { // calc tab data-calc values → product home key
     cattle:   'cattle',
     solar7:   'solar',
+    solar6:   'solar',
     solar5:   'solar',
     short:    'short',
   };
 
+  /* A home key is visible when at least one product in its family asks to
+     be on the home page.
+
+     THE FAMILY IS NOT JUST THE HARDCODED LIST. calcKeyMap names the
+     product types that existed when it was written — solar_7yr, solar_6yr,
+     solar_5yr — so a solar product added since could set "Show on home
+     page" and change nothing: there is no card bound to it, and the Solar
+     card only listens to those three. The toggle was a control with no
+     effect, which is the hardest kind of bug to see from the console.
+
+     Any type that IS the key, or begins with the key and an underscore,
+     now counts as part of that family. It can only ever make a card
+     visible that a product asked to show, so it cannot reveal something
+     nobody opted into. The listed types stay, because 'smme' belongs to
+     the short family and no prefix would find it. */
   const homeVisible = {};
   Object.keys(calcKeyMap).forEach(homeKey => {
-    homeVisible[homeKey] = calcKeyMap[homeKey].some(t => {
+    homeVisible[homeKey] = familyTypes(homeKey).some(t => {
       const p = prodByType[t];
-      return p && p.display_on_homepage !== false;
+      return p && !!p.display_on_homepage;
     });
   });
 
+  // Resolve visibility for any key — homeMap group first, then direct product_type lookup
+  const resolveVisible = key => {
+    if (key in homeVisible) return homeVisible[key];
+    const p = prodByType[key]; // card data-product matches product_type directly
+    return p ? !!p.display_on_homepage : false; // not in API (inactive) → hide
+  };
+
+  // Hide/show product cards — use a class so the risk filter cannot accidentally
+  // restore cards that are hidden by display_on_homepage.
   document.querySelectorAll('.product-card[data-product]').forEach(card => {
-    const key = card.dataset.product;
-    if (key in homeVisible) card.style.display = homeVisible[key] ? '' : 'none';
+    const visible = resolveVisible(card.dataset.product);
+    card.style.visibility = '';
+    card.style.display    = '';
+    card.classList.toggle('product-card--hp-hidden', !visible);
   });
 
+  /* ── A switch with nowhere to act says so ─────────────────────────
+     The cards on this page are hand-written markup, each with its own
+     copy, figures and calculator; this script only shows and hides
+     them. So a product whose type belongs to no card can set "Show on
+     home page" and nothing happens anywhere — no error, no log, and
+     the setting reads as applied in the console. That is how a Solar
+     product came to be reported as missing from the home page.
+
+     Matching by family fixed the case where a card existed and was
+     listening for the wrong names. It cannot fix a product that has no
+     card at all: that needs somebody to write one. The least this can
+     do is say which product, and why nothing happened, rather than
+     leave it to be discovered. */
+  try {
+    const cardKeys = Array.from(document.querySelectorAll('.product-card[data-product]'))
+      .map(c => c.dataset.product);
+    const placed = type => cardKeys.some(k =>
+      (k in homeVisible) ? familyTypes(k).includes(type) : k === type);
+    const orphans = products
+      .filter(p => p && p.display_on_homepage && !placed(p.product_type))
+      .map(p => `${p.label || p.product_type} (${p.product_type})`);
+    if (orphans.length) {
+      console.warn(
+        `[home] ${orphans.length} product(s) are set to show on the home page but have no `
+        + `card to appear in, so the setting does nothing: ${orphans.join(', ')}. `
+        + `The cards on this page are static markup — one has to be added for a new `
+        + `product type, or the type has to belong to an existing family `
+        + `(${Object.keys(homeVisible).join(', ')}).`);
+    }
+  } catch (err) {
+    /* A diagnostic must never be the thing that breaks the page it is
+       diagnosing. */
+    console.warn('[home] could not check product placement:', err && err.message);
+  }
+
+  /* The EIF section as a whole. Its cards are governed above like any other,
+     but a section left standing with three hidden cards inside it is a header,
+     four principles and a governance note about an offering that is not there.
+     So the section, and its nav link, follow the cards. */
+  const eifVisible = EIF_TYPES.some(resolveVisible);
+  const eifSection = document.getElementById('eif');
+  if (eifSection) eifSection.style.display = eifVisible ? '' : 'none';
+  const eifNav = document.getElementById('navEifLink');
+  if (eifNav) eifNav.style.display = eifVisible ? '' : 'none';
+  if (eifVisible) _loadEifFaqs();
+
+  // Hide/show footer product links
+  document.querySelectorAll('[data-footer-product]').forEach(li => {
+    li.style.display = resolveVisible(li.dataset.footerProduct) ? '' : 'none';
+  });
+
+  // Update "X+ Products" stat in the deposit prompt modal
+  const visibleCount = Object.values(homeVisible).filter(Boolean).length;
+  document.querySelectorAll('.dp-stat__val').forEach(el => {
+    if (el.textContent.includes('+') && !isNaN(parseInt(el.textContent))) {
+      el.textContent = visibleCount + '+';
+    }
+  });
+
+  // Hide/show calculator tabs; if active tab hidden, activate first visible one
   const allTabs = document.querySelectorAll('.calc-tab[data-calc]');
   allTabs.forEach(tab => {
     const homeKey = calcTabMap[tab.dataset.calc];
@@ -1124,6 +1557,68 @@ async function _applyLiveProductAverages() {
   _showNextPoolClosing(products);
 }
 
+// ── Testimonials (dynamic) ────────────────────────────────────────────────
+(async function loadTestimonials() {
+  const grid = document.getElementById('testimonialsGrid');
+  if (!grid) return;
+
+  const FALLBACKS = [
+    { rating: 5, body: 'Platform is easy to use. Returns out perform all banks for all investments. Thanks for listening to us and introducing minor accounts. Real growth and nice diversification portfolios.', display_name: 'Sello Moja', initials: 'SM', featured: true },
+    { rating: 5, body: "The organisation really projected their company's value proposition fully towards me as their new client and my money is in safe hands.", display_name: 'Kabelo Rakgantso', initials: 'KR', featured: false },
+    { rating: 5, body: 'The entire process was quite seamless. Very impressed with your App. I absolutely have no complaints.', display_name: 'Nhlakanipho Mzobe', initials: 'NM', featured: false },
+    { rating: 5, body: 'For someone who is new to investing, it is very helpful with guiding you to investments that suit your needs and pocket.', display_name: 'Russel Chiume', initials: 'RC', featured: false },
+    { rating: 5, body: 'A professional service and great investment return.', display_name: 'William Keenan', initials: 'WK', featured: false },
+    { rating: 5, body: "I'm very happy with my experience and have no complaints.", display_name: 'Roland Hepson', initials: 'RH', featured: false },
+    { rating: 5, body: 'Customer service yase SV Capital is beautiful.', display_name: 'Nolukholo Gamede', initials: 'NG', featured: false },
+    { rating: 5, body: 'Great app for investing. I love it!', display_name: 'Travis Dikoko', initials: 'TD', featured: false },
+  ];
+
+  const renderCards = (items) => {
+    grid.innerHTML = items.map((t, i) => `
+      <div class="testimonial-card${t.featured ? ' testimonial-card--featured' : ''}" data-reveal="up" data-reveal-delay="${(i + 1) * 100}">
+        <div class="testimonial-stars">${'★'.repeat(t.rating || 5)}</div>
+        <p>"${t.body}"</p>
+        <div class="testimonial-author">
+          <div class="author-avatar">${t.initials}</div>
+          <div>
+            <strong>${t.display_name}</strong>
+            <div class="testimonial-verified">Verified Investor${t.product_label ? ' · ' + t.product_label : ''}</div>
+          </div>
+        </div>
+      </div>`).join('');
+    // Cards are injected after initScrollAnimations() already ran, so the
+    // IntersectionObserver never saw them. Re-observe new cards or mark
+    // them in-view immediately if the section is already visible.
+    const section = grid.closest('section');
+    const sectionTop = section ? section.getBoundingClientRect().top : Infinity;
+    grid.querySelectorAll('[data-reveal]').forEach((el, i) => {
+      if (sectionTop < window.innerHeight) {
+        // Section already in viewport — reveal with stagger, no observer needed
+        const delay = parseInt(el.dataset.revealDelay || '0', 10);
+        setTimeout(() => el.classList.add('in-view'), delay);
+      } else if (window._revealObserver) {
+        window._revealObserver.observe(el);
+      } else {
+        el.classList.add('in-view');
+      }
+    });
+  };
+
+  try {
+    const apiBase = (typeof window.__SVC_API_BASE__ !== 'undefined' ? window.__SVC_API_BASE__ : '/api/');
+    const res = await fetch(apiBase + 'testimonials/public');
+    if (res.ok) {
+      const data = await res.json();
+      const items = Array.isArray(data) ? data : (data.testimonials || []);
+      renderCards(items.length > 0 ? items : FALLBACKS);
+    } else {
+      renderCards(FALLBACKS);
+    }
+  } catch (_) {
+    renderCards(FALLBACKS);
+  }
+})();
+
 function _showNextPoolClosing(products) {
   let soonest = null, soonestProduct = null;
   (products || []).forEach(p => {
@@ -1141,7 +1636,7 @@ function _showNextPoolClosing(products) {
 
   const el = document.createElement('div');
   el.id = 'nextPoolClosing';
-  el.style.cssText = 'display:inline-flex;align-items:center;gap:10px;margin-top:16px;padding:9px 18px;border-radius:999px;background:rgba(254,194,79,0.12);border:1px solid rgba(254,194,79,0.3);color:#b8702a;font-weight:700;font-size:0.86rem';
+  el.style.cssText = 'display:inline-flex;align-items:center;gap:10px;margin-top:16px;padding:9px 18px;border-radius:999px;background:rgba(254,194,79,0.12);border:1px solid rgba(254,194,79,0.3);color:#b8702a;font-weight:700;font-size:0.86rem;white-space:nowrap;max-width:calc(100vw - 48px);overflow-x:auto';
   el.innerHTML = `<i class="fa-solid fa-clock"></i> Next pool closes ${dateStr}${days <= 60 ? ` — <span style="color:#e0571a">${days} day${days === 1 ? '' : 's'} left</span>` : ''}${soonestProduct && soonestProduct.label ? ` · ${soonestProduct.label}` : ''}`;
   header.appendChild(el);
 }
@@ -1214,7 +1709,22 @@ async function _applyTrackRecord() {
     data = (await r.json()).data || {};
   } catch (_) { return; }
 
-  const fam = { cattle: ['cattle'], solar: ['solar_7yr', 'solar_6yr', 'solar_5yr'], short: ['short_term', 'smme'] };
+  /* THE SAME FAMILY RULE THE CARDS USE, for the same reason: these
+     lists name the product types that existed when they were written,
+     so the product typed simply `solar` that replaced solar_7yr/6yr/5yr
+     belonged to no family here either, and its track record was dropped
+     on the floor. A type that IS the key, or begins with the key and an
+     underscore, is in that family too. */
+  const _famDeclared = {
+    cattle: ['cattle'],
+    solar:  ['solar_7yr', 'solar_6yr', 'solar_5yr'],
+    short:  ['short_term', 'smme'],
+  };
+  const fam = {};
+  Object.keys(_famDeclared).forEach(k => {
+    fam[k] = Array.from(new Set(_famDeclared[k].concat(
+      Object.keys(data).filter(t => t === k || t.startsWith(k + '_')))));
+  });
   const rand = n => 'R' + Number(n || 0).toLocaleString('en-ZA');
 
   Object.keys(fam).forEach(key => {
@@ -1293,3 +1803,65 @@ async function _applySolarTelemetry() {
 }
 
 document.addEventListener('DOMContentLoaded', _applySolarTelemetry);
+
+/* ─── Public product page: filter by risk band ───────────────────────── */
+/* The offering's FAQs, from the same product_faqs rows the portal reads.
+ *
+ * Not written into index.html. These answers describe how a structure avoids
+ * riba, and a second copy in static markup is a second thing to correct when
+ * the wording changes — which it will, at least once, when the Sharia review
+ * concludes. One source, corrected in the admin console.
+ *
+ * A failure leaves the section without its FAQ rather than without its
+ * products: the wrap starts hidden and is only revealed once rows arrive. */
+async function _loadEifFaqs() {
+  const wrap = document.getElementById('eifFaqWrap');
+  const list = document.getElementById('eifFaqList');
+  if (!wrap || !list || wrap.dataset.loaded) return;
+  wrap.dataset.loaded = '1';
+  let faqs = [];
+  try {
+    const r = await fetch('/api/products/faqs?category=eif');
+    if (r.ok) { const d = await r.json(); faqs = d.data || []; }
+  } catch (_) { /* section renders without it */ }
+  if (!faqs.length) return;
+  const esc = t => String(t == null ? '' : t)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  list.innerHTML = faqs.map(f => `
+    <div class="eif-faq-item">
+      <button class="eif-faq-q" type="button" onclick="toggleEifFaqItem(this)">
+        <span>${esc(f.question)}</span><i class="fa-solid fa-chevron-down"></i>
+      </button>
+      <div class="eif-faq-a">${esc(f.answer)}</div>
+    </div>`).join('');
+  wrap.style.display = '';
+}
+
+function toggleEifFaqItem(btn) {
+  const item = btn.closest('.eif-faq-item');
+  if (!item) return;
+  const wasOpen = item.classList.contains('open');
+  item.parentElement.querySelectorAll('.eif-faq-item.open').forEach(i => i.classList.remove('open'));
+  if (!wasOpen) item.classList.add('open');
+}
+window.toggleEifFaqItem = toggleEifFaqItem;
+
+function filterProductsByRisk(risk, btn) {
+  document.querySelectorAll('.product-risk-filter .prf-pill').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  let shown = 0;
+  /* Scoped to #products. The EIF cards sit in their own .products-grid inside
+     their own section, and an unscoped selector let the main section's risk
+     pills empty a section they do not belong to — choosing "Low" hid two of
+     the three EIF products with nothing on screen explaining why. */
+  document.querySelectorAll('#products .products-grid .product-card').forEach(card => {
+    if (card.classList.contains('product-card--hp-hidden')) return; // never reveal homepage-hidden products
+    const match = risk === 'all' || card.getAttribute('data-risk') === risk;
+    card.style.display = match ? '' : 'none';
+    if (match) shown++;
+  });
+  const empty = document.getElementById('prfEmpty');
+  if (empty) empty.style.display = shown === 0 ? 'block' : 'none';
+}
+window.filterProductsByRisk = filterProductsByRisk;

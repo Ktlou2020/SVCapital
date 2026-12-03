@@ -109,6 +109,17 @@ console.log('\na product that asks for the home page gets it');
      'dropping the declared lists for name matching alone would lose smme');
   ok('and the plain key matches its own product',
      visibleFor({ cattle: T(true) }).cattle === true);
+
+  /* THE BOUNDARY IS THE UNDERSCORE. A rule that widened to any type
+     merely STARTING with the key would put `shortcut_x` in the
+     short-term family and `solarium` in solar — switching on a card for
+     a product that has nothing to do with it, on a public page. */
+  ok('BUT A BARE PREFIX IS NOT A FAMILY MEMBER',
+     visibleFor({ shortcut_x: T(true) }).short === false,
+     'short + "cut_x" is not short_term; only the key plus an '
+     + 'underscore, or the key itself, belongs to the family');
+  ok('  nor is a longer word that merely begins the same way',
+     visibleFor({ solarium: T(true) }).solar === false);
 }
 
 /* ── The colour and copy the card wears ───────────────────────────── */
@@ -198,6 +209,58 @@ console.log('\nand a product with no card at all is named in the console');
      /catch \(err\) \{/.test(WARN) && /could not check product placement/.test(WARN),
      'a diagnostic must never be the thing that breaks the page it is '
      + 'diagnosing');
+}
+
+/* ── The same rule where the same list was copied ─────────────── */
+console.log('\nand the track record counts the same family the cards do');
+{
+  /* The declared list was written out a THIRD time further down the
+     file, for the track-record band under the products. Fixing the
+     cards and leaving this one meant a product typed simply `solar`
+     showed its card, wore its colour, and had no track record at all:
+     the band looked for solar_7yr/6yr/5yr in the API response and found
+     none of them. Same rule, derived from what the API actually
+     returned rather than from a list typed years ago. */
+  const a = MAIN.indexOf('const _famDeclared = {');
+  const b = a >= 0 ? MAIN.indexOf('\n  });', MAIN.indexOf('const fam = {};', a)) : -1;
+  ok('the track-record family rule is findable', a >= 0 && b > a, `${a} → ${b}`);
+  const SRC = a >= 0 && b > a ? MAIN.slice(a, b + 6) : '';
+
+  const famFor = data => {
+    // eslint-disable-next-line no-new-func
+    return new Function('data', `${SRC}\nreturn fam;`)(data);
+  };
+
+  ok('A PRODUCT TYPED solar IS IN THE SOLAR FAMILY HERE TOO',
+     famFor({ solar: {} }).solar.includes('solar'),
+     'otherwise the card is on the page with no track record beneath it');
+  ok('and a new variant is as well',
+     famFor({ solar_8yr: {} }).solar.includes('solar_8yr'));
+  ok('and the declared ones are still counted',
+     ['solar_7yr', 'solar_6yr', 'solar_5yr']
+       .every(t => famFor({}).solar.includes(t)),
+     'the retired pools still have a track record worth showing');
+  ok('and smme, which no name match would find',
+     famFor({}).short.includes('smme'), famFor({}).short.join(', '));
+
+  /* IT MUST NOT REACH ACROSS FAMILIES, and the boundary is the
+     UNDERSCORE, not the prefix: `shortcut_x` begins with the letters of
+     `short` and is a different product. Probing it against `solar`
+     proves nothing, because it does not begin with those letters
+     either — the probe has to name the family it could wrongly land in. */
+  ok('BUT A FAMILY DOES NOT SWALLOW A NEIGHBOUR',
+     !famFor({ shortcut_x: {} }).short.includes('shortcut_x'),
+     JSON.stringify(famFor({ shortcut_x: {} }).short));
+  ok('  nor one whose name merely starts the same way',
+     !famFor({ solarium: {} }).solar.includes('solarium'),
+     JSON.stringify(famFor({ solarium: {} }).solar));
+  ok('  and a declared member is not dragged into another family',
+     !famFor({ solar_8yr: {} }).short.includes('solar_8yr'),
+     JSON.stringify(famFor({ solar_8yr: {} }).short));
+  ok('and nothing is listed twice',
+     famFor({ solar: {}, solar_7yr: {} }).solar.length
+       === new Set(famFor({ solar: {}, solar_7yr: {} }).solar).size,
+     'a duplicated type double-counts the pools it paid out');
 }
 
 /* ── And the part that is still a gap ─────────────────────────────── */

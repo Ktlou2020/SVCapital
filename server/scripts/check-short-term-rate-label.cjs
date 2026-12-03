@@ -54,8 +54,16 @@ console.log('\nthe short-term card does not call its return per annum');
      'this is a rule about period returns, not a blanket ban on the words');
 }
 
+/* ONE COPY. mobile/src/js/main.js was a shadowing copy of this script,
+   and nothing in the app ever loaded it — the app opens straight into
+   the portal. It had already fallen behind on a landing-page fix while
+   this check went on passing over both, because these are source-text
+   probes and the stale copy still held the old lines they look for.
+   Deleted; check-product-card-source.cjs asserts it stays gone. */
+const LANDING_SCRIPTS = ['js/main.js'];
+
 console.log('\nnor does anything that fills it in afterwards');
-for (const f of ['js/main.js', 'mobile/src/js/main.js']) {
+for (const f of LANDING_SCRIPTS) {
   const src = read(f);
   ok(`${f}: the live figure is written without a per-annum qualifier for short-term`,
      /st\.val = pct \+ \(key === 'short' \? '' : ' p\.a\.'\)/.test(src),
@@ -78,7 +86,7 @@ for (const f of ['js/main.js', 'mobile/src/js/main.js']) {
 }
 
 console.log('\nthe calculator is fed the annual figure, because it multiplies by the term');
-for (const f of ['js/main.js', 'mobile/src/js/main.js']) {
+for (const f of LANDING_SCRIPTS) {
   const src = read(f);
   ok(`${f}: both averages are read off the API, not just one`,
      /avg_actual_rate != null \? parseFloat\(p\.avg_actual_rate\)/.test(src)
