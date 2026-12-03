@@ -9709,6 +9709,14 @@ async function submitKycDocument() {
     }
     Toast.success('Document submitted! The compliance team will review it within 1–2 business days.');
     SVC.track('svc_kyc_uploaded', { doc_type: docType });
+    /* CLEARED HERE, ON SUCCESS, AND THROUGH THE ONE FUNCTION THAT CLEARS
+       ALL THREE — the variable, the chip and the input. It used to be
+       done in `finally`, which also ran when the upload FAILED: the
+       variable went to null while the chip went on naming the file, so
+       the retry the error toast asks for hit "An attachment is required"
+       with the attachment visibly listed above it. Whatever the
+       outcome, what the page shows and what it holds now agree. */
+    _kycClearFile();
     Modal.close('kycUploadModal');
     // Refresh both KYC panels with a single shared fetch (Bug #7 fix)
     _refreshKycPanels();
@@ -9722,9 +9730,14 @@ async function submitKycDocument() {
     }
     console.error('[submitKycDocument]', e);
   } finally {
-    // Bug #8/12 fix: always clear _kycFile reference — prevents stale large object
-    // sitting in memory after a failed upload
-    _kycFile = null;
+    /* THE SELECTION SURVIVES A FAILURE, DELIBERATELY. This cleared
+       _kycFile unconditionally to keep a large object from sitting in
+       memory after a failed upload. The object it was worried about is
+       the base64 string, which is a local in the try block and is
+       collected either way; _kycFile is a File handle, which is a
+       reference to something the browser already holds. So the clear
+       bought nothing and cost the user the one thing they needed to
+       retry — on a failure, their selection is exactly what must stay. */
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Submit for Review'; }
   }
 }
