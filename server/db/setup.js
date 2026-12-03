@@ -6565,6 +6565,57 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("64. Announce finding a client by sub-account number", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-magnifying-glass', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['sub-account-number-search-2026-12',
+         'A sub-account number now finds the client it belongs to',
+         'Searching the investor list for a sub-account number — the SA- number '
+         + 'printed on the statement a client is reading to you over the phone — used '
+         + 'to return the sub-account row on its own, under a heading saying "0 '
+         + 'investors", with nothing to say whose account it was. The search now '
+         + 'matches the parent too, so you get the client and their sub-accounts '
+         + 'together, exactly as if you had searched the client’s name. Part of the '
+         + 'number is enough, and the sub-account’s name works as well. The '
+         + 'sub-account number is also now listed in the client’s own profile, beside '
+         + 'each sub-account, so you can read them all off one screen instead of '
+         + 'opening each in turn.',
+         'Console → Clients → the search box (type the SA- number). The numbers are '
+         + 'listed at Console → Clients → open a client → Sub-accounts tab → '
+         + '“Account No.”.']);
+      if (rowCount) console.log('✅ Announced sub-account number search.');
+    });
+
+    await step("63. Announce adding funds to a sub-account by hand", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-wallet', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['sub-account-manual-credit-2026-12',
+         'Funds can be added to a sub-account’s wallet by hand',
+         'A sub-account holds its own wallet, separate from its parent’s, and there '
+         + 'was no way to put money into it by hand — the manual credit could only '
+         + 'reach the parent. There is now an Add Funds button on the sub-account '
+         + 'itself. IT CREDITS THAT SUB-ACCOUNT AND NOT THE PARENT: the two are '
+         + 'separate pots, and the window says which one it is about before you '
+         + 'confirm. A closed sub-account is refused, because closing one sweeps its '
+         + 'wallet and settles it, so a credit afterwards would sit where nobody can '
+         + 'use it. Every manual credit — to a client or a sub-account — is now '
+         + 'assessed by the AML rules and written to the audit log with your name on '
+         + 'it. The Add Funds button on the client list used to do neither; it now '
+         + 'opens the same window as everything else, with a notes field and a '
+         + 'confirmation instead of a browser prompt.',
+         'Console → Clients → open a client → Sub-accounts tab → open a sub-account → '
+         + '“Add Funds”, beside Wallet Balance. For a client’s own wallet it is the '
+         + 'Add Funds button on their row in Console → Clients. Both show in '
+         + 'Compliance & Audit as wallet.manual_credit.']);
+      if (rowCount) console.log('✅ Announced sub-account manual credit.');
+    });
+
     await step("62. Announce that the home page cards follow the product record", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

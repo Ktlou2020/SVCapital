@@ -5498,6 +5498,12 @@
     </div>
     <div class="modal__body">
       <input type="hidden" id="manualCreditInvestorId">
+      <input type="hidden" id="manualCreditSubAccountId">
+      <!-- Which wallet this is about. A parent's wallet and its
+           sub-accounts' are separate pots, and this is the only control
+           that puts money into one by hand, so it says which rather than
+           leaving it to be inferred from the screen it was opened from. -->
+      <div id="manualCreditTarget" style="display:none;font-size:0.78rem;line-height:1.5;color:var(--text-muted);background:var(--dark-3);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px"></div>
       <div class="form-group" style="margin-bottom:14px">
         <label class="form-label">Amount (R)</label>
         <input type="number" id="manualCreditAmount" class="form-input" placeholder="e.g. 5000.00" min="0.01" step="0.01">
@@ -5677,7 +5683,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.3/jspdf.plugin.autotable.min.js"></script>
 <script src="../js/api.js?v=33"></script>
 <script src="../js/investor-documents.js?v=9"></script>
-<script src="js/admin.js?v=250"></script>
+<script src="js/admin.js?v=251"></script>
 <!-- sv-intelligence.js hidden -->
 </body>
 </html>

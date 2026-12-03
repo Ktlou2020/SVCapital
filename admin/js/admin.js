@@ -2422,13 +2422,40 @@ function setupInvestorFilters() {
     const so = sortSel ? sortSel.value : 'date_desc';
     const loginSet = STATE.investorLoginSet || new Set();
     STATE.filters.investors = { q, st, ky, ty, pv, lo, rs, so };
+
+    /* A SUB-ACCOUNT'S NUMBER FINDS THE FAMILY IT BELONGS TO.
+       The sub-account rows already matched their own reference, but the
+       PARENT row did not — so searching SA-D7IHJT, the number printed on
+       the statement a client is holding, returned the sub-account row
+       floating on its own under a heading that said "0 investors", with
+       nothing to say whose it was. Searching the parent's name has always
+       shown both rows; searching the sub-account's number now shows the
+       same two, from the other end.
+
+       Built per run rather than kept on STATE, because the sub-accounts
+       list is reloaded underneath this and a cached index would answer
+       for accounts that have since been renamed or closed. It is a walk
+       over a few thousand rows behind a 250ms debounce. */
+    const parentsWithMatchingSub = new Set();
+    if (q) {
+      for (const sa of (STATE.subAccounts || [])) {
+        if (!sa.parent_investor_id) continue;
+        if ((sa.sa_reference || '').toLowerCase().includes(q)
+            || (sa.name || '').toLowerCase().includes(q)
+            || (sa.id || '').toLowerCase().includes(q)) {
+          parentsWithMatchingSub.add(sa.parent_investor_id);
+        }
+      }
+    }
+
     filteredInvestors = STATE.investors.filter(inv => {
       const name = `${inv.first_name||''} ${inv.last_name||''}`.toLowerCase();
       const matchQ  = !q  || name.includes(q)
                           || (inv.email||'').toLowerCase().includes(q)
                           || (inv.id||'').toLowerCase().includes(q)
                           || (inv.phone||'').includes(q)
-                          || (inv.id_number||'').includes(q);
+                          || (inv.id_number||'').includes(q)
+                          || parentsWithMatchingSub.has(inv.id);
       const matchSt = st === 'archived' ? (inv.status === 'archived' || inv.status === 'suspended')
         : st ? inv.status === st
         : true;
@@ -2637,7 +2664,13 @@ function viewSubAccount(saId) {
       <div class="info-row"><span class="info-row__label">Sub-Account FICA</span><span class="info-row__value" style="color:${saKycColor};font-weight:700"><i class="fa-solid ${saKycIcon}" style="margin-right:5px"></i>${saKycStatus.charAt(0).toUpperCase()+saKycStatus.slice(1)}</span></div>
       <div class="info-row"><span class="info-row__label">Parent FICA</span><span class="info-row__value" style="color:${ficaColor};font-weight:700"><i class="fa-solid ${ficaIcon}" style="margin-right:5px"></i>${_ficaDisplayLabel(ficaNorm)}</span></div>
       <div class="info-row"><span class="info-row__label">Bank Documents</span><span class="info-row__value" style="color:${bankColor};font-weight:700">${bankLabel}</span></div>
-      <div class="info-row"><span class="info-row__label">Wallet Balance</span><span class="info-row__value td-gold fw-700">${Utils.rand(parseFloat(sa.wallet_balance)||0)}</span></div>
+      <div class="info-row"><span class="info-row__label">Wallet Balance</span><span class="info-row__value td-gold fw-700">
+        ${Utils.rand(parseFloat(sa.wallet_balance)||0)}
+        ${sa.status === 'closed' ? '' : `<button class="btn btn--success btn--sm"
+          style="padding:3px 10px;font-size:0.72rem;margin-left:10px"
+          onclick='openManualCreditModal(${_esc(JSON.stringify(sa.parent_investor_id))}, ${_esc(JSON.stringify(parentName))}, ${_esc(JSON.stringify({ id: sa.id, name: sa.name, balance: sa.wallet_balance }))})'><i
+          class="fa-solid fa-plus" style="margin-right:4px"></i>Add Funds</button>`}
+      </span></div>
       <div class="info-row"><span class="info-row__label">Total Invested</span><span class="info-row__value fw-700">${Utils.rand(totalInvested)}</span></div>
       <div class="info-row"><span class="info-row__label">Investments</span><span class="info-row__value">${activeInv} active / ${invCount} total</span></div>
       <div class="info-row" style="align-items:flex-start">
@@ -3921,7 +3954,7 @@ async function viewInvestor(id) {
       </div>
     </div>
     <table class="data-table">
-      <thead><tr><th>Name</th><th>Type</th><th>Wallet</th><th>Invested</th><th>KYC</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Account No.</th><th>Type</th><th>Wallet</th><th>Invested</th><th>KYC</th><th></th></tr></thead>
       <tbody>
         ${invSubAccounts.map(sa => {
           const saInvs = invsts.filter(i => i.sub_account_id === sa.id);
@@ -3930,6 +3963,14 @@ async function viewInvestor(id) {
           const kycCls = sa.kyc_status === 'approved' ? 'badge--green' : sa.kyc_status === 'under_review' ? 'badge--yellow' : 'badge--grey';
           return `<tr>
             <td style="font-weight:600">${_esc(sa.name)}</td>
+            <!-- The number the client quotes and staff are asked for. It
+                 was on the sub-account's own screen and on the investor
+                 list, and missing from the one table that lists a
+                 client's sub-accounts together — so the way to read it
+                 off was to open each one in turn. Monospaced and in the
+                 same gold as the parent's account number above, because
+                 it is the same kind of thing. -->
+            <td style="font-family:monospace;font-size:0.76rem;color:#ffe86a;font-weight:700;white-space:nowrap">${_esc(sa.sa_reference || '—')}</td>
             <td style="font-size:0.78rem;text-transform:capitalize">${(sa.account_type||'').replace(/_/g,' ')}</td>
             <td style="font-weight:700;font-variant-numeric:tabular-nums">${Utils.rand(sa.wallet_balance)}</td>
             <td style="font-weight:700;font-variant-numeric:tabular-nums">${Utils.rand(invested)}</td>
@@ -4622,28 +4663,17 @@ function _exportRewardsCSV() {
   Toast.success(`Exported ${rows.length} row${rows.length === 1 ? '' : 's'}`);
 }
 
-async function depositToInvestor(investorId, investorName, currentBalance) {
-  const amtStr = prompt(`Add funds to ${investorName}'s wallet.\nCurrent balance: ${Utils.rand(currentBalance)}\n\nEnter amount (R):`);
-  if (!amtStr) return;
-  const amount = parseFloat(amtStr);
-  if (!amount || amount <= 0) { Toast.error('Invalid amount'); return; }
-  try {
-    // Creating a completed deposit transaction triggers the server-side wallet
-    // credit hook atomically — do NOT also update wallet_balance directly or
-    // the balance is credited twice.
-    await API.transactions.create({
-      id:          Utils.genId('TXN'),
-      investor_id: investorId,
-      type:        'deposit',
-      amount,
-      status:      'completed',
-      reference:   `ADMIN-DEP-${Date.now()}`,
-      description: `Admin manual deposit — wallet top-up for ${investorName}`,
-    });
-    Toast.success(`${Utils.rand(amount)} added to ${investorName}'s wallet`);
-    Modal.close('investorDetailModal');
-    await loadInvestors();
-  } catch (e) { Toast.error('Failed to add funds'); }
+/* THE SAME ENDPOINT THE RECONCILIATION SCREEN USES, which it did not
+   before. This posted a completed deposit row to the tables API, which
+   credits the right wallet but runs NO AML ASSESSMENT and writes no
+   wallet.manual_credit audit entry — so the console had two ways to put
+   money into a wallet by hand, and the one on the investor list, reached
+   through a browser prompt() with no notes field and no confirmation,
+   was the unwatched one. On a platform where the largest deposits arrive
+   by bank transfer and are credited by hand, that is the path the rules
+   most need to see. Both now go through /api/admin/manual-credit. */
+function depositToInvestor(investorId, investorName) {
+  openManualCreditModal(investorId, investorName);
 }
 
 async function _recalcInvestorWallet(investorId, investorName, btn) {
@@ -20815,35 +20845,71 @@ function renderReconcTable(keepPage) {
     </div>`;
 }
 
-function openManualCreditModal(investorId, investorName) {
+/* `sub` names a sub-account to credit instead of the parent's own wallet:
+   { id, name, balance }. The two are separate pots, and the modal says
+   WHICH ONE it is about rather than leaving the operator to infer it from
+   whichever screen they opened it from — this is the only control on the
+   console that puts money into a wallet by hand. */
+function openManualCreditModal(investorId, investorName, sub) {
   document.getElementById('manualCreditInvestorId').value = investorId;
-  document.getElementById('manualCreditInvestorName').textContent = investorName;
+  document.getElementById('manualCreditSubAccountId').value = sub ? sub.id : '';
+  document.getElementById('manualCreditInvestorName').textContent =
+    sub ? `${sub.name} — sub-account of ${investorName}` : investorName;
+
+  const target = document.getElementById('manualCreditTarget');
+  if (target) {
+    target.innerHTML = sub
+      ? `<i class="fa-solid fa-layer-group" style="margin-right:6px;color:#eda5ff"></i>`
+        + `Crediting the <strong>${_esc(sub.name)}</strong> sub-account wallet`
+        + (sub.balance != null
+            ? ` · currently ${_esc(Utils.rand(parseFloat(sub.balance) || 0))}` : '')
+        + `. The parent wallet is not touched.`
+      : `<i class="fa-solid fa-wallet" style="margin-right:6px;color:#fec24f"></i>`
+        + `Crediting <strong>${_esc(investorName)}</strong>'s own wallet. `
+        + `Any sub-account wallets are separate and are not touched.`;
+    target.style.display = '';
+  }
   document.getElementById('manualCreditAmount').value = '';
   document.getElementById('manualCreditNotes').value = '';
   Modal.open('manualCreditModal');
 }
 
 async function submitManualCredit() {
-  const investorId = document.getElementById('manualCreditInvestorId').value;
+  const investorId   = document.getElementById('manualCreditInvestorId').value;
+  const subAccountId = document.getElementById('manualCreditSubAccountId').value || null;
   const amount = parseFloat(document.getElementById('manualCreditAmount').value);
   const notes = document.getElementById('manualCreditNotes').value.trim();
-  if (!investorId || isNaN(amount) || amount <= 0) { Toast.error('Enter a valid positive amount'); return; }
+  if ((!investorId && !subAccountId) || isNaN(amount) || amount <= 0) {
+    Toast.error('Enter a valid positive amount'); return;
+  }
   const name = document.getElementById('manualCreditInvestorName').textContent;
   if (!await Confirm.ask(`Credit R${amount.toFixed(2)} to ${name}?`, { body: notes || 'No notes provided.', confirmLabel: 'Credit Wallet' })) return;
   try {
     const res = await fetch('/api/admin/manual-credit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ investorId, amount, notes: notes || null }),
+      body: JSON.stringify({ investorId, subAccountId, amount, notes: notes || null }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Request failed');
     Toast.success(`Wallet credited R${amount.toFixed(2)} successfully`);
     Modal.close('manualCreditModal');
-    // Refresh investor data so reconciliation reflects the new balance
-    const inv = STATE.investors.find(i => i.id === investorId);
-    if (inv) inv.wallet_balance = (parseFloat(inv.wallet_balance) || 0) + amount;
-    renderReconcTable();
+    /* THE BALANCE THE SERVER MOVED, not whichever one is nearer to hand.
+       The response says which wallet it credited; adding the amount to
+       the investor regardless would leave the console showing a parent
+       wallet that grew by money that went to a sub-account. */
+    if (json.credited_to === 'sub_account' && json.sub_account_id) {
+      const sa = (STATE.subAccounts || []).find(a => a.id === json.sub_account_id);
+      if (sa) sa.wallet_balance = (parseFloat(sa.wallet_balance) || 0) + amount;
+    } else {
+      const inv = STATE.investors.find(i => i.id === (json.investor_id || investorId));
+      if (inv) inv.wallet_balance = (parseFloat(inv.wallet_balance) || 0) + amount;
+    }
+    if (json.aml_flagged) {
+      Toast.warning(`An AML review has been raised: ${json.aml_reason || 'see compliance'}`);
+    }
+    if (typeof renderReconcTable === 'function'
+        && document.getElementById('reconcFooter')) renderReconcTable();
   } catch (e) {
     Toast.error('Credit failed: ' + (e.message || 'unknown error'));
   }

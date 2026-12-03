@@ -1,6 +1,6 @@
 {
   "note": "What each check asserted when this was last written. run-checks refuses a check that asserts fewer. Raise it with node server/scripts/run-checks.cjs --update-floor",
-  "total": 12473,
+  "total": 12536,
   "checks": {
     "check-apply-android.cjs": 20,
     "check-shared-api.cjs": 22,
@@ -70,7 +70,7 @@
     "check-switch-target-options.cjs": 29,
     "check-tab-load-guards.cjs": 46,
     "check-transaction-dates.cjs": 21,
-    "check-utils-calls.cjs": 1829,
+    "check-utils-calls.cjs": 1827,
     "check-account-closure.cjs": 39,
     "check-account-statement.cjs": 13,
     "check-action-centre.cjs": 22,
@@ -82,7 +82,7 @@
     "check-agreement-signing.cjs": 93,
     "check-agreement-switch.cjs": 18,
     "check-ai-course-generation.cjs": 60,
-    "check-aml-hold.cjs": 59,
+    "check-aml-hold.cjs": 60,
     "check-analytics-kpis.cjs": 24,
     "check-analytics-period.cjs": 22,
     "check-analytics-queries.cjs": 21,
@@ -264,6 +264,7 @@
     "check-stokvel-shares.cjs": 87,
     "check-stokvel-statement.cjs": 58,
     "check-sub-account-attribution.cjs": 36,
+    "check-sub-account-manual-credit.cjs": 64,
     "check-sub-account-maturity.cjs": 10,
     "check-subaccount-close.cjs": 35,
     "check-subaccount-deposit-routing.cjs": 16,

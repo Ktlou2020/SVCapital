@@ -315,9 +315,21 @@ const SA  = 'SA-AML-1';
     {
       const MC = strip(fs.readFileSync(path.join(ROOT, 'server', 'routes', 'manualCredit.js'), 'utf8'));
       ok('IT IS ASSESSED AT ALL NOW',
-         /aml\.checkDeposit\(pool, investorId, numAmount, reference\)/.test(MC),
+         /aml\.checkDeposit\(pool, investor\.id, numAmount, reference\)/.test(MC),
          'the rules were wired into the card path only, and the largest '
          + 'deposits on this platform arrive by EFT and are credited here');
+      /* investor.id, NOT the investorId off the request. The endpoint now
+         also credits a sub-account, and a sub-account is a pot rather
+         than a person: its parent is read off the row and that is who the
+         rules are applied to. Assessing whoever the caller named would
+         let a credit be weighed against the wrong person, and a client
+         whose deposits are split across sub-accounts meet no rule at
+         all. */
+      ok('  AGAINST THE PERSON READ OFF THE ROW, NOT THE ONE REQUESTED',
+         /amlInvestorId = sa\.parent_investor_id/.test(MC)
+         && !/aml\.checkDeposit\(pool, investorId/.test(MC),
+         'a sub-account is a pot, and the rules are about the legal person '
+         + 'behind it');
       ok('and awaited, not fire-and-forget',
          /await aml\.checkDeposit/.test(MC),
          'a ticket that fails to be written is worth knowing about');

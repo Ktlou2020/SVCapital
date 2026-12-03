@@ -19,24 +19,73 @@ const { cashMovementSQL, cashMovement: CASH_MOVEMENT, movesCash,
         recordTransaction, actorFromRequest } = require('../services/ledger');
 const feeReversal = require('../services/feeReversal');
 
+/* A SUB-ACCOUNT IS CREDITED THROUGH HERE TOO, not through a second path.
+
+   Money can be put into a sub-account's wallet only by this endpoint, for
+   the reason the AML note below gives: a manual credit is the one way
+   large sums arrive without a gateway, and the rules, the ledger and the
+   audit entry all hang off this handler. Crediting a sub-account by
+   POSTing a deposit row to the tables API would credit the right wallet
+   — that route knows the split — and skip every one of those.
+
+   The parent is read OFF THE SUB-ACCOUNT, never taken from the body. The
+   AML assessment is raised against the legal person behind the wallet, so
+   letting the caller name that person separately would let a credit be
+   assessed against the wrong one. An investorId that disagrees is an
+   error rather than something to quietly correct: the two naming
+   different people means the caller is working from something stale, and
+   guessing which half is right is how money lands in the wrong wallet. */
 router.post('/manual-credit', async (req, res) => {
   try {
-    const { investorId, amount, notes } = req.body;
+    const { investorId, subAccountId, amount, notes } = req.body;
     const numAmount = parseFloat(amount);
-    if (!investorId || isNaN(numAmount) || numAmount <= 0) {
-      return res.status(400).json({ error: 'investorId and a positive amount are required.' });
+    if (isNaN(numAmount) || numAmount <= 0) {
+      return res.status(400).json({ error: 'A positive amount is required.' });
+    }
+    if (!investorId && !subAccountId) {
+      return res.status(400).json({ error: 'investorId or subAccountId is required.' });
     }
 
     const reference = 'MC-' + require('crypto').randomUUID().replace(/-/g, '').slice(0, 12).toUpperCase();
 
     const client = await pool.connect();
-    let investor;
+    let investor, subAccount = null, amlInvestorId = investorId;
     try {
       await client.query('BEGIN');
 
+      if (subAccountId) {
+        const { rows: [sa] } = await client.query(
+          `SELECT id, name, account_type, status, parent_investor_id
+             FROM sub_accounts WHERE id = $1 FOR UPDATE`,
+          [subAccountId]
+        );
+        if (!sa) {
+          await client.query('ROLLBACK');
+          return res.status(404).json({ error: 'Sub-account not found.' });
+        }
+        /* CLOSING A SUB-ACCOUNT SWEEPS ITS WALLET TO ZERO and settles what
+           was in it. Crediting one afterwards puts money somewhere the
+           client cannot reach and the close has already accounted for. */
+        if (sa.status === 'closed') {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            error: `${sa.name} is closed. Closing a sub-account sweeps its wallet, `
+                 + 'so a credit now would sit where nobody can use it. Credit the '
+                 + 'parent wallet instead, or reopen the sub-account first.' });
+        }
+        if (investorId && investorId !== sa.parent_investor_id) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            error: 'That sub-account belongs to a different investor. Reload the '
+                 + 'page and try again.' });
+        }
+        subAccount = sa;
+        amlInvestorId = sa.parent_investor_id;
+      }
+
       const { rows: [inv] } = await client.query(
         'SELECT id, first_name, last_name, email FROM investors WHERE id = $1 FOR UPDATE',
-        [investorId]
+        [amlInvestorId]
       );
       if (!inv) {
         await client.query('ROLLBACK');
@@ -45,14 +94,29 @@ router.post('/manual-credit', async (req, res) => {
       investor = inv;
 
       await recordTransaction(client, {
-        investorId, type: 'deposit', amount: numAmount, reference,
-        description: 'Manual wallet credit', notes: notes || null,
+        investorId: inv.id, subAccountId: subAccount ? subAccount.id : null,
+        type: 'deposit', amount: numAmount, reference,
+        description: subAccount
+          ? `Manual wallet credit — ${subAccount.name}`
+          : 'Manual wallet credit',
+        notes: notes || null,
       }, actorFromRequest(req));
 
-      await client.query(
-        'UPDATE investors SET wallet_balance = wallet_balance + $1, updated_at = NOW() WHERE id = $2',
-        [numAmount, investorId]
-      );
+      /* The same split the tables API applies: a sub-account deposit
+         credits the sub-account, everything else the investor. Never
+         both — the parent's wallet and its sub-accounts' are separate
+         pots, and crediting the pair would invent the amount twice. */
+      if (subAccount) {
+        await client.query(
+          'UPDATE sub_accounts SET wallet_balance = wallet_balance + $1, updated_at = NOW() WHERE id = $2',
+          [numAmount, subAccount.id]
+        );
+      } else {
+        await client.query(
+          'UPDATE investors SET wallet_balance = wallet_balance + $1, updated_at = NOW() WHERE id = $2',
+          [numAmount, inv.id]
+        );
+      }
 
       await client.query('COMMIT');
     } catch (err) {
@@ -77,16 +141,26 @@ router.post('/manual-credit', async (req, res) => {
        Awaited, unlike the fire-and-forget call the card path used to make:
        a ticket that fails to be written is worth knowing about, and this
        response is not on a client's critical path. */
-    const flag = await aml.checkDeposit(pool, investorId, numAmount, reference)
+    /* AGAINST THE PARENT, FOR A SUB-ACCOUNT'S CREDIT TOO. A sub-account
+       is a pot belonging to a legal person; the rules are about that
+       person, and a client whose deposits are split across four
+       sub-accounts must not thereby meet no rule at all. */
+    const flag = await aml.checkDeposit(pool, investor.id, numAmount, reference)
       .catch(e => { console.error('[aml] manual credit assessment failed:', e.message); return null; });
 
+    const who = subAccount
+      ? `sub-account ${subAccount.name} (${subAccount.id}) of investor `
+        + `${investor.first_name} ${investor.last_name} (${investor.id})`
+      : `investor ${investor.first_name} ${investor.last_name} (${investor.id})`;
     setImmediate(() => audit.log({
       actorId:    req.user.id,
       actorEmail: req.user.email,
       action:     'wallet.manual_credit',
-      entityType: 'investors',
-      entityId:   investorId,
-      description: `Manual wallet credit of R${numAmount} to investor ${investor.first_name} ${investor.last_name} (${investorId}). Ref: ${reference}. Notes: ${notes || 'none'}`
+      /* The entity is the wallet that moved, so the sub-account's own
+         history shows the credit rather than only the parent's. */
+      entityType: subAccount ? 'sub_accounts' : 'investors',
+      entityId:   subAccount ? subAccount.id : investor.id,
+      description: `Manual wallet credit of R${numAmount} to ${who}. Ref: ${reference}. Notes: ${notes || 'none'}`
                  + (flag && flag.flagged ? ` AML FLAGGED: ${flag.reason}` : ''),
       ip:         req.ip,
     }).catch(() => {}));
@@ -95,6 +169,9 @@ router.post('/manual-credit', async (req, res) => {
        review has been raised rather than finding out from the ticket
        queue. */
     res.json({ success: true, reference,
+               credited_to: subAccount ? 'sub_account' : 'investor',
+               sub_account_id: subAccount ? subAccount.id : null,
+               investor_id: investor.id,
                aml_flagged: !!(flag && flag.flagged),
                aml_reason: (flag && flag.reason) || null });
   } catch (err) {
