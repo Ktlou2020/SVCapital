@@ -258,8 +258,7 @@ async function runMaturityProcessing(opts = {}) {
           `UPDATE investment_pools
               SET status = 'matured', updated_at = NOW()
             WHERE id = $1
-              AND end_date IS NOT NULL
-              AND end_date <= NOW()
+              AND ${POOL_MATURED()}
               AND status IN ('open','filling','active','waitlist')
               AND NOT EXISTS (
                 /* ACTIVE ONES ONLY, and that is the whole correction.
@@ -394,6 +393,43 @@ async function runMaturityProcessing(opts = {}) {
    cancelled investment is not unfinished work, and treating it as such is
    what held the reported pool open.
    ──────────────────────────────────────────────────────────── */
+/* ── WHEN A POOL MATURES, WHICH IS NOT WHEN IT STOPS RAISING ───────
+   investment_pools.start_date and end_date are the FUNDRAISING WINDOW:
+   when the pool opens to money and when it shuts. setup.js spells it
+   out where it repairs pools whose window runs backwards — "not the
+   term" — and the cycler sets them that way, naming a pool for the
+   month it CLOSES in. The term is maturity_date, which is close plus
+   term_months, and investment_start_date is close plus a day.
+
+   Every query here closed pools on end_date, so a pool was marked
+   matured the moment it stopped accepting money — months or years
+   before the money inside it was due back. It mostly went unseen
+   because the NOT EXISTS guard held those pools open on their own
+   investments, which is a different rule doing this one's job by
+   accident; the visible symptom was 19 pools a night logged as "past
+   their end date" when they had merely finished raising.
+
+   maturity_date where the pool has one, which is every pool the console
+   creates. Where it does not, the derivation setup.js documents: close
+   plus term_months. NEVER end_date alone.
+
+   term_months IS NOT NULL is required for that fallback rather than
+   defaulting to six months, because this closes pools and posts their
+   summaries. A pool whose term nobody recorded has no knowable maturity,
+   and guessing one could close it early; it is reported instead. That is
+   the one place this is stricter than investmentTerm.js, which defaults
+   to six — it is choosing a date for a new investment, where an
+   imperfect date beats none, and this is ending a contract.
+
+   NULL propagates through the comparison, so a pool with no maturity and
+   no usable term simply does not match. That is the safe direction. */
+const POOL_MATURITY = (q = '') =>
+  `COALESCE(${q}maturity_date,
+            CASE WHEN ${q}term_months IS NOT NULL AND ${q}end_date IS NOT NULL
+                 THEN ${q}end_date + (${q}term_months || ' months')::interval
+            END)`;
+const POOL_MATURED = (q = '') => `(${POOL_MATURITY(q)}) <= NOW()`;
+
 async function closeMaturedPools() {
   /* ── A ROW THAT CANNOT BE UPDATED MUST NOT STOP THE REST ───────────
      investment_pools_window_ck (end_date > start_date) was added NOT
@@ -414,14 +450,34 @@ async function closeMaturedPools() {
      reason. */
   const stuck = await pool.query(`
     SELECT id, name, start_date, end_date FROM investment_pools
-     WHERE end_date IS NOT NULL AND end_date <= NOW()
+     WHERE ${POOL_MATURED()}
        AND status IN ('open','filling','active','waitlist')
        AND start_date IS NOT NULL AND end_date <= start_date`);
   if (stuck.rowCount) {
-    console.warn(`[maturity] ${stuck.rowCount} pool(s) past their end date CANNOT be closed: `
+    console.warn(`[maturity] ${stuck.rowCount} matured pool(s) CANNOT be closed: `
       + 'they close before they open, which the database refuses to update. '
       + 'Correct the dates in the console: '
       + stuck.rows.map(r => `${r.name || r.id}`).join(', '));
+  }
+
+  /* ── AND A POOL WHOSE MATURITY NOBODY RECORDED ────────────────────
+     It is past its close, so it is taking no more money, and there is
+     neither a maturity_date nor a term to derive one from. It will never
+     be closed by this sweep and nothing would have said so: on the old
+     rule it was closed on its close date, which is why the gap was
+     invisible. Named here so somebody can fill the field in rather than
+     find the pool sitting open a year later. */
+  const undated = await pool.query(`
+    SELECT id, name, end_date::text FROM investment_pools
+     WHERE status IN ('open','filling','active','waitlist')
+       AND end_date IS NOT NULL AND end_date <= NOW()
+       AND maturity_date IS NULL AND term_months IS NULL
+     ORDER BY end_date
+     LIMIT 20`);
+  for (const u of undated.rows) {
+    console.warn(`[maturity] ${u.name || u.id} has no maturity date and no term, so it `
+      + `cannot be matured automatically (closed to new money on ${u.end_date}). `
+      + 'Set its maturity date in the console.');
   }
 
   /* ── AND WHY THE REST ARE STILL OPEN ──────────────────────────────
@@ -439,8 +495,7 @@ async function closeMaturedPools() {
       JOIN investments i ON i.pool_id = p.id
                         AND i.status = 'active'
                         AND i.maturity_processed_at IS NULL
-     WHERE p.end_date IS NOT NULL
-       AND p.end_date <= NOW()
+     WHERE ${POOL_MATURED('p.')}
        AND p.status IN ('open','filling','active','waitlist')
      GROUP BY p.id, p.name
      ORDER BY COUNT(i.id) DESC
@@ -454,8 +509,7 @@ async function closeMaturedPools() {
   const swept = await pool.query(`
     UPDATE investment_pools p
        SET status = 'matured', updated_at = NOW()
-     WHERE p.end_date IS NOT NULL
-       AND p.end_date <= NOW()
+     WHERE ${POOL_MATURED('p.')}
        AND p.status IN ('open','filling','active','waitlist')
        /* Skip the rows the constraint would refuse — see above. */
        AND (p.start_date IS NULL OR p.end_date > p.start_date)
@@ -468,7 +522,7 @@ async function closeMaturedPools() {
      RETURNING p.id, p.name`);
   if (!swept.rowCount) return 0;
 
-  console.log(`[maturity] ${swept.rowCount} pool(s) past their end date closed off: `
+  console.log(`[maturity] ${swept.rowCount} matured pool(s) closed off: `
     + swept.rows.map(r => `${r.name || r.id}`).join(', '));
   /* The summary is stored by the per-investment path when that is what
      closes the pool; a pool closed here may never have had that moment,

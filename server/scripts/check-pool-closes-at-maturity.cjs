@@ -72,12 +72,32 @@ const INVESTOR = 'INV-POOLCLOSE-1';
       `INSERT INTO investors (id, first_name, last_name, email, status, kyc_status)
        VALUES ($1,'Pool','Close','pool-close@example.test','active','approved')`, [INVESTOR]);
 
-    /* end_date yesterday: the term has ended, as the reported pool's had. */
-    const mkPool = async (id, status, endOffsetDays) => db.query(
-      `INSERT INTO investment_pools
-         (id, name, product_type, status, min_investment, end_date, created_at)
-       VALUES ($1,$2,'shortterm',$3,1000, CURRENT_DATE + ($4 || ' days')::interval, NOW())`,
-      [id, `Close check ${id}`, status, String(endOffsetDays)]);
+    /* MATURITY, NOT THE CLOSE DATE, AND THEY ARE DIFFERENT THINGS.
+       investment_pools.end_date is when the pool stops taking money;
+       maturity_date is when the money is due back. The sweep used to
+       read end_date, so a pool was marked matured the day it finished
+       raising — and logged 19 a night as "past their end date" when
+       they had only stopped selling.
+
+       `maturity` defaults to the same offset as the close, so every
+       case written before this change still means what it said: the
+       term has ended. Where the two are given separately, that is the
+       distinction under test. */
+    const mkPool = async (id, status, endOffsetDays, opts = {}) => {
+      const maturity = opts.maturity === undefined ? endOffsetDays : opts.maturity;
+      return db.query(
+        `INSERT INTO investment_pools
+           (id, name, product_type, status, min_investment, end_date,
+            maturity_date, term_months, created_at)
+         VALUES ($1,$2,'shortterm',$3,1000,
+                 CURRENT_DATE + ($4 || ' days')::interval,
+                 CASE WHEN $5::text IS NULL THEN NULL
+                      ELSE CURRENT_DATE + ($5 || ' days')::interval END,
+                 $6, NOW())`,
+        [id, `Close check ${id}`, status, String(endOffsetDays),
+         maturity === null ? null : String(maturity),
+         opts.term === undefined ? null : opts.term]);
+    };
 
     const mkInv = async (id, poolId, status, processed) => db.query(
       `INSERT INTO investments
@@ -300,12 +320,103 @@ const INVESTOR = 'INV-POOLCLOSE-1';
     }
 
     await clean();
+/* ── The distinction the change exists for ─────────────────────────── */
+    console.log('\na pool that has only stopped RAISING is not matured');
+    {
+      /* THE REPORTED NOISE, AND THE REAL RISK UNDER IT. A short-term
+         pool closes to new money the month it opens and pays out months
+         later. Sweeping on end_date called it matured the moment it
+         stopped selling; what kept the money safe was a different rule
+         entirely — the NOT EXISTS guard on unprocessed investments —
+         doing this one's job by accident. Give it a pool with no
+         outstanding work and the old rule closed it years early. */
+      await mkPool(P('M1'), 'open', -30, { maturity: 90 });
+      await CRON_MOD.closeMaturedPools();
+      ok('A POOL PAST ITS CLOSE BUT NOT ITS MATURITY STAYS OPEN',
+         await statusOf(P('M1')) === 'open',
+         'closed to new money 30 days ago, due back in 90 — marking it '
+         + 'matured now is wrong by three months');
+
+      await mkPool(P('M2'), 'open', -120, { maturity: -1 });
+      await CRON_MOD.closeMaturedPools();
+      ok('  and one past its maturity closes',
+         await statusOf(P('M2')) === 'matured', await statusOf(P('M2')));
+
+      /* AND THE DIAGNOSTIC AGREES WITH THE SWEEP. "stays open" is for a
+         pool that is DUE and cannot close; a pool still inside its term
+         is not staying open, it is simply running. Reading end_date
+         here is what put 19 of them in the log every night, each one
+         inviting somebody to investigate a pool that was working
+         perfectly. The two must be driven by one rule. */
+      /* An earlier section clears investments to reach the catch-up's
+         early return, so the investor row is re-made here rather than
+         assumed. */
+      await db.query(
+        `INSERT INTO investors (id, first_name, last_name, email, status, kyc_status)
+         VALUES ($1,'Pool','Close','pool-close@example.test','active','approved')
+         ON CONFLICT (id) DO NOTHING`, [INVESTOR]);
+      await mkPool(P('M6'), 'open', -30, { maturity: 90 });
+      await mkInv(I('M6'), P('M6'), 'active', false);
+      const lines6 = [];
+      const realLog6 = console.log;
+      console.log = (...a) => { lines6.push(a.join(' ')); };
+      try { await CRON_MOD.closeMaturedPools(); } finally { console.log = realLog6; }
+      ok('A POOL STILL INSIDE ITS TERM IS NOT REPORTED AS HELD OPEN',
+         !lines6.some(l => /stays open/.test(l) && l.includes(P('M6'))),
+         'it has outstanding work because it is not due yet, which is '
+         + 'not something to investigate: '
+         + JSON.stringify(lines6.filter(l => /stays open/.test(l))));
+      ok('  and it is certainly not closed',
+         await statusOf(P('M6')) === 'open', await statusOf(P('M6')));
+    }
+
+    console.log('\nand a pool with no maturity date falls back to its term');
+    {
+      /* setup.js documents the derivation: maturity is close plus
+         term_months. Kept for pools old enough to predate the column. */
+      await mkPool(P('M3'), 'open', -400, { maturity: null, term: 6 });
+      await CRON_MOD.closeMaturedPools();
+      ok('close + term_months is used when maturity_date is empty',
+         await statusOf(P('M3')) === 'matured',
+         'closed 400 days ago on a six-month term is long due');
+
+      await mkPool(P('M4'), 'open', -30, { maturity: null, term: 6 });
+      await CRON_MOD.closeMaturedPools();
+      ok('  and it is a real term, not a rounding to now',
+         await statusOf(P('M4')) === 'open',
+         'closed 30 days ago on a six-month term is not due for another five');
+    }
+
+    console.log('\nand one whose maturity nobody recorded is left alone, and said so');
+    {
+      /* NOT CLOSED ON A GUESS. This sweep ends contracts and writes
+         their summaries; a pool with no maturity and no term has no
+         knowable end, and defaulting to six months could close it
+         early. It is named in the log instead. */
+      const warnings = [];
+      const realWarn = console.warn;
+      console.warn = (...a) => warnings.push(a.join(' '));
+      await mkPool(P('M5'), 'open', -400, { maturity: null, term: null });
+      try { await CRON_MOD.closeMaturedPools(); } finally { console.warn = realWarn; }
+
+      ok('A POOL WITH NEITHER IS NOT CLOSED ON A GUESS',
+         await statusOf(P('M5')) === 'open',
+         'guessing a term to close a contract on is worse than leaving it');
+      ok('  AND IT IS NAMED, SO SOMEBODY CAN FILL THE FIELD IN',
+         warnings.some(w => w.includes(P('M5')) || w.includes(`Close check ${P('M5')}`)),
+         'on the old rule it was closed on its close date, so this gap '
+         + 'was invisible: ' + JSON.stringify(warnings.slice(0, 3)));
+      ok('  saying what is missing',
+         warnings.some(w => /no maturity date and no term/i.test(w)),
+         JSON.stringify(warnings.slice(0, 3)));
+    }
+
   } catch (e) {
     fail++;
     console.log(`  ✗ the cron could not be driven\n      ${e.stack || e.message}`);
   } finally {
     await db.end().catch(() => {});
-    console.log(`\n${pass} passed, ${fail} failed`);
+        console.log(`\n${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);
   }
 })();

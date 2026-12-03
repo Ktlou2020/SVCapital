@@ -1,6 +1,6 @@
 {
   "note": "What each check asserted when this was last written. run-checks refuses a check that asserts fewer. Raise it with node server/scripts/run-checks.cjs --update-floor",
-  "total": 12435,
+  "total": 12473,
   "checks": {
     "check-apply-android.cjs": 20,
     "check-shared-api.cjs": 22,
@@ -39,6 +39,7 @@
     "check-investment-detail-renders.cjs": 24,
     "check-investment-row-open.cjs": 18,
     "check-js-parses.cjs": 7,
+    "check-kyc-upload-retry.cjs": 29,
     "check-ledger-gap-screen.cjs": 25,
     "check-marketplace-close-date.cjs": 32,
     "check-markup-interpolation.cjs": 17,
@@ -200,7 +201,7 @@
     "check-pe-monitor.cjs": 187,
     "check-persona-playbook.cjs": 52,
     "check-platform-fee.cjs": 28,
-    "check-pool-closes-at-maturity.cjs": 17,
+    "check-pool-closes-at-maturity.cjs": 26,
     "check-pool-cycle-trigger.cjs": 61,
     "check-pool-lapsed-sweep.cjs": 20,
     "check-pool-maturity-report.cjs": 69,
