@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The 30-day notice fund for groups &mdash; SV Capital</title>
+  <!-- Not indexed while the fund is under review. The platform setting
+       notice_fund_live is held false until finance and compliance have
+       approved "the fund, its documents and its pricing"; this page is one
+       of those documents. Remove this line when the fund goes live. -->
+  <meta name="robots" content="noindex, nofollow" />
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700&family=Fraunces:opsz,wght@9..144,500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/templates.css?v=1" />
+</head>
+<body>
+<!-- What the 30-day notice fund is, for the groups that would put money in
+     it. NOT a template: the constitution and investment policy are the
+     group's own documents to fill in and adopt, and this one describes a
+     product of ours, so nothing on it is editable.
+
+     Every figure and rule here is read off the code that runs the fund —
+     services/noticeFund.js for the rules, db/setup.js for the record — and
+     where the code calls the monthly return a projection, so does this.
+     The one number that is an illustration rather than a fact is marked as
+     one in the text. -->
+<div class="tp-bar">
+  <div class="tp-bar__in">
+    <a href="stokvels.html"><img src="assets/sv-capital-logo-horizontal-white-text.png" alt="SV Capital" /></a>
+    <div>
+      <a class="tp-btn tp-btn--ghost" href="group-constitution-template.html">Constitution template</a>
+      <button class="tp-btn" type="button" onclick="window.print()">Print or save as PDF</button>
+    </div>
+  </div>
+</div>
+
+<div class="tp-draft" id="tpDraft" role="note">
+  <b>Draft &mdash; the fund is not open yet.</b>
+  The 30-day notice fund has not been released to groups. Its pricing and this document are still
+  with finance and compliance. Nothing here is an offer, and your group cannot put money in yet.
+</div>
+
+<main class="tp-doc">
+  <p class="tp-note tp-noprint">
+    This describes how the fund works. It is not financial advice and does not recommend that your
+    group put money in. If your group wants advice, speak to an authorised financial adviser.
+  </p>
+
+  <h1>The 30-day notice fund</h1>
+  <p class="tp-sub">For groups that hold an account with SV Capital</p>
+
+  <h2>1. What it is</h2>
+  <ol>
+    <li>A pooled fund your group holds <strong>beside its wallet</strong>. It is always open to
+      money coming in. Money comes out after the group gives notice.</li>
+    <li>It is for money the group does not need this week. <strong>It is not an emergency
+      fund:</strong> once the group asks for money back it takes at least 30 days to arrive.</li>
+    <li>The group holds <strong>units</strong> in the fund, not rands. The value of a unit changes
+      day by day, so what the group&rsquo;s holding is worth depends on the day you look.</li>
+  </ol>
+
+  <h2>2. Putting money in</h2>
+  <ol>
+    <li>Money moves out of the group wallet, so it goes through the mandate like any other
+      investment: <strong>the signatories approve the amount and the fund</strong>, and that
+      approval is spent once on that one deposit.</li>
+    <li>There is a <strong>platform fee of 1%, charged on top of what you put in</strong>. The
+      amount the signatories approve is the amount that reaches the fund; the wallet pays that
+      amount plus the fee. Put R100&nbsp;000 in and R100&nbsp;000 reaches the fund while
+      R101&nbsp;000 leaves the wallet.</li>
+    <li>If the fund has a minimum, it is measured against <strong>the amount reaching the
+      fund</strong>, never against what leaves the wallet.</li>
+    <li>Money in buys units at that day&rsquo;s price, so it starts earning from the day it
+      arrives rather than from the start of the month.</li>
+  </ol>
+
+  <h2>3. What the money earns</h2>
+  <ol>
+    <li>The fund&rsquo;s managers declare a <strong>projected monthly return</strong> before each
+      month begins. That rate sets the unit price for every day of the month.</li>
+    <li>Within a month the price rises <strong>day by day</strong>, and each month starts from
+      where the last one ended &mdash; so the return stays in the fund and
+      <strong>compounds monthly while accruing daily</strong>.</li>
+    <li><strong>It is a projection, not a promise.</strong> The managers may amend it while the
+      month is still running. Once a month has ended they post that month&rsquo;s
+      <strong>actual</strong> return, which is final and replaces the projection in every price
+      from then on.</li>
+    <li>Every change to a projected or an actual rate is recorded &mdash; who changed it, when,
+      and from what to what. Your group can ask us for that record.</li>
+    <li>If a month has no declared rate, the fund cannot be priced for that month. Money waiting
+      to go in or come out <strong>waits for the rate rather than being dealt at a guess</strong>.</li>
+  </ol>
+
+  <h2>4. Taking money out</h2>
+  <ol>
+    <li>The group gives notice. The money is paid <strong>no sooner than 30 days</strong>
+      afterwards &mdash; or longer, if the fund your group is in has a longer notice period.</li>
+    <li>It is priced on <strong>the day the notice ends</strong>, not the day you asked.</li>
+    <li>It is paid back into <strong>the group&rsquo;s wallet</strong>, never to a person. It is
+      still the group&rsquo;s money there, and it still needs the signatories&rsquo; approval
+      before it can leave the group.</li>
+    <li>The chairperson, the secretary, the treasurer or any signatory can give notice. The group
+      can ask for an amount or for everything it holds.</li>
+    <li><strong>One notice at a time.</strong> To change an amount, cancel the notice that is
+      waiting and give a new one &mdash; which starts the 30 days again.</li>
+    <li>A notice can be cancelled at any time before it is paid.</li>
+  </ol>
+
+  <h2>5. A worked example</h2>
+  <p class="tp-note">
+    <strong>An illustration, not a rate we are offering.</strong> 0.8% a month is used here only to
+    show the arithmetic. The real rate is declared each month and may be amended while that month
+    runs.
+  </p>
+  <ol>
+    <li>The signatories approve <strong>R100&nbsp;000</strong> into the fund.
+      <strong>R101&nbsp;000</strong> leaves the group wallet &mdash; the R100&nbsp;000 plus the 1%
+      fee &mdash; and <strong>R100&nbsp;000</strong> reaches the fund.</li>
+    <li>If the money is in for a whole month at 0.8%, the holding is worth about
+      <strong>R100&nbsp;800</strong> at the end of it. Money that goes in halfway through a month
+      earns for the days it was in, not for the whole month.</li>
+    <li>The group gives notice on <strong>5 March</strong>. The money is paid into the group wallet
+      no sooner than <strong>4 April</strong>, valued at the unit price on the day the notice
+      ends.</li>
+    <li>To get it out of the group altogether, the signatories then approve a withdrawal from the
+      wallet in the usual way.</li>
+  </ol>
+
+  <h2>6. How it shows in the group&rsquo;s books</h2>
+  <ol>
+    <li>Each member&rsquo;s share carries the fund <strong>at what the group paid for it</strong>.
+      A gain belongs to the members once it is realised &mdash; that is, once money comes out of
+      the fund &mdash; and is shared out then.</li>
+    <li>The fee is taken out of the group&rsquo;s money when it is charged, and shared the same
+      way.</li>
+  </ol>
+
+  <h2>7. What this is not</h2>
+  <ol>
+    <li><strong>It is not a bank account and SV Capital is not a bank.</strong> Money in the fund
+      is not a deposit and is not covered by the Deposit Insurance Scheme.</li>
+    <li><strong>The monthly return is not guaranteed.</strong> It is a projection until the month
+      ends and the actual is posted, and the actual can be lower than the projection was.</li>
+    <li><strong>It is not instant access.</strong> Plan a payout around the notice period; a group
+      that needs its money in December should give notice well before December.</li>
+    <li>Past returns are not a guide to future ones.</li>
+  </ol>
+
+  <h2>8. Questions your committee should settle first</h2>
+  <ol>
+    <li>How much of the group&rsquo;s money stays in the wallet, and how much goes into the fund?
+      Your <a href="group-investment-policy-template.html">investment policy</a> is where to write
+      that down.</li>
+    <li>Who gives notice, and how far ahead of a payout?</li>
+    <li>What the group does if a month&rsquo;s actual return comes in under the projection.</li>
+  </ol>
+
+  <p class="tp-foot">
+    Published by SV Capital (Pty) Ltd for groups that hold an account with us. It describes a
+    product; it is not financial or legal advice and does not recommend that any group invest.
+    Accounts are governed by our <a href="terms.html#s26">Terms of Use, clause 26</a>. Funds are
+    managed by SmartVest Financial Services (Pty) Ltd, an authorised Financial Services Provider,
+    FSP 52449. SV Capital is not a bank, and money held in the fund is not a bank deposit.
+  </p>
+</main>
+
+<script>
+/* The draft notice stays until the fund has been switched on for groups.
+   Same gate the platform itself reads: there is no state in which groups
+   can put money in while this page still calls itself a draft. */
+fetch('/api/legal/group-resources').then(function (r) { return r.json(); }).then(function (d) {
+  if (d && d.notice_fund_live === true) document.getElementById('tpDraft').remove();
+}).catch(function () {});
+</script>
+</body>
+</html>

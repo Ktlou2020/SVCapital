@@ -6575,6 +6575,37 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("67. Announce the notice fund's client-facing page", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','staff','fa-file-lines', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['notice-fund-client-document-2026-12',
+         'There is now a client-facing page explaining the notice fund',
+         'The 30-day notice fund had a panel in the group workspace and a detailed note '
+         + 'for staff, but nothing a committee could read, print and take to a meeting. '
+         + 'There is now a page that says in full what the panel summarises: that the 1% '
+         + 'platform fee is charged ON TOP so the full amount reaches the fund, that the '
+         + 'minimum is measured against what reaches the fund rather than what leaves the '
+         + 'wallet, that money out needs at least 30 days and is priced on the day the '
+         + 'notice ends, that it comes back to the GROUP’S WALLET and still needs the '
+         + 'signatories before it can leave the group, and that the monthly return is a '
+         + 'PROJECTION which is replaced by the month’s actual once it is posted. It '
+         + 'carries a worked example, the FSP disclosure, and a plain list of what the '
+         + 'fund is not — not a bank deposit, not instant access, not guaranteed. IT IS '
+         + 'MARKED A DRAFT until notice_fund_live is switched on, and the draft notice '
+         + 'clears itself the moment it is: the fund is held back until finance and '
+         + 'compliance approve “the fund, its documents and its pricing”, and this is one '
+         + 'of those documents. A check pins its figures to the code, so if the fee or the '
+         + 'notice period ever moves, the page cannot quietly go on saying the old number.',
+         'The page is /group-notice-fund.html. Groups reach it from Portal → the group → '
+         + 'Investments → the notice fund panel → “How this fund works”. To release it, '
+         + 'switch notice_fund_live on; also remove the noindex line from the page if it '
+         + 'should appear in search.']);
+      if (rowCount) console.log('✅ Announced the notice fund client page.');
+    });
+
     await step("66. Announce that a chairperson can hand the chair over", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

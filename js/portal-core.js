@@ -15374,7 +15374,14 @@ async function _svNoticeFund(id) {
         </div>
         <div style="font-size:0.8rem;color:var(--text-muted);max-width:520px;line-height:1.5">
           Always open to money coming in, with the 1% platform fee on top. Taking money out needs ${days} days&rsquo;
-          notice, and it comes back to the group&rsquo;s wallet. Capital is at risk and returns are not guaranteed.</div>
+          notice, and it comes back to the group&rsquo;s wallet. Capital is at risk and returns are not guaranteed.
+          ${/* THE FULL TERMS, ONE TAP AWAY. This panel is a summary, and a
+                committee deciding where to put a savings club's money is
+                entitled to the whole thing before they decide rather than
+                after. The page says the same as this in full: the fee on
+                top, the notice, where the money lands, and that the
+                monthly rate is a projection. */''}
+          <a href="../group-notice-fund.html" target="_blank" rel="noopener">How this fund works</a></div>
       </div>
       <div style="text-align:right">
         <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase">Worth now</div>

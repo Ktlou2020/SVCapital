@@ -48,11 +48,19 @@ const LANGS = ['zu', 'st'];
 const pgPool = require('../db/pool');
 async function groupResources() {
   const { rows } = await pgPool.query(
-    `SELECT key, value FROM platform_settings WHERE key IN ('group_languages_live','group_templates_live')`);
+    `SELECT key, value FROM platform_settings
+      WHERE key IN ('group_languages_live','group_templates_live','notice_fund_live')`);
   const v = Object.fromEntries(rows.map(r => [r.key, String(r.value || '')]));
   const live = String(v.group_languages_live || '').split(',')
     .map(x => x.trim().toLowerCase()).filter(x => LANGS.includes(x));
-  return { languages_live: [...new Set(live)], templates_live: String(v.group_templates_live).trim() === 'true' };
+  return { languages_live: [...new Set(live)],
+           templates_live: String(v.group_templates_live).trim() === 'true',
+           /* The notice fund's own page carries a draft notice until the
+              fund is switched on, for the same reason the templates do:
+              notice_fund_live is held false until finance and compliance
+              have approved "the fund, its documents and its pricing", and
+              that page is one of those documents. */
+           notice_fund_live: String(v.notice_fund_live).trim() === 'true' };
 }
 router.get('/group-resources', async (req, res) => {
   try { res.json(await groupResources()); }
