@@ -17306,6 +17306,7 @@ function _svMembers(res, gid, canLevy, ctx) {
   const g = (ctx && ctx.g) || {};
   const iAmChair = !!(g.i_opened_it || String(g.my_role || '') === 'chairperson');
   return `<div class="sa-section-title mt-16"><i class="fa-solid fa-users"></i> ${_esc(_svT('mem.title', 'Members'))}</div>
+    ${_svChairHandoverPanel(rows, gid, iAmChair)}
     ${canLevy ? `<div style="margin-bottom:8px">
       <button class="btn btn--ghost btn--sm" onclick="levyStokvelFine('${_esc(gid)}')">
         <i class="fa-solid fa-gavel"></i> ${_esc(_svT('mem.fine', 'Record a fine'))}
@@ -17359,7 +17360,164 @@ function _svRoleCell(m, gid, iAmChair) {
     </select>`;
 }
 
+/* The chair being handed over: the offer, and whatever the person
+   looking at it can do about it.
+
+   THREE DIFFERENT PEOPLE READ THIS PANEL and each needs a different
+   thing. The chairperson needs to know the offer is outstanding and to
+   be able to take it back. The member who has been asked needs to accept
+   or decline, and needs to have read what accepting means before they
+   do. Everybody else needs to know it is happening, because the group's
+   account is about to change hands.
+
+   Shown above the roster rather than on a row: it is about the group,
+   not about a member. */
+function _svChairHandoverPanel(rows, gid, iAmChair) {
+  const offer = (rows || []).find(m => m.chair_nominated_at && m.status === 'active');
+  const box = (tone, body) => `<div style="border:1px solid ${tone};border-radius:10px;
+      padding:12px 14px;margin-bottom:12px;background:${SV_WASH()};font-size:0.82rem;
+      line-height:1.55">${body}</div>`;
+
+  if (!offer) {
+    if (!iAmChair) return '';
+    return `<div style="margin-bottom:10px">
+      <button class="btn btn--ghost btn--sm" onclick="svOfferChair('${_esc(gid)}')">
+        <i class="fa-solid fa-user-tie"></i> Hand the chair over
+      </button>
+      <span style="font-size:0.72rem;color:var(--text-muted);margin-left:6px">
+        The group&rsquo;s account moves with the office.
+      </span>
+    </div>`;
+  }
+
+  /* ESCAPED ONCE, HERE, rather than at each place it is printed.
+     Building the raw string and trusting every later use to wrap it
+     is how one use eventually does not — and this is another
+     member's name going into innerHTML. */
+  const who = _esc([offer.first_name, offer.last_name].filter(Boolean).join(' '));
+  if (offer.is_me) {
+    return box(SV_GOLD(),
+      `<div style="font-weight:700;margin-bottom:4px">You have been asked to take the chair</div>
+       <div style="color:var(--text-muted);margin-bottom:10px">If you accept, this group&rsquo;s
+       account moves to you along with the office. You will be able to invite members, record
+       fines and plan a payout. It does <strong>not</strong> let you take the group&rsquo;s money
+       out on your own &mdash; that is the mandate, and it does not change.</div>
+       <button class="btn btn--primary btn--sm" onclick="svAcceptChair('${_esc(gid)}')">
+         <i class="fa-solid fa-check"></i> Accept the chair</button>
+       <button class="btn btn--ghost btn--sm" onclick="svDeclineChair('${_esc(gid)}')"
+         style="margin-left:6px">Not now</button>`);
+  }
+  if (iAmChair) {
+    return box(SV_GOLD(),
+      `<div style="font-weight:700;margin-bottom:4px">You have asked ${who} to take the chair</div>
+       <div style="color:var(--text-muted);margin-bottom:10px">Nothing moves until they accept.
+       You are still the chairperson until then.</div>
+       <button class="btn btn--ghost btn--sm" onclick="svWithdrawChairOffer('${_esc(gid)}')">
+         <i class="fa-solid fa-xmark"></i> Withdraw the offer</button>`);
+  }
+  return box(SV_GREY(),
+    `<div style="font-weight:700;margin-bottom:4px">The chair has been offered to ${who}</div>
+     <div style="color:var(--text-muted)">If they accept, they become the chairperson and the
+     group&rsquo;s account moves to them. Everybody&rsquo;s share is unchanged, and who may sign
+     for the group&rsquo;s money is unchanged.</div>`);
+}
+
 /* ─── Actions ──────────────────────────────────────────────────────── */
+
+/* Handing the chair over. The member is CHOSEN from the roster rather
+   than typed, the same way a fine is: this moves the group's account,
+   and a name matched by hand is a wrong row waiting to happen. */
+async function svOfferChair(groupId) {
+  let roster = [];
+  try {
+    const res = await API._fetch('GET', `stokvels/${groupId}/members`);
+    roster = ((res && res.data) || []).filter(m => m.status === 'active' && !m.is_me);
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not load the members.', 'error');
+    return;
+  }
+  if (!roster.length) {
+    _svToast('There is nobody else in the group to hand it to.', 'error');
+    return;
+  }
+  _svFormShell(groupId, {
+    icon: 'fa-user-tie',
+    title: 'Hand the chair over',
+    intro: 'The member you choose becomes the chairperson <strong>only if they accept</strong>. '
+         + 'When they do, this group&rsquo;s account moves to them along with the office, and you '
+         + 'stay in the group as an ordinary member with your share untouched. '
+         + '<strong>Who may sign for the group&rsquo;s money does not change.</strong>',
+    fields: `<label for="svChWho" style="display:block;font-size:0.74rem;text-transform:uppercase;
+          letter-spacing:.5px;color:var(--text-muted);margin-bottom:4px">Who takes the chair</label>
+        <select id="svChWho" class="form-input" style="width:100%;margin-bottom:12px">
+          ${roster.map(m => `<option value="${_esc(m.investor_id)}">${_esc(m.first_name)} ${_esc(m.last_name || '')}</option>`).join('')}
+        </select>`,
+    submit: `submitChairOffer('${_esc(groupId)}')`,
+    submitIcon: 'fa-paper-plane',
+    submitLabel: 'Ask them',
+  });
+}
+
+async function submitChairOffer(groupId) {
+  const investorId = _svVal('svChWho');
+  if (!investorId) return _svFormError('Choose a member.');
+  try {
+    await API._fetch('POST', `stokvels/${groupId}/chair-handover`, { investor_id: investorId });
+    _svToast('Asked. They will be told, and so will the group.', 'success');
+  } catch (err) {
+    return _svFormError((err && err.message) || 'Could not make that offer.');
+  }
+  /* Re-rendering the hub is what closes the form, the same way every
+     other submit in this file ends. */
+  await _svRenderHub(groupId, 'members');
+}
+
+async function svWithdrawChairOffer(groupId) {
+  if (!await _svConfirm('They will not be told again unless you ask somebody.',
+      { title: 'Withdraw that offer?', confirmLabel: 'Withdraw' })) return;
+  try {
+    await API._fetch('DELETE', `stokvels/${groupId}/chair-handover`, {});
+    _svToast('Withdrawn.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not withdraw it.', 'error');
+  }
+  await _svRenderHub(groupId, 'members');
+}
+
+async function svDeclineChair(groupId) {
+  if (!await _svConfirm('Your chairperson will be told. They can ask somebody else, or ask you again.',
+      { title: 'Turn down the chair?', confirmLabel: 'Turn it down' })) return;
+  try {
+    await API._fetch('POST', `stokvels/${groupId}/chair-handover/decline`, {});
+    _svToast('Declined.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not decline that.', 'error');
+  }
+  await _svRenderHub(groupId, 'members');
+}
+
+/* ACCEPTING IS THE ONE THAT MOVES SOMETHING, so it is confirmed and the
+   confirmation says what it is taking on \u2014 an account holding other
+   people's savings, and the duty to run the group. */
+async function svAcceptChair(groupId) {
+  if (!await _svConfirm(
+      'This group\u2019s account moves to you and you become responsible for running it. '
+      + 'You will be able to invite members, record fines and plan a payout. It does NOT '
+      + 'let you take the group\u2019s money out on your own.',
+      { title: 'Take the chair of this group?', confirmLabel: 'Accept the chair',
+        confirmClass: 'btn--primary' })) return;
+  try {
+    await API._fetch('POST', `stokvels/${groupId}/chair-handover/accept`, {});
+    _svToast('Done. You are the chairperson, and the group has been told.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not take the chair.', 'error');
+  }
+  /* The whole hub, not just the roster: the viewer's standing in this
+     group has changed, so every tab that asked "am I the chair" is now
+     answering with yesterday's answer. */
+  await loadStokvels();
+  await _svRenderHub(groupId, 'members');
+}
 
 /* An office, given or taken back by the chairperson.
 

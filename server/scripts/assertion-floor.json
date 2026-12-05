@@ -1,6 +1,6 @@
 {
   "note": "What each check asserted when this was last written. run-checks refuses a check that asserts fewer. Raise it with node server/scripts/run-checks.cjs --update-floor",
-  "total": 12585,
+  "total": 12649,
   "checks": {
     "check-apply-android.cjs": 20,
     "check-shared-api.cjs": 22,
@@ -245,6 +245,7 @@
     "check-stokvel-authority.cjs": 57,
     "check-stokvel-autopay.cjs": 29,
     "check-stokvel-cash.cjs": 39,
+    "check-stokvel-chair-handover.cjs": 64,
     "check-stokvel-committed.cjs": 23,
     "check-stokvel-console.cjs": 46,
     "check-stokvel-contributions.cjs": 49,

@@ -3462,6 +3462,16 @@ async function autoSetup() {
              confirms themselves in — appointing a signatory with no vote,
              which is the whole thing the mandate exists to prevent. */
           BEGIN ALTER TABLE stokvel_members ADD COLUMN signatory_nominated_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
+          /* HANDING THE CHAIR OVER, and the same shape for the same reason.
+             A chairperson is also the sub-account's parent_investor_id, so
+             passing the office passes the account — and an account holding
+             a group's savings must not land on somebody who has not said
+             yes. These two columns are the OFFER; the acceptance is the
+             nominee's own act, in services/stokvelChairHandover, exactly as
+             signatory_nominated_at is an offer and confirmSignatory is the
+             act. Nothing moves until they take it. */
+          BEGIN ALTER TABLE stokvel_members ADD COLUMN chair_nominated_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
+          BEGIN ALTER TABLE stokvel_members ADD COLUMN chair_nominated_by TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
           BEGIN ALTER TABLE stokvel_invites ADD COLUMN as_signatory BOOLEAN NOT NULL DEFAULT false; EXCEPTION WHEN duplicate_column THEN NULL; END;
           BEGIN ALTER TABLE sub_accounts    ADD COLUMN mandate_adopted_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
           /* Every group that already has a working mandate is ALREADY past
@@ -6563,6 +6573,35 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("66. Announce that a chairperson can hand the chair over", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'portal','everyone','fa-user-tie', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['stokvel-chair-handover-2026-12',
+         'A group can change its chairperson itself',
+         'Standing down as chairperson used to mean speaking to us, because the chair is '
+         + 'two things at once: the office, and the group’s account. Moving one without '
+         + 'the other leaves either two people with the chairperson’s powers or an '
+         + 'account belonging to somebody who no longer runs the group. A chairperson '
+         + 'can now offer the chair to any active member from the group’s People tab, '
+         + 'and when that member ACCEPTS, both move together. NOTHING HAPPENS UNTIL THEY '
+         + 'ACCEPT — an account holding a group’s savings should not land on somebody '
+         + 'who has not said yes, which is the same reason a signatory confirms their '
+         + 'own appointment. The offer can be withdrawn by the chairperson or turned '
+         + 'down by the member, the whole group is told when it is made and when it is '
+         + 'taken up, and the outgoing chairperson stays in the group as an ordinary '
+         + 'member with their share untouched. WHO MAY SIGN FOR THE GROUP’S MONEY DOES '
+         + 'NOT CHANGE: that is the mandate, and a chairperson could never move the '
+         + 'money alone in the first place.',
+         'Portal → Sub-accounts → open the group → People → “Hand the chair over” (the '
+         + 'chairperson). The member who has been asked sees Accept or Not now on the '
+         + 'same tab. Shows in Compliance & Audit as stokvel.chair_offered and '
+         + 'stokvel.chair_handed_over.']);
+      if (rowCount) console.log('✅ Announced chairperson handover.');
     });
 
     await step("65. Announce that a chairperson can appoint a committee", async () => {

@@ -41,6 +41,7 @@ const cash          = require('../services/stokvelCash');
 const { actorFromRequest } = require('../services/ledger');
 const audit = require('../services/audit');
 const roles = require('../services/stokvelRoles');
+const handover = require('../services/stokvelChairHandover');
 /* Lazily required, and never awaited in a way that can fail a request: a
    mandate that cannot send an email must still record the vote. */
 let _notify = null;
@@ -705,6 +706,11 @@ router.get('/:id/members', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT m.id, m.investor_id, m.role, m.is_signatory, m.status,
               m.joined_at, m.invited_at,
+              /* The standing offer of the chair, carried on the roster so
+                 the People tab can show it to the three people it concerns
+                 \u2014 the chair who made it, the member who has to answer it,
+                 and the group \u2014 without a second request. */
+              m.chair_nominated_at, m.chair_nominated_by,
               i.first_name, i.last_name,
               (m.investor_id = $2) AS is_me
          FROM stokvel_members m
@@ -788,6 +794,142 @@ router.put('/:id/members/:investorId/role', async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+
+/* ─── The chair, handed over ─────────────────────────────────────────
+   Four endpoints for one act, because the act has two parties.
+
+   The chair OFFERS (POST .../chair-handover), and may withdraw the offer
+   (DELETE). The nominee ACCEPTS (POST .../chair-handover/accept) or turns
+   it down (POST .../chair-handover/decline). Nothing moves until the
+   acceptance, and the acceptance moves the office AND the account in one
+   transaction — services/stokvelChairHandover says why both, and why the
+   signatories do not vote on it.
+   ──────────────────────────────────────────────────────────────────── */
+router.post('/:id/chair-handover', async (req, res) => {
+  const me = callerInvestorId(req);
+  const client = await pool.connect();
+  try {
+    const group = await groupForCaller(me, req.params.id);
+    if (!group) return res.status(404).json({ error: 'No such stokvel.' });
+
+    await client.query('BEGIN');
+    const out = await handover.nominate(client, group, me,
+                                        req.body && req.body.investor_id);
+    if (out.error) {
+      await client.query('ROLLBACK');
+      return res.status(out.status || 400).json({ error: out.error });
+    }
+    await client.query('COMMIT');
+
+    await audit.log({
+      actorId: req.user && req.user.id, actorEmail: req.user && req.user.email,
+      actorRole: req.user && req.user.role,
+      action: 'stokvel.chair_offered',
+      entityType: 'sub_accounts', entityId: group.id,
+      description: `${me} offered the chair of ${group.id} to ${out.nominee.investor_id}.`,
+    }).catch(() => {});
+
+    const n = notify();
+    if (n && n.chairOffered) {
+      n.chairOffered({ groupId: group.id, actorId: me, investorId: out.nominee.investor_id })
+        .catch(e => console.warn('[stokvels] notify failed:', e.message));
+    }
+    return res.status(201).json({ data: { nominee: out.nominee.investor_id } });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[stokvels] chair offer failed:', err.message);
+    return res.status(500).json({ error: 'Could not make that offer.' });
+  } finally { client.release(); }
+});
+
+router.delete('/:id/chair-handover', async (req, res) => {
+  const me = callerInvestorId(req);
+  const client = await pool.connect();
+  try {
+    const group = await groupForCaller(me, req.params.id);
+    if (!group) return res.status(404).json({ error: 'No such stokvel.' });
+    await client.query('BEGIN');
+    const out = await handover.cancel(client, group, me);
+    if (out.error) {
+      await client.query('ROLLBACK');
+      return res.status(out.status || 400).json({ error: out.error });
+    }
+    await client.query('COMMIT');
+    return res.json({ data: { withdrawn: out.nominee.investor_id } });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[stokvels] chair offer withdrawal failed:', err.message);
+    return res.status(500).json({ error: 'Could not withdraw that offer.' });
+  } finally { client.release(); }
+});
+
+router.post('/:id/chair-handover/decline', async (req, res) => {
+  const me = callerInvestorId(req);
+  const client = await pool.connect();
+  try {
+    const group = await groupForCaller(me, req.params.id);
+    if (!group) return res.status(404).json({ error: 'No such stokvel.' });
+    await client.query('BEGIN');
+    const out = await handover.decline(client, group, me);
+    if (out.error) {
+      await client.query('ROLLBACK');
+      return res.status(out.status || 400).json({ error: out.error });
+    }
+    await client.query('COMMIT');
+    const n = notify();
+    if (n && n.chairDeclined) {
+      n.chairDeclined({ groupId: group.id, investorId: me })
+        .catch(e => console.warn('[stokvels] notify failed:', e.message));
+    }
+    return res.json({ data: { declined: true } });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[stokvels] chair decline failed:', err.message);
+    return res.status(500).json({ error: 'Could not decline that.' });
+  } finally { client.release(); }
+});
+
+router.post('/:id/chair-handover/accept', async (req, res) => {
+  const me = callerInvestorId(req);
+  const client = await pool.connect();
+  try {
+    const group = await groupForCaller(me, req.params.id);
+    if (!group) return res.status(404).json({ error: 'No such stokvel.' });
+
+    await client.query('BEGIN');
+    const out = await handover.accept(client, group, me);
+    if (out.error) {
+      /* COMMITTED, NOT ROLLED BACK, where accept() cleared a lapsed
+         offer: the clearing is the useful half of that answer and
+         throwing it away would leave the stale offer on the screen. */
+      if (out.status === 409) { await client.query('COMMIT'); }
+      else { await client.query('ROLLBACK'); }
+      return res.status(out.status || 400).json({ error: out.error });
+    }
+    await client.query('COMMIT');
+
+    await audit.log({
+      actorId: req.user && req.user.id, actorEmail: req.user && req.user.email,
+      actorRole: req.user && req.user.role,
+      action: 'stokvel.chair_handed_over',
+      entityType: 'sub_accounts', entityId: group.id,
+      description: `The chair of ${group.id} (${out.name}) moved from ${out.from} to `
+                 + `${out.to}. The account moved with it.`,
+    }).catch(() => {});
+
+    const n = notify();
+    if (n && n.chairHandedOver) {
+      n.chairHandedOver({ groupId: group.id, fromId: out.from, toId: out.to })
+        .catch(e => console.warn('[stokvels] notify failed:', e.message));
+    }
+    return res.json({ data: { chairperson: out.to } });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[stokvels] chair handover failed:', err.message);
+    return res.status(500).json({ error: 'Could not hand the chair over.' });
+  } finally { client.release(); }
 });
 
 

@@ -858,5 +858,130 @@ async function roleChanged({ groupId, actorId, investorId, role, previous, db } 
   }
 }
 
+/* ─── The chair, offered and handed over ───────────────────────────
+   Three moments, and the group hears all three. A chairperson changing
+   is the single biggest thing that can happen to a group's admin: the
+   account moves with the office. A member who finds out by noticing the
+   roster has changed has been told nothing. */
+
+/* The offer. Told to the NOMINEE, because they are the one who has to
+   answer it, and separately to the group, because the group is entitled
+   to know the chair is being passed on before it happens. */
+async function chairOffered({ groupId, actorId, investorId, db } = {}) {
+  const pool = db || defaultPool;
+  try {
+    const { rows: [g] } = await pool.query('SELECT name FROM sub_accounts WHERE id = $1', [groupId]);
+    const group   = (g && g.name) || 'Your group';
+    const actor   = await _person(pool, actorId);
+    const nominee = await _person(pool, investorId);
+    const who     = (actor && actor.first_name) || 'The chairperson';
+    const name    = nominee ? `${nominee.first_name} ${nominee.last_name || ''}`.trim() : 'a member';
+
+    const toldNominee = nominee ? await _tell(nominee, {
+      url: hubUrl(groupId, 'members'), title: group,
+      body: `${who} has asked you to take the chair of ${group}. Nothing moves until you accept.`,
+      email: {
+        subject: `${group}: you have been asked to take the chair`,
+        heading: 'You have been asked to take the chair',
+        lead: `${who} has asked you to become the chairperson of ${group}.`,
+        rows: [['Group', group], ['Asked by', who]],
+        note: 'If you accept, the group\u2019s account moves to you along with the office, '
+            + 'and you will be able to invite members, record fines and plan a payout. '
+            + 'It does NOT let you take the group\u2019s money out on your own \u2014 that is the '
+            + 'mandate, and it does not change. Nothing happens unless you accept.',
+      },
+    }) : null;
+
+    const { rows: others } = await pool.query(
+      `SELECT i.id, i.email, i.first_name FROM stokvel_members m JOIN investors i ON i.id = m.investor_id
+        WHERE m.sub_account_id = $1 AND m.status = 'active'
+          AND m.investor_id <> $2 AND m.investor_id <> $3`,
+      [groupId, actorId, investorId]);
+    const toldRest = await _tellAll(others, () => ({
+      url: hubUrl(groupId, 'members'), title: group,
+      body: `${who} has asked ${name} to take the chair of ${group}. It happens only if they accept.`,
+      email: {
+        subject: `${group}: the chair has been offered to ${name}`,
+        heading: 'Your chairperson is handing over',
+        lead: `${who} has asked ${name} to take the chair of ${group}.`,
+        rows: [['Group', group], ['Offered to', name], ['By', who]],
+        note: 'Nothing moves unless they accept. Who may sign for the group\u2019s money is '
+            + 'unchanged either way.',
+      },
+    }));
+    return { notified: [toldNominee, ...toldRest].filter(Boolean) };
+  } catch (err) {
+    console.error('[stokvelNotify] chairOffered failed:', err.message);
+    return { notified: [], error: err.message };
+  }
+}
+
+/* Turned down. Only the chairperson is told: a declined offer is between
+   the two of them, and announcing it to the group would make a private
+   no into a public one. */
+async function chairDeclined({ groupId, investorId, db } = {}) {
+  const pool = db || defaultPool;
+  try {
+    const { rows: [g] } = await pool.query(
+      'SELECT name, parent_investor_id FROM sub_accounts WHERE id = $1', [groupId]);
+    if (!g) return { notified: [] };
+    const chair   = await _person(pool, g.parent_investor_id);
+    const nominee = await _person(pool, investorId);
+    if (!chair) return { notified: [] };
+    const name = nominee ? `${nominee.first_name} ${nominee.last_name || ''}`.trim() : 'The member';
+    const told = await _tell(chair, {
+      url: hubUrl(groupId, 'members'), title: g.name || 'Your group',
+      body: `${name} has turned down the chair of ${g.name || 'your group'}. You are still the chairperson.`,
+      email: {
+        subject: `${g.name || 'Your group'}: ${name} turned down the chair`,
+        heading: 'That offer was declined',
+        lead: `${name} has turned down the chair of ${g.name || 'your group'}.`,
+        rows: [['Group', g.name || ''], ['Declined by', name]],
+        note: 'Nothing has changed. You are still the chairperson, and you can ask somebody else.',
+      },
+    });
+    return { notified: [told].filter(Boolean) };
+  } catch (err) {
+    console.error('[stokvelNotify] chairDeclined failed:', err.message);
+    return { notified: [], error: err.message };
+  }
+}
+
+/* Done. EVERY member, the outgoing chair included, because this is the
+   moment the group's account changed hands. */
+async function chairHandedOver({ groupId, fromId, toId, db } = {}) {
+  const pool = db || defaultPool;
+  try {
+    const { rows: [g] } = await pool.query('SELECT name FROM sub_accounts WHERE id = $1', [groupId]);
+    const group = (g && g.name) || 'Your group';
+    const from  = await _person(pool, fromId);
+    const to    = await _person(pool, toId);
+    const outgoing = from ? `${from.first_name} ${from.last_name || ''}`.trim() : 'The previous chairperson';
+    const incoming = to   ? `${to.first_name} ${to.last_name || ''}`.trim()     : 'A member';
+    const body = `${incoming} is now the chairperson of ${group}. ${outgoing} stays in the group as a member.`;
+
+    const { rows: members } = await pool.query(
+      `SELECT i.id, i.email, i.first_name FROM stokvel_members m JOIN investors i ON i.id = m.investor_id
+        WHERE m.sub_account_id = $1 AND m.status = 'active'`, [groupId]);
+    const told = await _tellAll(members, () => ({
+      url: hubUrl(groupId, 'members'), title: group, body,
+      email: {
+        subject: `${group}: ${incoming} is now the chairperson`,
+        heading: 'Your group has a new chairperson',
+        lead: body,
+        rows: [['Group', group], ['New chairperson', incoming], ['Stood down', outgoing]],
+        note: 'The group\u2019s account moved with the office, so the group now appears under '
+            + `${incoming}. Everybody\u2019s share and everything paid in is unchanged, and who `
+            + 'may sign for the group\u2019s money is unchanged \u2014 that is the mandate, and this '
+            + 'did not touch it.',
+      },
+    }));
+    return { notified: told.filter(Boolean) };
+  } catch (err) {
+    console.error('[stokvelNotify] chairHandedOver failed:', err.message);
+    return { notified: [], error: err.message };
+  }
+}
+
 module.exports = { approvalNeeded, decided, spent, invited, inviteAccepted, exitSettled, paidOut, fined, describe,
-                   scheduleChanged, roleChanged };
+                   scheduleChanged, roleChanged, chairOffered, chairDeclined, chairHandedOver };
