@@ -17299,6 +17299,12 @@ function _svCanProposeMandate(g, meIsSignatory) {
 
 function _svMembers(res, gid, canLevy, ctx) {
   const rows = (res && res.data) || [];
+  /* THE CHAIR, AND ONLY THE CHAIR. A treasurer who could appoint
+     treasurers is a committee that grows itself, and the group never
+     decided that. Same pair every officer check in this file reads:
+     the role, or the row of whoever opened the group. */
+  const g = (ctx && ctx.g) || {};
+  const iAmChair = !!(g.i_opened_it || String(g.my_role || '') === 'chairperson');
   return `<div class="sa-section-title mt-16"><i class="fa-solid fa-users"></i> ${_esc(_svT('mem.title', 'Members'))}</div>
     ${canLevy ? `<div style="margin-bottom:8px">
       <button class="btn btn--ghost btn--sm" onclick="levyStokvelFine('${_esc(gid)}')">
@@ -17311,7 +17317,7 @@ function _svMembers(res, gid, canLevy, ctx) {
     <table class="data-table" style="font-size:0.8rem"><tbody>
     ${rows.map(m => `<tr>
       <td>${_esc(m.first_name)} ${_esc(m.last_name || '')}${m.is_me ? ' <span style="color:var(--text-muted)">(you)</span>' : ''}</td>
-      <td>${_esc(String(m.role).replace(/^\w/, c => c.toUpperCase()))}</td>
+      <td>${_svRoleCell(m, gid, iAmChair)}</td>
       <td class="text-right">${m.is_signatory
         ? '<span style="display:inline-flex;align-items:center;gap:5px;font-size:0.7rem;font-weight:700;'
           + `padding:2px 9px;border-radius:100px;border:1px solid var(--border);color:${SV_GREY()};`
@@ -17329,7 +17335,69 @@ function _svMembers(res, gid, canLevy, ctx) {
     </div>` : ''}`;
 }
 
+/* The office a member holds, and — for the chairperson — the control
+   that changes it.
+
+   A SELECT, NOT A MENU OF BUTTONS, because the whole set of offices is
+   three and a member holds exactly one: the control should show what
+   they are and what else they could be, in one glance, on a phone.
+
+   The chairperson's own row and any other chairperson's row render as
+   plain text. The chair owns the group's account as well as the office,
+   so changing it moves the account too — the server refuses it, and
+   offering a control that is always refused is worse than offering
+   none. */
+function _svRoleCell(m, gid, iAmChair) {
+  const role = String(m.role || 'member');
+  const flat = _esc(role.replace(/^\w/, c => c.toUpperCase()));
+  if (!iAmChair || role === 'chairperson' || m.is_me || m.status !== 'active') return flat;
+  const opts = [['member', 'Member'], ['treasurer', 'Treasurer'], ['secretary', 'Secretary']];
+  return `<select class="form-input" style="font-size:0.78rem;padding:3px 6px;width:auto"
+      aria-label="Office held by ${_esc(m.first_name)}"
+      onchange="svSetMemberRole('${_esc(gid)}','${_esc(m.investor_id)}',this.value,this)">
+      ${opts.map(([v, lbl]) => `<option value="${v}"${v === role ? ' selected' : ''}>${lbl}</option>`).join('')}
+    </select>`;
+}
+
 /* ─── Actions ──────────────────────────────────────────────────────── */
+
+/* An office, given or taken back by the chairperson.
+
+   CONFIRMED FIRST, and the confirmation says what the office carries.
+   This is a select on a roster: a mis-tap is one row away from giving
+   somebody the standing to fine the others, and the chairperson should
+   have read what they are handing over before it happens.
+
+   The select is put back on refusal, so the row never shows an office
+   the server did not agree to. */
+async function svSetMemberRole(groupId, investorId, role, el) {
+  /* The select has already moved to the new value by the time this
+     runs, so the roster is re-read whatever happens — cancel and
+     refusal included — or the row would show an office the server
+     never agreed to. */
+  const name = (el && el.getAttribute('aria-label') || '').replace(/^Office held by /, '') || 'this member';
+  const what = role === 'member'
+    ? `Stand ${name} down to an ordinary member?`
+    : `Make ${name} the ${role}?`;
+  const why = role === 'member'
+    ? 'They keep their share and everything they have paid in. They stop being able to '
+      + 'invite members, record fines or plan a payout.'
+    : 'They will be able to invite members, record fines and plan a payout. '
+      + 'It does NOT let them sign for the group\u2019s money — who signs is the mandate, '
+      + 'and that is unchanged.';
+  if (!await _svConfirm(why, { title: what,
+      confirmLabel: role === 'member' ? 'Stand down' : 'Appoint' })) {
+    await _svRenderHub(groupId, 'members');
+    return;
+  }
+  try {
+    await API._fetch('PUT', `stokvels/${groupId}/members/${investorId}/role`, { role });
+    _svToast('Done. Your group has been told.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not change that office.', 'error');
+  }
+  await _svRenderHub(groupId, 'members');
+}
 
 /* A fine, under the group's own rules. The committee records it; we do not
    set it, impose it or enforce it, and the message to the member says so. */

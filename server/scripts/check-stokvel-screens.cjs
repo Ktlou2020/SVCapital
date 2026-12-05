@@ -114,9 +114,54 @@ console.log('\nand what it renders is escaped');
   ok('the escaping sweep looks at the hub, and not at nothing',
      from > 0 && to > from && (to - from) > 20000,
      `from ${from} to ${to} — ${to - from} characters`);
-  const hub = CORE.slice(from, to);
+  const wholeHub = CORE.slice(from, to);
+
+  /* ONE CARVE-OUT, AND THE REASON FOR IT. svSetMemberRole builds the
+     sentence a chairperson reads before changing somebody's office:
+     "Make Thabo the treasurer?". That string is NOT markup — it is handed
+     to _svConfirm, which hands it to Confirm.ask, which assigns it with
+     textContent. Running it through _esc would be the wrong tool for the
+     destination: a member called O'Brien would be shown "O&#39;Brien".
+
+     The sweep's rule is about HTML this file builds, and that is still
+     enforced everywhere else in the hub, this function's own markup
+     included — only its dialog strings are skipped. The assumption the
+     carve-out rests on, that Confirm.ask uses textContent, is asserted
+     just below, so if that dialog ever starts rendering HTML this stops
+     being safe and says so. */
+  /* The '(' is part of the landmark. Without it this also matches
+     svSetMemberRoleAnything, so renaming the function would leave the
+     carve-out silently applied to whatever started with that name. */
+  const dialogFrom = wholeHub.indexOf('async function svSetMemberRole(');
+  const dialogTo   = dialogFrom >= 0 ? wholeHub.indexOf('\n}', dialogFrom) : -1;
+  ok('the one carved-out function is findable', dialogFrom >= 0 && dialogTo > dialogFrom,
+     `${dialogFrom} → ${dialogTo} — a carve-out that misses silently widens the sweep`);
+  const hub = dialogFrom >= 0 && dialogTo > dialogFrom
+    ? wholeHub.slice(0, dialogFrom) + wholeHub.slice(dialogTo)
+    : wholeHub;
+
+  /* THE CARVE-OUT IS ONLY SOUND WHILE THIS HOLDS. */
+  const PORTAL_JS = fs.readFileSync(path.join(ROOT, 'portal', 'js', 'portal.js'), 'utf8');
+  const askBody = (() => {
+    const a = PORTAL_JS.indexOf('const Confirm = {');
+    const b = a >= 0 ? PORTAL_JS.indexOf('\n};', a) : -1;
+    return a >= 0 && b > a ? PORTAL_JS.slice(a, b) : '';
+  })();
+  ok('AND THE CONFIRM DIALOG STILL RENDERS ITS TEXT AS TEXT',
+     /pcTitle'\)\.textContent = title/.test(askBody)
+     && /pcMsg'\)\.textContent\s*= message/.test(askBody)
+     && !/pcMsg'\)\.innerHTML/.test(askBody),
+     'the carve-out above assumes it; if this dialog starts building HTML, '
+     + 'every caller that passes a person’s name becomes an injection');
+
   const raw = [...hub.matchAll(/\$\{([^}]+)\}/g)].map(m => m[1].trim())
-    .filter(x => /\b(name|reason|role|label|status|bank_name|requested_by_name|period_label)\b/.test(x))
+    /* NO LEADING \b. It was there, and it meant first_name and last_name
+       were never swept at all: the character before "name" in
+       "first_name" is an underscore, which is a word character, so there
+       is no boundary to match. The roster is other members' names
+       rendered into innerHTML — this file's own opening comment says so —
+       and they were the one thing the sweep could not see. */
+    .filter(x => /(name|reason|role|label|status)\b/.test(x))
     .filter(x => !/_esc\(|Utils\.rand\(|\?|&&|\.length|===|!==/.test(x))
     /* A value handed to a function is that function's to escape, and a
        lookup into a literal map returns the map's value, never the key. */

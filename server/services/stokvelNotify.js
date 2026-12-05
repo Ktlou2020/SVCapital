@@ -794,5 +794,69 @@ async function scheduleChanged({ groupId, actorId, schedule, previous, db } = {}
   }
 }
 
+/* ─── An office changed hands ──────────────────────────────────────
+   Told to EVERY member, not only the person appointed. An office carries
+   the power to invite members, to levy fines against them and to plan a
+   payout of their money; the people whose money it is are the ones with
+   a reason to know who holds it. A committee that changes without the
+   members hearing is the thing that ends groups.
+
+   The person appointed gets the same message as everybody else, with
+   their own name in it, rather than a private one — so what they were
+   told and what the group was told cannot differ. */
+async function roleChanged({ groupId, actorId, investorId, role, previous, db } = {}) {
+  const pool = db || defaultPool;
+  try {
+    const ROLES = require('./stokvelRoles');
+    const { rows: [g] } = await pool.query('SELECT name FROM sub_accounts WHERE id = $1', [groupId]);
+    const actor   = await _person(pool, actorId);
+    const subject = await _person(pool, investorId);
+    const group   = (g && g.name) || 'Your group';
+    const who     = (actor && actor.first_name) || 'The chairperson';
+    const name    = subject
+      ? `${subject.first_name} ${subject.last_name || ''}`.trim()
+      : 'A member';
+
+    /* Taking an office back reads differently from giving one, and a
+       member who is told "X is now a member" with no other words would
+       not know anything had been taken away. */
+    const given = String(role) !== 'member';
+    const body  = given
+      ? `${who} made ${name} ${ROLES.label(role)} of ${group}.`
+      : `${who} stood ${name} down as ${ROLES.label(previous)}. They are still a member of ${group}.`;
+
+    const { rows: members } = await pool.query(
+      `SELECT i.id, i.email, i.first_name FROM stokvel_members m JOIN investors i ON i.id = m.investor_id
+        WHERE m.sub_account_id = $1 AND m.status = 'active' AND m.investor_id <> $2`,
+      [groupId, actorId]);
+
+    const told = await _tellAll(members, () => ({
+      url: hubUrl(groupId, 'members'), title: group, body,
+      email: {
+        subject: given ? `${group}: ${name} is now ${ROLES.label(role)}`
+                       : `${group}: ${name} is no longer ${ROLES.label(previous)}`,
+        heading: given ? 'Your committee has changed' : 'Your committee has changed',
+        lead: body,
+        rows: [['Group', group], ['Member', name],
+               ['Office now', ROLES.label(role)], ['Before', ROLES.label(previous)],
+               ['Changed by', who]],
+        /* Said plainly, because this is the part a member is entitled to
+           weigh: what the office lets the holder do. */
+        note: given
+          ? 'An office lets that member invite people, record fines and plan a payout. '
+            + 'It does NOT let them sign for the group\u2019s money — who signs is the '
+            + 'mandate, and it is unchanged. If you think this is wrong, raise it with '
+            + 'your chairperson.'
+          : 'They keep their share and everything they have paid in. Only the office has '
+            + 'changed.',
+      },
+    }));
+    return { notified: told.filter(Boolean) };
+  } catch (err) {
+    console.error('[stokvelNotify] roleChanged failed:', err.message);
+    return { notified: [], error: err.message };
+  }
+}
+
 module.exports = { approvalNeeded, decided, spent, invited, inviteAccepted, exitSettled, paidOut, fined, describe,
-                   scheduleChanged };
+                   scheduleChanged, roleChanged };

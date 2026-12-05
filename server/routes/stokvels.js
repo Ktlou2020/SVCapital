@@ -40,6 +40,7 @@ const noticeFund    = require('../services/noticeFund');
 const cash          = require('../services/stokvelCash');
 const { actorFromRequest } = require('../services/ledger');
 const audit = require('../services/audit');
+const roles = require('../services/stokvelRoles');
 /* Lazily required, and never awaited in a way that can fail a request: a
    mandate that cannot send an email must still record the vote. */
 let _notify = null;
@@ -719,6 +720,73 @@ router.get('/:id/members', async (req, res) => {
   } catch (err) {
     console.error('[stokvels] members failed:', err.message);
     return res.status(500).json({ error: 'Could not load the members.' });
+  }
+});
+
+
+/* ─── PUT /api/stokvels/:id/members/:investorId/role ─────────────────
+   The chairperson gives a member an office, or takes it back.
+
+   WHY THIS EXISTS: the roles this file gates on could not be given out.
+   mayInvite admits the chairperson, secretary and treasurer, and so do
+   fines, payouts, closure requests and mandate proposals — but the only
+   writes of stokvel_members.role anywhere were 'chairperson' to whoever
+   opened the group and 'member' to everybody else. The platform told
+   groups "the chairperson, secretary or treasurer sets this" while
+   neither of the last two could exist, and one person carried every
+   committee power alone.
+
+   The rules, and the reason the chair is not among them, are in
+   services/stokvelRoles. The group is told: an office carries the power
+   to invite, to fine and to plan a payout, and a committee that changes
+   without the members hearing about it is the thing that ends groups.
+   ──────────────────────────────────────────────────────────────────── */
+router.put('/:id/members/:investorId/role', async (req, res) => {
+  const me = callerInvestorId(req);
+  const client = await pool.connect();
+  try {
+    const group = await groupForCaller(me, req.params.id);
+    /* No release here: the finally below owns it, and releasing twice
+       throws out of the handler. */
+    if (!group) return res.status(404).json({ error: 'No such stokvel.' });
+
+    await client.query('BEGIN');
+    const out = await roles.assign(client, group, me, req.params.investorId,
+                                   req.body && req.body.role);
+    if (out.error) {
+      await client.query('ROLLBACK');
+      return res.status(out.status || 400).json({ error: out.error });
+    }
+    await client.query('COMMIT');
+
+    const who = `${out.member.first_name} ${out.member.last_name || ''}`.trim();
+    await audit.log({
+      actorId: req.user && req.user.id, actorEmail: req.user && req.user.email,
+      actorRole: req.user && req.user.role,
+      action: 'stokvel.role_changed',
+      entityType: 'stokvel_members', entityId: out.member.investor_id,
+      description: `${who} (${out.member.investor_id}) is now ${roles.label(out.member.role)} `
+                 + `of ${group.id}, was ${roles.label(out.previous)}. Changed by ${me}.`,
+    }).catch(() => {});
+
+    /* TOLD TO THE WHOLE GROUP, not just the person appointed. An office
+       carries the power to spend other people's money's worth of
+       decisions; the members whose money it is are the ones who need to
+       know who holds it. */
+    const n = notify();
+    if (n && n.roleChanged) {
+      n.roleChanged({ groupId: group.id, actorId: me, investorId: out.member.investor_id,
+                      role: out.member.role, previous: out.previous })
+        .catch(e => console.warn('[stokvels] notify failed:', e.message));
+    }
+
+    return res.json({ data: out.member });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[stokvels] role change failed:', err.message);
+    return res.status(500).json({ error: 'Could not change that member\u2019s office.' });
+  } finally {
+    client.release();
   }
 });
 

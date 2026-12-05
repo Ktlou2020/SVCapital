@@ -6565,6 +6565,34 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("65. Announce that a chairperson can appoint a committee", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'portal','everyone','fa-user-gear', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['stokvel-chairperson-appoints-2026-12',
+         'A group’s chairperson can now appoint a treasurer and a secretary',
+         'The platform has always said “the chairperson, secretary or treasurer” can '
+         + 'invite members, record a fine, plan a payout and propose a change to the '
+         + 'mandate — but there was no way to make anybody a treasurer or a secretary. '
+         + 'Every group’s roster said “Member” beside everyone except the person who '
+         + 'opened it, and that one person carried every committee power alone, with no '
+         + 'way to share it or hand it over while they were away. The chairperson can '
+         + 'now set a member’s office from the group’s People tab, and take it back the '
+         + 'same way. THE WHOLE GROUP IS TOLD when it changes, because an office lets '
+         + 'its holder invite people and fine the other members. AN OFFICE IS NOT A '
+         + 'SIGNATURE: who may sign for the group’s money is still the mandate, granted '
+         + 'by each signatory’s own act to the quorum, and nothing here touches it. The '
+         + 'chairperson is deliberately not on the list — the chair also owns the '
+         + 'group’s account, so handing it over moves the account too and we do that '
+         + 'with the group.',
+         'Portal → Sub-accounts → open the group → People → the Office column beside '
+         + 'each member (the chairperson sees a dropdown; everybody else sees the office '
+         + 'as text). Changes show in Compliance & Audit as stokvel.role_changed.']);
+      if (rowCount) console.log('✅ Announced chairperson role assignment.');
+    });
+
     await step("64. Announce finding a client by sub-account number", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
