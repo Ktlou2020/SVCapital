@@ -1,0 +1,111 @@
+# A copy of the production database that does not live where the database does.
+#
+# The database's host keeps its own backups, in the same account as the
+# database. Whoever gets into that account — or closes it, or is locked out of
+# it — has the data and every backup of it at once. This runs somewhere else
+# (here) and stores somewhere else (a bucket), so that losing one account is
+# not losing everything.
+#
+# Two jobs, every day:
+#   backup  — pg_dump of production, encrypted, into the bucket.
+#   verify  — the backup just taken is restored into an empty Postgres and
+#             compared, table for table, with what was backed up. A backup
+#             that has never been restored is a hope; this makes each one a
+#             thing that is known to work. The verify job is never given the
+#             production connection string.
+#
+# If either job fails, GitHub emails whoever owns this workflow. A red run is
+# the alarm: there is deliberately no "soft" failure in here.
+#
+# Setup, the secrets it needs, and how to restore for real: ops/backup/README.md
+name: Database backup
+
+on:
+  schedule:
+    - cron: '17 2 * * *'        # 04:17 in Johannesburg, daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+env:
+  BACKUP_S3_BUCKET:   ${{ secrets.BACKUP_S3_BUCKET }}
+  BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}
+  BACKUP_PASSPHRASE:  ${{ secrets.BACKUP_PASSPHRASE }}
+  AWS_ACCESS_KEY_ID:     ${{ secrets.BACKUP_S3_ACCESS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_S3_SECRET_ACCESS_KEY }}
+  AWS_DEFAULT_REGION:    ${{ secrets.BACKUP_S3_REGION || 'us-east-1' }}
+  # Providers other than AWS itself reject the checksum headers recent
+  # versions of the AWS CLI add by default.
+  AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+  AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+
+jobs:
+  backup:
+    name: Back up production
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      key:      ${{ steps.dump.outputs.key }}
+      pg_major: ${{ steps.dump.outputs.pg_major }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the database driver
+        working-directory: server
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Install the Postgres client that matches the server
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: |
+          major="$(node ops/backup/server-major.cjs)"
+          test -n "$major"
+          bash ops/backup/install-pg-client.sh "$major"
+
+      - name: Back up
+        id: dump
+        env:
+          DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+        run: node ops/backup/backup.cjs
+
+  verify:
+    name: Restore it and compare
+    needs: backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the database driver
+        working-directory: server
+        run: npm ci --omit=dev --no-audit --no-fund
+
+      - name: Install the matching Postgres client
+        run: bash ops/backup/install-pg-client.sh "${{ needs.backup.outputs.pg_major }}"
+
+      - name: Start an empty Postgres of the same version
+        run: |
+          pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          docker run -d --name scratch -e POSTGRES_PASSWORD="$pw" -p 55432:5432 \
+            "postgres:${{ needs.backup.outputs.pg_major }}"
+          for i in $(seq 1 60); do
+            docker exec scratch pg_isready -U postgres -q && break
+            sleep 1
+          done
+          docker exec scratch pg_isready -U postgres
+          echo "VERIFY_DATABASE_URL=postgresql://postgres:${pw}@127.0.0.1:55432/postgres" >> "$GITHUB_ENV"
+
+      - name: Restore the backup just taken, and compare every table
+        env:
+          BACKUP_KEY: ${{ needs.backup.outputs.key }}
+        run: node ops/backup/restore-verify.cjs
