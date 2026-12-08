@@ -6663,38 +6663,26 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the authenticator-only staff login.');
     });
 
-    await step("68. Announce Google Authenticator on the staff PIN login", async () => {
-      const { rowCount } = await pool.query(
-        `INSERT INTO feature_announcements
-           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
-         VALUES ($1,$2,$3,$4,'admin','staff','fa-shield-halved', NOW(), 'setup')
-         ON CONFLICT (id) DO NOTHING`,
-        ['staff-2fa-pin-login-2026-12',
-         'Google Authenticator now protects the staff PIN login — please turn it on',
-         'The admin console has two doors and only one of them had a second factor. '
-         + 'The email-and-password login already asked for an authenticator code; the '
-         + 'STAFF PIN LOGIN, which is how nearly everyone actually signs in, asked for '
-         + 'nothing beyond six digits. It now asks for a code from Google Authenticator '
-         + '(or any authenticator app) once you have enrolled. Enrolment is yours to do '
-         + 'and takes a minute: scan the QR code, type the code it shows, and SAVE THE '
-         + 'EIGHT RECOVERY CODES somewhere that is not the phone — they are the only way '
-         + 'back in if you lose it, each works once, and they are shown exactly once. '
-         + 'Turning 2FA off asks for a current code, so a session somebody else has got '
-         + 'hold of cannot simply remove it. Two related fixes went in beside this: a '
-         + 'login that had passed the password but not yet the code was being accepted by '
-         + 'much of the API, and could be used to REPLACE somebody else’s '
-         + 'authenticator — it is now refused everywhere; and a used code can no longer '
-         + 'be replayed for the rest of its 90-second life. The Staff & Roles table now '
-         + 'reports the two doors in separate columns, because a single "2FA: On" there '
-         + 'described the password login and said nothing about the PIN login.',
-         'Settings → Account Security → Set Up Authenticator. The panel names which '
-         + 'login it is protecting, which is whichever one you signed in through. To see '
-         + 'who has it on, Settings → Staff & Roles → the "2FA · PIN login" column; '
-         + 'the Reset button there clears somebody’s 2FA when their phone AND their '
-         + 'recovery codes are both gone, and is recorded in the audit log. It will not '
-         + 'clear your own — use the panel in Account Security for that.']);
-      if (rowCount) console.log('✅ Announced staff 2FA on the PIN login.');
-    });
+    /* STEP 68 WAS DELETED, and it is worth saying why rather than leaving a
+       gap in the numbering.
+
+       It announced two-factor as an OPT-IN: "please turn it on", "enrolment is
+       yours to do", "turning 2FA off asks for a current code". One deploy
+       later the authenticator replaced the PIN outright, enrolment happens at
+       the sign-in screen, and 2FA cannot be turned off at all — so every
+       instruction in it had become false, in the particular way that sends
+       somebody hunting for a setting that is not there, during the one week
+       they most need the right instructions. Step 69 says all of it correctly.
+
+       Deleted rather than left in place with step 70 cleaning up after it,
+       because the order those two run in decides the outcome and the order was
+       wrong: steps execute top to bottom, 70 sits above 68, so on a database
+       that had NEITHER notice — production, which never took the opt-in
+       deploy — 70 found nothing to retire, and then 68 inserted the false
+       notice with nothing left to remove it. It only looked right on staging,
+       where 68 had already run that morning. Removing the INSERT makes the
+       ordering irrelevant: a fresh environment never gets it, and step 70
+       still retires it wherever it already exists. */
 
     await step("67. Announce the notice fund's client-facing page", async () => {
       const { rowCount } = await pool.query(
