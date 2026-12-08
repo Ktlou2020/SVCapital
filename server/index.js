@@ -233,6 +233,11 @@ app.use('/api/auth/staff-lookup', staffPinLimiter);
 app.use('/api/auth/staff-enrol', staffPinLimiter);
 app.use('/api/auth/staff-2fa/recover', staffPinLimiter);
 
+/* Every browser that talks to the API is handed the httpOnly cookie its
+   session will later be bound to, so that by the time it signs in it has
+   already shown it sends the cookie back. See services/sessionGuard. */
+app.use('/api/', require('./services/sessionGuard').seedBindCookie);
+
 /* Prevent caching of all API responses */
 app.use('/api/', (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');

@@ -13674,8 +13674,16 @@ async function signOutAllDevices() {
   try {
     const res = await fetch('/api/auth/signout-all', { method: 'POST', credentials: 'include' });
     if (!res.ok) throw new Error((await res.json()).error || 'Failed');
-    Toast.success('All sessions revoked — redirecting to login…');
-    setTimeout(() => { window.location.href = '/login.html'; }, 1500);
+    /* This used to leave the browser's own copy of the session in place and
+       send staff to the client login page. The session it was pressed from is
+       one of the ones that has just ended, so it is cleared here too, and the
+       person goes back to the door they came in by. */
+    const staff = !!_staffSession();
+    try {
+      ['svc_token', 'svc_user', 'staffSession'].forEach(k => localStorage.removeItem(k));
+    } catch (_) {}
+    Toast.success('Signed out of every device — redirecting to sign in…');
+    setTimeout(() => { window.location.href = staff ? '/team/login.html' : '/login.html'; }, 1500);
   } catch (e) { Toast.error('Failed: ' + e.message); }
 }
 
@@ -22521,44 +22529,109 @@ async function loadFailedLogins() {
 /* ═══════════════════════════════════════════════
    STAFF PERMISSIONS (RBAC)
    ═══════════════════════════════════════════════ */
-/* The PIN-login 2FA cell. Three states worth telling apart: on, off, and "this
-   person has no employee record at all", which is not the same as off — there
-   is no PIN login to protect, so nothing is missing. */
-function _staffTfaCell(emp) {
-  if (!emp) return '<span class="td-muted" style="font-size:0.72rem" title="No staff record — this account has no PIN login">n/a</span>';
-  if (!emp.totp_enabled) return '<span class="badge badge--grey" style="font-size:0.68rem">Off</span>';
-  /* Takes the record, not a display name, so the only place a person's own
-     words reach markup is here, escaped as they go in. Handing this function a
-     pre-built name put a tainted value at the call site instead, which is both
-     what check-markup-interpolation flags and the weaker arrangement. */
-  const who = [emp.first_name, emp.last_name].filter(Boolean).join(' ') || emp.email || 'this person';
-  return `<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> On</span>`
-    + ` <button class="btn btn--sm" style="margin-left:6px;background:rgba(249,115,22,.15);color:#f97316;border:1px solid rgba(249,115,22,.3)"`
-    + ` onclick='adminResetStaff2FA(${_esc(JSON.stringify(emp.id))}, ${_esc(JSON.stringify(who))}, this)'>`
-    + `<i class="fa-solid fa-shield-xmark"></i> Reset</button>`;
+/* THE STAFF TABLE IS BUILT FROM `employees`.
+
+   It was built from `users` filtered to the staff roles, with the employee
+   record joined on by email — and on production no `users` row holds a staff
+   role at all: everybody who works here signs in on the `employees` table.
+   So the table that was supposed to show who had set up an authenticator, and
+   to carry the button that clears one, listed nobody it applied to. It was
+   announced as the place to look. It was not.
+
+   Employees first, then. A `users` row with a staff role is still listed —
+   that is the email-and-password door, and an account there is something a
+   director should be able to see — but it is the exception, joined on where
+   the same person has both, and shown on its own where they have only that. */
+function _staffSignInCell(emp) {
+  if (!emp) return '<span class="td-muted" style="font-size:0.72rem" title="No staff record — this account signs in with an email and password only">n/a</span>';
+  if ((emp.status || 'active') !== 'active') return '<span class="badge badge--grey" style="font-size:0.68rem">Inactive</span>';
+  return emp.totp_enabled
+    ? '<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> Authenticator</span>'
+    : '<span class="badge" style="font-size:0.68rem;background:rgba(245,158,11,.15);color:#f59e0b;border:1px solid rgba(245,158,11,.35)"><i class="fa-solid fa-triangle-exclamation"></i> Not set up</span>';
 }
 
-/* Clearing somebody's staff 2FA — the last resort when the phone and all eight
-   recovery codes are gone. The server refuses this on your own account. */
+/* Takes the record, not a display name, so a person's own words reach markup
+   in exactly one place and are escaped as they go in. */
+function _staffActionsCell(emp) {
+  if (!emp || (emp.status || 'active') !== 'active') return '';
+  const id  = _esc(JSON.stringify(emp.id));
+  const who = _esc(JSON.stringify([emp.first_name, emp.last_name].filter(Boolean).join(' ') || emp.email || 'this person'));
+  const btn = (fn, icon, label, tone) =>
+    `<button class="btn btn--sm" style="margin:0 4px 4px 0;${tone}" onclick='${fn}(${id}, ${who}, this)'><i class="fa-solid ${icon}"></i> ${label}</button>`;
+  const amber = 'background:rgba(249,115,22,.15);color:#f97316;border:1px solid rgba(249,115,22,.3)';
+  const plain = 'background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--border)';
+  return (emp.totp_enabled
+      ? btn('adminResetStaff2FA', 'fa-shield-xmark', 'Clear authenticator', amber)
+      : btn('adminIssueSetupCode', 'fa-key', 'Setup code', plain))
+    + btn('adminRevokeStaffSessions', 'fa-right-from-bracket', 'Sign out', plain);
+}
+
+async function _staffPost(path, body) {
+  const res = await fetch(path, {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+/* Clearing somebody's authenticator — the last resort when the phone and all
+   eight recovery codes are gone. The server refuses this on your own account,
+   and ends their sessions as it does it. */
 async function adminResetStaff2FA(employeeId, name, btn) {
-  if (!await Confirm.ask(`Clear the PIN-login 2FA for ${name}?`, {
+  if (!await Confirm.ask(`Clear the authenticator for ${name}?`, {
     body: 'Only do this if they have lost their phone AND their recovery codes. '
-        + 'Until they enrol again, their 6-digit PIN is the only thing standing between anyone and the admin console. This is recorded in the audit log.',
-    confirmLabel: 'Clear 2FA',
+        + 'They are signed out everywhere and cannot sign in again until they set up a new one — issue them a setup code afterwards. This is recorded in the audit log.',
+    confirmLabel: 'Clear authenticator',
   })) return;
   if (btn) btn.disabled = true;
   try {
-    const res = await fetch('/api/admin/reset-staff-2fa', {
-      method: 'POST', credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ employeeId }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Request failed');
-    Toast.success(`2FA cleared for ${name} — ask them to set it up again`);
+    await _staffPost('/api/admin/reset-staff-2fa', { employeeId });
+    Toast.success(`Authenticator cleared for ${name} — issue them a setup code`);
     await loadStaffPermissions();
   } catch (e) {
-    Toast.error('Could not clear 2FA: ' + e.message);
+    Toast.error('Could not clear it: ' + e.message);
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* A one-time code, read to the person. It is what gets somebody in who has
+   forgotten their PIN or whose setup email never arrived. Shown once: only a
+   hash is kept, and the audit log records that one was issued, not what it was. */
+async function adminIssueSetupCode(employeeId, name, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const d = await _staffPost('/api/admin/staff-setup-code', { employeeId });
+    await Confirm.ask(`Setup code for ${name}: ${d.code}`, {
+      body: `Read it to them now. It works once, for ${d.expiresInMinutes} minutes. They enter it at the staff sign-in page, `
+          + 'set up Google Authenticator and choose a new PIN. It is not shown again — issue another if it is lost.',
+      confirmLabel: 'Done',
+    });
+  } catch (e) {
+    Toast.error('Could not issue a code: ' + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* Ends every session the person has open — a lost laptop, or somebody who has
+   left. The token on that machine cannot be recalled, so the server stops
+   honouring it. */
+async function adminRevokeStaffSessions(employeeId, name, btn) {
+  if (!await Confirm.ask(`Sign ${name} out of every device?`, {
+    body: 'Every session they have open ends now, on every device. They sign in again with their authenticator. This is recorded in the audit log.',
+    confirmLabel: 'Sign out everywhere',
+  })) return;
+  if (btn) btn.disabled = true;
+  try {
+    const d = await _staffPost('/api/admin/revoke-staff-sessions', { employeeId });
+    if (d.self) { window.location.href = '/team/login.html'; return; }
+    Toast.success(`${name} has been signed out everywhere`);
+  } catch (e) {
+    Toast.error('Could not sign them out: ' + e.message);
+  } finally {
     if (btn) btn.disabled = false;
   }
 }
@@ -22568,48 +22641,53 @@ async function loadStaffPermissions() {
   if (!el) return;
   el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i></div>';
   try {
-    /* Two doors, two second factors, and this table has to say which is which.
-       The 2FA column used to read `users.totp_enabled` alone — the password
-       login. Staff reach the console through /team/login.html, the PIN login,
-       whose second factor lives on `employees`. One column covering only the
-       password door reported "On" for people whose actual way in had nothing
-       on it, which is worse than reporting nothing. */
-    const [res, empRes] = await Promise.all([
-      API.list('users', { limit: 200 }),
-      API.list('employees', { limit: 500 }).catch(() => ({ data: [] })),
+    const [empRes, userRes] = await Promise.all([
+      API.list('employees', { limit: 500 }),
+      API.list('users', { limit: 200 }).catch(() => ({ data: [] })),
     ]);
-    const staff = (res.data || []).filter(u => ['admin','director','fund_manager','ifa','staff'].includes(u.role));
-    const byEmail = new Map();
-    (empRes.data || []).forEach(e => {
-      if (e && e.email) byEmail.set(String(e.email).toLowerCase().trim(), e);
-    });
-    if (!staff.length) {
+    const key = v => String(v || '').toLowerCase().trim();
+    const staffUsers = (userRes.data || []).filter(u => ['admin','director','fund_manager','ifa','staff'].includes(u.role));
+    const userByEmail = new Map(staffUsers.map(u => [key(u.email), u]));
+
+    const rows = (empRes.data || []).map(emp => ({ emp, user: userByEmail.get(key(emp.email)) || null }));
+    const seen = new Set(rows.map(r => key(r.emp.email)));
+    staffUsers.forEach(u => { if (!seen.has(key(u.email))) rows.push({ emp: null, user: u }); });
+
+    if (!rows.length) {
       el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted);font-size:0.85rem">No staff accounts found</div>';
       return;
     }
-    const roleColor = { admin:'#eda5ff', director:'#ef4444', fund_manager:'#fec24f', ifa:'#22c55e', staff:'#60a5fa', investor:'#7a92a8' };
+    /* Whoever cannot sign in yet comes first: that is the list somebody opens
+       this table to find. */
+    const rank = r => !r.emp ? 3 : (r.emp.status || 'active') !== 'active' ? 2 : r.emp.totp_enabled ? 1 : 0;
+    rows.sort((a, b) => rank(a) - rank(b)
+      || key((a.emp || a.user).first_name).localeCompare(key((b.emp || b.user).first_name)));
+
+    const notSetUp = rows.filter(r => rank(r) === 0).length;
     el.innerHTML = `<div style="overflow-x:auto">
       <table class="data-table">
-        <thead><tr><th>Name / Email</th><th>Role</th><th>Status</th><th title="Second factor on the email + password login at /login.html">2FA · password</th><th title="Second factor on the staff email + PIN login at /team/login.html — the door the console is normally reached through">2FA · PIN login</th><th>Last Login</th></tr></thead>
-        <tbody>${staff.map(u => {
-          const color = roleColor[u.role] || '#7a92a8';
-          const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email;
-          const emp = byEmail.get(String(u.email || '').toLowerCase().trim());
+        <thead><tr><th>Name / Email</th><th>Role</th><th title="How this person signs in at /team/login.html">Staff sign-in</th><th title="Second factor on the email + password login at /login.html, where the account has one">Password login 2FA</th><th>Actions</th></tr></thead>
+        <tbody>${rows.map(r => {
+          const p = r.emp || r.user;
+          const display = [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email;
+          const roleText = r.emp ? (r.emp.role || '—') : r.user.role;
+          const pw = !r.user ? '<span class="td-muted" style="font-size:0.72rem" title="No email + password account">n/a</span>'
+            : r.user.totp_enabled ? '<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> On</span>'
+            : '<span class="badge badge--grey" style="font-size:0.68rem">Off</span>';
           return `<tr>
             <td>
-              <div class="td-strong">${_esc(name)}</div>
-              <div class="td-muted" style="font-size:0.72rem">${_esc(u.email)}</div>
+              <div class="td-strong">${_esc(display)}</div>
+              <div class="td-muted" style="font-size:0.72rem">${_esc(p.email)}</div>
             </td>
-            <td><span class="badge" style="background:${color}22;color:${color};border:1px solid ${color}44">${_esc(u.role)}</span></td>
-            <td>${Utils.statusBadge(u.status || 'active')}</td>
-            <td>${u.totp_enabled ? '<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> On</span>' : '<span class="badge badge--grey" style="font-size:0.68rem">Off</span>'}</td>
-            <td>${_staffTfaCell(emp)}</td>
-            <td class="td-muted" style="font-size:0.78rem">${u.last_login ? Utils.date(u.last_login) : '—'}</td>
+            <td class="td-muted" style="font-size:0.8rem">${_esc(roleText)}</td>
+            <td>${_staffSignInCell(r.emp)}</td>
+            <td>${pw}</td>
+            <td>${_staffActionsCell(r.emp)}</td>
           </tr>`;
         }).join('')}</tbody>
       </table>
     </div>
-    <div style="margin-top:12px;font-size:0.75rem;color:var(--text-muted)">${staff.length} staff account${staff.length!==1?'s':''}</div>`;
+    <div style="margin-top:12px;font-size:0.75rem;color:var(--text-muted)">${rows.length} staff account${rows.length!==1?'s':''}${notSetUp ? ` · <strong style="color:#f59e0b">${notSetUp} cannot sign in yet</strong> — no authenticator set up` : ' · everyone active has an authenticator'}</div>`;
   } catch (e) { el.innerHTML = `<div style="color:#ef4444;padding:16px;font-size:0.82rem">Failed to load staff: ${_esc(e.message)}</div>`; }
 }
 

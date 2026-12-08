@@ -98,7 +98,7 @@ async function _send({ to, subject, html, text, type }) {
       'INSERT INTO email_logs (to_email, subject, type, status, error) VALUES ($1,$2,$3,$4,$5)',
       [recipient, subject, emailType, 'failed', 'Emails disabled via platform settings']
     ).catch(() => {});
-    return;
+    return false;
   }
 
   const key = process.env.RESEND_API_KEY;
@@ -109,7 +109,7 @@ async function _send({ to, subject, html, text, type }) {
       'INSERT INTO email_logs (to_email, subject, type, status, error) VALUES ($1,$2,$3,$4,$5)',
       [recipient, subject, emailType, 'failed', 'RESEND_API_KEY not set']
     ).catch(() => {});
-    return;
+    return false;
   }
   let resendId = null, errorMsg = null;
   try {
@@ -143,6 +143,10 @@ async function _send({ to, subject, html, text, type }) {
     'INSERT INTO email_logs (to_email, subject, type, status, error, resend_id) VALUES ($1,$2,$3,$4,$5,$6)',
     [recipient, subject, emailType, errorMsg ? 'failed' : 'sent', errorMsg || null, resendId]
   ).catch(() => {});
+  /* Whether it actually went. Nearly every caller fires and forgets, and can
+     go on doing so; the one that cannot is a code somebody is waiting on at a
+     sign-in screen, which has to be able to say "that did not send". */
+  return !errorMsg;
 }
 
 const _fmt  = v => `R${parseFloat(v || 0).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -516,6 +520,30 @@ function sendPasswordReset(email, firstName, resetLink) {
       </p>
     `),
     text: `Hi ${firstName || 'there'}, reset your SV Capital password here (expires in 30 min): ${resetLink}`,
+  });
+}
+
+/* ── Staff setup code ─────────────────────────────────────────
+   The six digits a new member of staff types to begin setting up their
+   authenticator. The code is the whole message: no link, because the screen
+   asking for it is already open in front of them, and a link in an email is
+   the thing people are told not to click. Returns whether it was sent. */
+function sendStaffSetupCode(email, firstName, code, minutes) {
+  return _send({
+    to: email,
+    type: 'staff_setup_code',
+    subject: 'Your SV Capital staff setup code',
+    html: _wrap(`
+      <h2>Your setup code</h2>
+      <p>Hi ${firstName || 'there'}, use this code to set up your staff sign-in:</p>
+      <p style="font-size:2rem;font-weight:800;letter-spacing:0.3em;margin:18px 0">${code}</p>
+      <p>It expires in <strong>${minutes} minutes</strong> and works once.</p>
+      <p style="margin-top:24px;font-size:0.82rem;color:#999">
+        If you did not ask for this, nobody can use it without your work email —
+        but please tell an administrator, because somebody tried to sign in as you.
+      </p>
+    `),
+    text: `Hi ${firstName || 'there'}, your SV Capital staff setup code is ${code}. It expires in ${minutes} minutes and works once. If you did not ask for this, tell an administrator.`,
   });
 }
 
@@ -1612,6 +1640,7 @@ function sendIdleWalletNudge(investor, { balance, poolName, minNeeded, poolCount
 }
 
 module.exports = {
+  sendStaffSetupCode,
   sendOpsAlert,
   sendStokvelArrears,
   sendStokvelMandate,

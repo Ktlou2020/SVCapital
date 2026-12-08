@@ -554,7 +554,7 @@ function renderEmpTable(list) {
           <div style="display:flex;gap:6px">
             <button class="btn btn--ghost btn--sm" onclick="openEmpDetail('${e.id}')" title="View details"><i class="fa-solid fa-eye"></i></button>
             <button class="btn btn--ghost btn--sm" onclick="openEmpEdit('${e.id}')" title="Edit profile"><i class="fa-solid fa-pen"></i></button>
-            <button class="btn btn--ghost btn--sm" onclick="resetEmployeePin('${e.id}')" title="Reset PIN" style="color:#fec24f"><i class="fa-solid fa-key"></i></button>
+            <button class="btn btn--ghost btn--sm" onclick="openStaffAccess('${e.id}')" title="Sign-in & security" style="color:#fec24f"><i class="fa-solid fa-key"></i></button>
             <a class="btn btn--ghost btn--sm" href="employee.html?id=${e.id}" title="Open dashboard"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
           </div>
         </td>
@@ -646,7 +646,7 @@ function openEmpDetail(empId) {
 
   document.getElementById('modalDeactivateBtn').textContent = e.status === 'active' ? 'Deactivate' : 'Reactivate';
   document.getElementById('modalDeactivateBtn').onclick = () => toggleEmpStatus(empId, e.status);
-  document.getElementById('modalResetPinBtn').onclick = () => resetEmployeePin(empId);
+  document.getElementById('modalResetPinBtn').onclick = () => openStaffAccess(empId);
   document.getElementById('modalEditBtn').onclick = () => { closeModal('empDetailModal'); openEmpEdit(empId); };
   openModal('empDetailModal');
 }
@@ -708,7 +708,7 @@ function openEmpEdit(empId) {
       <div class="form-grid">
         <div class="form-group"><label>Birth Date</label><input id="e-dob" type="date" value="${e.birth_date?e.birth_date.slice(0,10):''}"/></div>
         <div class="form-group"><label>ID Number</label><input id="e-idnum" value="${e.id_number||''}" placeholder="SA ID Number" maxlength="13" style="font-family:monospace"/>
-          <div style="font-size:0.72rem;color:var(--muted);margin-top:4px"><i class="fa-solid fa-shield"></i> Used as temporary PIN (last 4 digits) after a PIN reset</div>
+          <div style="font-size:0.72rem;color:var(--muted);margin-top:4px"><i class="fa-solid fa-shield"></i> Held for HR and FICA records. It is not used to sign in.</div>
         </div>
       </div>
     </div>
@@ -824,18 +824,138 @@ async function toggleEmpStatus(empId, currentStatus) {
   if (_currentView === 'employees') renderEmployees();
 }
 
-async function resetEmployeePin(empId) {
+/* ─── SIGN-IN & SECURITY for one member of staff ─────────────────────────────
+   This used to be "Reset PIN": a PATCH that set pin_set false through the
+   table API, after which the person signed in with "the last 4 digits of
+   their ID number". Three things have changed underneath it —
+
+     · staff sign in with Google Authenticator, and the PIN is only a
+       setup-and-recovery credential;
+     · an ID number is no longer a credential at all: first sign-in takes a
+       one-time setup code;
+     · pin_set and the rest of the credential columns can no longer be written
+       through the table API by anybody, so that PATCH would now change nothing
+       and still say it had.
+
+   So the one button becomes the three things a director actually needs to be
+   able to do for somebody, each through a route that checks and audits it. */
+async function _postChecked(path, body) {
+  const r = await fetch(BASE + path, {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ..._authHeader() },
+    body: JSON.stringify(body),
+  });
+  let data = {};
+  try { data = await r.json(); } catch (_) {}
+  return { ok: r.ok, data };
+}
+
+const _escAccess = v => String(v == null ? '' : v)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+function resetEmployeePin(empId) { return openStaffAccess(empId); }
+
+function openStaffAccess(empId) {
   const emp = _employees.find(e => e.id === empId);
   if (!emp) return;
-  const name = `${emp.first_name} ${emp.last_name}`;
-  if (!confirm(`Reset PIN for ${name}?\n\nThey will need to log in using the last 4 digits of their ID number as a temporary PIN, then set a new PIN.`)) return;
-  try {
-    await patch(`tables/employees/${empId}`, { pin_set: false, login_attempts: 0, login_locked_until: null });
-    closeModal('empDetailModal');
-    showToast(`PIN reset for ${name}. Temporary PIN is last 4 digits of their ID.`, 'success');
-  } catch(err) {
-    showToast('Failed to reset PIN', 'error');
-  }
+  const name = _escAccess(`${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.email);
+  const enrolled = !!emp.totp_enabled;
+  const id = _escAccess(JSON.stringify(emp.id));
+
+  document.getElementById('staffAccessTitle').textContent = 'Sign-in & security';
+  document.getElementById('staffAccessBody').innerHTML = `
+    <div style="margin-bottom:16px">
+      <div style="font-weight:700;font-size:0.95rem">${name}</div>
+      <div style="font-size:0.78rem;color:var(--muted)">${_escAccess(emp.email)}</div>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:10px;padding:12px;border:1px solid var(--border);border-radius:10px;margin-bottom:14px">
+      <i class="fa-solid ${enrolled ? 'fa-shield-halved' : 'fa-triangle-exclamation'}" style="color:${enrolled ? '#22c55e' : '#f59e0b'};font-size:1.1rem"></i>
+      <div style="font-size:0.82rem;line-height:1.45">
+        ${enrolled
+          ? '<strong>Authenticator set up.</strong> They sign in with the 6-digit code from their phone.'
+          : '<strong>No authenticator yet.</strong> They cannot sign in until they set one up at the staff sign-in page.'}
+      </div>
+    </div>
+
+    <div id="staffAccessResult" style="display:none;padding:14px;border-radius:10px;margin-bottom:14px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.3)"></div>
+
+    <div style="display:grid;gap:10px">
+      ${enrolled ? `
+        <div>
+          <button class="btn btn--ghost btn--sm" style="width:100%;color:#f97316;border-color:rgba(249,115,22,0.35)" onclick='staffClearAuthenticator(${id})'>
+            <i class="fa-solid fa-shield-xmark"></i> Clear authenticator
+          </button>
+          <div style="font-size:0.72rem;color:var(--muted);margin-top:4px;line-height:1.45">
+            Only if they have lost their phone <em>and</em> their recovery codes. It signs them out everywhere; issue a setup code afterwards so they can set up again.
+          </div>
+        </div>` : `
+        <div>
+          <button class="btn btn--gold btn--sm" style="width:100%" onclick='staffIssueSetupCode(${id})'>
+            <i class="fa-solid fa-key"></i> Issue a setup code
+          </button>
+          <div style="font-size:0.72rem;color:var(--muted);margin-top:4px;line-height:1.45">
+            A one-time code you read to them. They enter it at the staff sign-in page, set up their authenticator and choose a new PIN. Use it for somebody who has forgotten their PIN, or whose setup email has not arrived.
+          </div>
+        </div>`}
+      <div>
+        <button class="btn btn--ghost btn--sm" style="width:100%" onclick='staffSignOutEverywhere(${id})'>
+          <i class="fa-solid fa-right-from-bracket"></i> Sign out of every device
+        </button>
+        <div style="font-size:0.72rem;color:var(--muted);margin-top:4px;line-height:1.45">
+          Ends every session they have open, now — for a lost laptop, or somebody who has left.
+        </div>
+      </div>
+    </div>`;
+  closeModal('empDetailModal');
+  openModal('staffAccessModal');
+}
+
+function _staffAccessSay(html, bad) {
+  const el = document.getElementById('staffAccessResult');
+  el.style.display = '';
+  el.style.background = bad ? 'rgba(239,68,68,0.08)' : 'rgba(34,197,94,0.08)';
+  el.style.borderColor = bad ? 'rgba(239,68,68,0.3)' : 'rgba(34,197,94,0.3)';
+  el.innerHTML = html;
+}
+
+async function staffIssueSetupCode(empId) {
+  const emp = _employees.find(e => e.id === empId);
+  if (!emp) return;
+  const { ok, data } = await _postChecked('admin/staff-setup-code', { employeeId: empId });
+  if (!ok) return _staffAccessSay(_escAccess(data.error || 'Could not issue a setup code.'), true);
+  /* Shown once, here, and stored only as a hash — closing this panel is the
+     last anybody sees of it. */
+  _staffAccessSay(`
+    <div style="font-size:0.78rem;margin-bottom:6px">Setup code for ${_escAccess(emp.first_name || emp.email)} — read it to them now:</div>
+    <div style="font-size:1.9rem;font-weight:800;letter-spacing:0.3em;font-family:ui-monospace,Menlo,monospace">${_escAccess(data.code)}</div>
+    <div style="font-size:0.72rem;color:var(--muted);margin-top:6px;line-height:1.45">
+      Works once, for ${_escAccess(data.expiresInMinutes)} minutes. It is not shown again and is not in the audit log — issue another if it is lost.
+    </div>`);
+}
+
+async function staffClearAuthenticator(empId) {
+  const emp = _employees.find(e => e.id === empId);
+  if (!emp) return;
+  const name = `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.email;
+  if (!confirm(`Clear the authenticator for ${name}?\n\nOnly do this if they have lost their phone AND their recovery codes. They will be signed out everywhere and cannot sign in again until they set up a new one. This is recorded in the audit log.`)) return;
+  const { ok, data } = await _postChecked('admin/reset-staff-2fa', { employeeId: empId });
+  if (!ok) return _staffAccessSay(_escAccess(data.error || 'Could not clear the authenticator.'), true);
+  emp.totp_enabled = false;
+  showToast(`Authenticator cleared for ${name}`);
+  openStaffAccess(empId);
+  _staffAccessSay('Authenticator cleared and every session ended. Issue a setup code so they can set up again.');
+}
+
+async function staffSignOutEverywhere(empId) {
+  const emp = _employees.find(e => e.id === empId);
+  if (!emp) return;
+  const name = `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || emp.email;
+  if (!confirm(`Sign ${name} out of every device now?`)) return;
+  const { ok, data } = await _postChecked('admin/revoke-staff-sessions', { employeeId: empId });
+  if (!ok) return _staffAccessSay(_escAccess(data.error || 'Could not sign them out.'), true);
+  if (data.self) { window.location.href = '/team/login.html'; return; }
+  _staffAccessSay(`${_escAccess(name)} has been signed out everywhere. It can take up to 15 seconds to reach every open screen.`);
 }
 
 /* ═══ CREATE EMPLOYEE ════════════════════════════════════════════════ */
@@ -3053,7 +3173,7 @@ const DIR_HELP = {
     intro: 'Create a new employee account. On submission, the system automatically starts their onboarding journey — 3 mandatory courses are enrolled and a welcome message is delivered.',
     sections: [
       { heading: 'Personal Information', icon: 'fa-id-card', color: '#eda5ff',
-        text: 'First name, last name, and work email are required. Phone, date of birth, and SA ID number are optional but important — the SA ID last 4 digits become the employee\'s default login PIN.' },
+        text: 'First name, last name, and work email are required. Phone, date of birth, and SA ID number are optional. The new employee signs in at the staff sign-in page with their work email: a one-time setup code is emailed to them, and they set up Google Authenticator and choose a PIN. If the email does not arrive, issue them a setup code from the key icon beside their name.' },
       { heading: 'Role & Position', icon: 'fa-briefcase', color: '#00d4aa',
         text: 'Role is a job title/label and Level determines seniority tier. App access is granted per individual in the Access tab (not by role). EVA Weight (0.5×–2.0×) scales their variable bonus allocation.' },
       { heading: 'Live Preview Card', icon: 'fa-eye', color: '#fec24f',

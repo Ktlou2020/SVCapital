@@ -4,7 +4,13 @@
 'use strict';
 
 const jwt = require('jsonwebtoken');
+const sessionGuard = require('../services/sessionGuard');
 const JWT_SECRET = process.env.JWT_SECRET;
+
+/* Required lazily: db/pool opens a connection pool on load, and this file is
+   also loaded by scripts that have no database to open one against. */
+let _pool = null;
+const pool = () => (_pool || (_pool = require('../db/pool')));
 if (!JWT_SECRET) console.error('[auth] CRITICAL: JWT_SECRET env var is not set — all authenticated requests will be rejected');
 
 /* Purposes that are nevertheless real sessions. See requireAuth below. */
@@ -14,7 +20,7 @@ const SESSION_PURPOSES = new Set(['admin_view_as']);
  * Verify JWT from Authorization header or cookie.
  * Sets req.user = { id, email, role, ... }
  */
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
   const authHeader = req.headers['authorization'];
   const tokenFromHeader = authHeader && authHeader.startsWith('Bearer ')
     ? authHeader.slice(7)
@@ -26,6 +32,7 @@ function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Unauthorised — no token provided.' });
   }
 
+  let verified;
   try {
     const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
     /* A HALF-FINISHED LOGIN IS NOT A SESSION.
@@ -44,11 +51,39 @@ function requireAuth(req, res, next) {
     if (payload && payload.purpose && !SESSION_PURPOSES.has(payload.purpose)) {
       return res.status(401).json({ error: 'Unauthorised — this token is not a session.' });
     }
-    req.user = payload;
-    next();
+    verified = payload;
   } catch (err) {
     return res.status(401).json({ error: 'Unauthorised — invalid or expired token.' });
   }
+
+  /* A GOOD SIGNATURE IS NOT THE END OF IT. The signature says this server
+     issued the token; it cannot say whether the person has since signed out,
+     been deactivated, or had the token copied to another machine. See
+     services/sessionGuard for both questions. */
+  if (!sessionGuard.bindingOk(req, verified)) {
+    return res.status(401).json({
+      error: 'Unauthorised — this session belongs to another browser. Please sign in again.',
+      code: 'session_binding',
+    });
+  }
+  let verdict;
+  try {
+    verdict = await sessionGuard.check(pool(), verified);
+  } catch (err) {
+    /* 503, not 401. The database could not be asked, which is not the same as
+       the answer being no — a 401 here would sign everybody out of a platform
+       that is merely having a bad second. */
+    console.error('[auth] could not verify session state:', err.message);
+    return res.status(503).json({ error: 'Could not verify your session just now. Please try again.' });
+  }
+  if (!verdict.ok) {
+    return res.status(401).json({
+      error: 'Unauthorised — this session has ended. Please sign in again.',
+      code: 'session_' + verdict.reason,
+    });
+  }
+  req.user = verified;
+  next();
 }
 
 /**
@@ -68,7 +103,7 @@ function requireRole(...roles) {
 /**
  * Optional auth — attaches req.user if token is valid, but doesn't block.
  */
-function optionalAuth(req, res, next) {
+async function optionalAuth(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = (authHeader && authHeader.startsWith('Bearer '))
     ? authHeader.slice(7)
@@ -79,7 +114,14 @@ function optionalAuth(req, res, next) {
       /* Same rule as requireAuth: a `purpose` token is a login in progress, not a
          signed-in person, so it must not become req.user for anything downstream
          that treats a present req.user as proof of identity. */
-      if (!payload.purpose || SESSION_PURPOSES.has(payload.purpose)) req.user = payload;
+      if (!payload.purpose || SESSION_PURPOSES.has(payload.purpose)) {
+        /* A revoked or misplaced token is treated as no token at all here:
+           this middleware never blocks, it only declines to say who you are. */
+        if (sessionGuard.bindingOk(req, payload)
+            && (await sessionGuard.check(pool(), payload)).ok) {
+          req.user = payload;
+        }
+      }
     } catch (_) {}
   }
   next();

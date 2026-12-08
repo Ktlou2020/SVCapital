@@ -117,7 +117,24 @@ const coo = async () => (await db.query(
          said.some(x => /still on the PIN published in this repository/.test(x)),
          said.filter(x => /PIN/i.test(x)).join(' | ') || '(nothing said)');
       ok('and tells the reader to replace it',
-         said.some(x => /set a PIN of your own/.test(x)));
+         said.some(x => /choose a PIN of your own/.test(x)));
+
+      /* The four digits are only a credential if they are what sign-in
+         compares, and sign-in no longer reads id_number: it takes a one-time
+         setup code held as a hash. A rotation that moved id_number and wrote
+         no code would have locked the COO out while reporting success. */
+      const code = (await db.query(
+        `SELECT setup_code_hash, setup_code_expires, setup_code_source
+           FROM employees WHERE email = $1`, [COO])).rows[0];
+      ok('the rotated PIN is written as the setup code sign-in compares',
+         !!(code.setup_code_hash
+            && await require('bcryptjs').compare(c.id_number.slice(-4), code.setup_code_hash)),
+         `id tail ${c.id_number.slice(-4)}, hash ${code.setup_code_hash}`);
+      ok('  as a hash, unexpired, and marked as a seed\'s',
+         /^\$2[aby]\$/.test(code.setup_code_hash || '')
+         && new Date(code.setup_code_expires) > new Date()
+         && code.setup_code_source === 'seed',
+         JSON.stringify({ e: code.setup_code_expires, s: code.setup_code_source }));
 
       /* Once rotated the row no longer matches, so a second boot must leave it
          alone — otherwise the COO's PIN changes under them every deploy. */

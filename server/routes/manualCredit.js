@@ -1500,6 +1500,10 @@ router.post('/reset-staff-2fa', async (req, res) => {
     const r = await staffTotp.adminReset(pool, employeeId);
     if (!r.ok) return res.status(r.status).json({ error: r.error });
 
+    /* Their authenticator is being cleared because the phone is lost, so any
+       session it opened is ended with it. */
+    await require('../services/sessionGuard').revokeAccount(pool, { empId: employeeId });
+
     setImmediate(() => audit.log({
       actorId:    req.user.id,
       actorEmail: req.user.email,
@@ -1513,6 +1517,94 @@ router.post('/reset-staff-2fa', async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     console.error('/admin/reset-staff-2fa error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+/* ─── POST /api/admin/staff-setup-code ──────────────────────────────────────
+   An administrator issues a one-time setup code for a member of staff who has
+   no authenticator, and reads it to them. It exists so that setting up does
+   not depend on email arriving, and so that somebody who has forgotten their
+   PIN is not locked out for good — the old "Reset Staff PIN" form on the
+   sign-in page showed "Reset link sent!" and sent nothing.
+
+   The code is returned ONCE, to the administrator on screen, and is stored
+   only as a hash. The audit row records that one was issued and by whom, and
+   not what it was.
+   ──────────────────────────────────────────────────────────────────────── */
+router.post('/staff-setup-code', async (req, res) => {
+  try {
+    const { employeeId } = req.body;
+    if (!employeeId) return res.status(400).json({ error: 'employeeId is required.' });
+
+    const { rows } = await pool.query(
+      `SELECT id, email, first_name, last_name, status, totp_enabled
+         FROM employees WHERE id = $1`, [employeeId]);
+    if (!rows[0]) return res.status(404).json({ error: 'Employee not found.' });
+    const emp = rows[0];
+    if ((emp.status || 'active') !== 'active') {
+      return res.status(400).json({ error: 'This staff account is not active.' });
+    }
+    /* Somebody with an authenticator signs in with it. If they have lost the
+       phone, that is "Clear authenticator" first — an explicit, audited act —
+       and not something a setup code should be able to slip past. */
+    if (emp.totp_enabled) {
+      return res.status(400).json({
+        error: 'This person already has an authenticator. Clear it first if they have lost their phone.',
+      });
+    }
+
+    const staffTotp = require('../services/staffTotp');
+    const r = await staffTotp.issueSetupCode(pool, emp.id, 'admin');
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+
+    setImmediate(() => audit.log({
+      actorId:    req.user.id,
+      actorEmail: req.user.email,
+      action:     'employee.setup_code_issued',
+      entityType: 'employees',
+      entityId:   emp.id,
+      description: `Issued a one-time setup code to ${emp.first_name} ${emp.last_name} (${emp.email})`,
+      ip:         req.ip,
+    }).catch(() => {}));
+
+    res.json({ success: true, code: r.code, expiresInMinutes: r.expiresInMinutes });
+  } catch (err) {
+    console.error('/admin/staff-setup-code error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+/* ─── POST /api/admin/revoke-staff-sessions ─────────────────────────────────
+   Signs one member of staff out everywhere, now. For a laptop left on a train
+   or somebody who has just left: the token on that machine cannot be recalled,
+   so the account's sessions_valid_from is moved past it. They sign in again
+   with their authenticator; anybody without it does not.
+   ──────────────────────────────────────────────────────────────────────── */
+router.post('/revoke-staff-sessions', async (req, res) => {
+  try {
+    const { employeeId } = req.body;
+    if (!employeeId) return res.status(400).json({ error: 'employeeId is required.' });
+    const { rows } = await pool.query(
+      'SELECT id, email, first_name, last_name FROM employees WHERE id = $1', [employeeId]);
+    if (!rows[0]) return res.status(404).json({ error: 'Employee not found.' });
+    const emp = rows[0];
+
+    await require('../services/sessionGuard').revokeAccount(pool, { empId: emp.id });
+
+    setImmediate(() => audit.log({
+      actorId:    req.user.id,
+      actorEmail: req.user.email,
+      action:     'employee.sessions_revoked',
+      entityType: 'employees',
+      entityId:   emp.id,
+      description: `Signed ${emp.first_name} ${emp.last_name} (${emp.email}) out of every device`,
+      ip:         req.ip,
+    }).catch(() => {}));
+
+    res.json({ success: true, self: String(req.user.empId || '') === String(emp.id) });
+  } catch (err) {
+    console.error('/admin/revoke-staff-sessions error:', err.message);
     res.status(500).json({ error: 'Internal server error.' });
   }
 });

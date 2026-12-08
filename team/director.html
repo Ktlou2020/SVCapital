@@ -578,9 +578,25 @@
     <div class="dir-modal-body" id="empDetailBody"></div>
     <div class="dir-modal-footer">
       <button class="btn btn--danger btn--sm" id="modalDeactivateBtn">Deactivate</button>
-      <button class="btn btn--ghost btn--sm" id="modalResetPinBtn" style="color:#f59e0b;border-color:rgba(245,158,11,0.3)"><i class="fa-solid fa-key"></i> Reset PIN</button>
+      <button class="btn btn--ghost btn--sm" id="modalResetPinBtn" style="color:#f59e0b;border-color:rgba(245,158,11,0.3)"><i class="fa-solid fa-key"></i> Sign-in &amp; security</button>
       <button class="btn btn--ghost" onclick="closeModal('empDetailModal')">Close</button>
       <button class="btn btn--gold btn--sm" id="modalEditBtn">Edit Employee</button>
+    </div>
+  </div>
+</div>
+
+<!-- Sign-in & security for one member of staff: setup code, clear
+     authenticator, sign out everywhere. Replaced "Reset PIN". -->
+<div class="dir-modal-overlay" id="staffAccessModal">
+  <div class="dir-modal" style="max-width:480px">
+    <div class="dir-modal-header">
+      <div class="modal-icon" style="background:rgba(254,194,79,0.1);color:#fec24f"><i class="fa-solid fa-key"></i></div>
+      <h3 id="staffAccessTitle">Sign-in &amp; security</h3>
+      <button class="btn btn--ghost btn--sm" onclick="closeModal('staffAccessModal')"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="dir-modal-body" id="staffAccessBody"></div>
+    <div class="dir-modal-footer">
+      <button class="btn btn--ghost" onclick="closeModal('staffAccessModal')">Close</button>
     </div>
   </div>
 </div>
@@ -770,6 +786,6 @@
   @media (max-width: 760px)  { .rpt-steps { grid-template-columns: repeat(2, 1fr); } }
   @media (max-width: 420px)  { .rpt-steps { grid-template-columns: 1fr; } }
 </style>
-<script src="js/director.js?v=8"></script>
+<script src="js/director.js?v=9"></script>
 </body>
 </html>

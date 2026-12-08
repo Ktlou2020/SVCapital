@@ -290,8 +290,36 @@ const ADMIN_WRITE_TABLES = new Set([
 ]);
 
 /* ─── Columns that must never be written via the generic API (any role) ─── */
+/* Columns that are a credential, or stand directly behind one, and that NO
+   role may write through this API — not an admin, not a director.
+
+   The list was four names long, and `totp_secret` was not one of them. That
+   mattered little while the authenticator was an optional second step; it
+   matters completely now that the code IS the staff login. Anyone holding an
+   admin session could PATCH a secret they knew onto another member of staff's
+   row — the director's — and sign in as them, with every action after that
+   recorded under the wrong name. The same went for the rest of these:
+
+     totp_secret, totp_temp_secret   the authenticator itself
+     totp_last_counter               wind it back and a spent code works again
+     pin_set                         false it and the account falls back to a
+                                     setup code; a comment in db/setup.js said
+                                     this was blocked here, and it was not
+     setup_code_*                    write a hash you know the code for
+     sessions_valid_from             clear it and every revoked session is
+                                     good again
+     login_attempts,
+     login_locked_until              unlock an account being guessed at
+
+   Each of these has exactly one legitimate writer — a route that checks
+   something first and leaves an audit row. They go through that route. */
 const ALWAYS_PROTECTED_COLS = new Set([
   'pin_hash', 'password_hash', 'staff_pin', 'totp_enabled',
+  'totp_secret', 'totp_temp_secret', 'totp_last_counter',
+  'pin_set',
+  'setup_code_hash', 'setup_code_expires', 'setup_code_source', 'setup_code_sent_at',
+  'sessions_valid_from',
+  'login_attempts', 'login_locked_until',
 ]);
 /* ─── Columns that non-admin roles (investor, ifa, staff) cannot write ─── */
 const INVESTOR_PROTECTED_COLS = new Set([
@@ -367,7 +395,11 @@ const STRIP_COLS = {
      has a second factor is exactly what the console needs to report.
      totp_last_counter goes too, having no use off the server. */
   employees: ['pin_hash', 'id_number', 'login_attempts', 'login_locked_until',
-              'totp_secret', 'totp_last_counter'],
+              'totp_secret', 'totp_last_counter',
+              /* The hash of a one-time setup code. Six digits is a small
+                 enough space that the hash is as good as the code to anybody
+                 who can run a loop. */
+              'setup_code_hash'],
   /* Who moved the money is recorded on every transaction, and the reader
      here is SELECT *. A client asking for their own transactions would
      otherwise be handed the email address and the IP of the staff member

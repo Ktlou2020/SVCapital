@@ -140,8 +140,9 @@ function handler(src, startNeedle, endNeedle) {
                                        "router.post('/staff-enrol/complete'");
   ok('/staff-enrol/begin refuses an account that already has an authenticator',
      /if \(emp\.totp_enabled\)/.test(beginFn)
-     && beginFn.indexOf('emp.totp_enabled') < beginFn.indexOf('pinMatches'),
-     'checked BEFORE the PIN, so an enrolled account never even weighs a PIN');
+     && beginFn.indexOf('proveForEnrolment') > 0
+     && beginFn.indexOf('emp.totp_enabled') < beginFn.indexOf('proveForEnrolment'),
+     'checked BEFORE the PIN or code, so an enrolled account never even weighs one');
 
   ok('  and it issues no session, only a setup token',
      !/issueStaffJwt/.test(beginFn) && /purpose: 'staff_enrol'/.test(beginFn),
@@ -232,11 +233,14 @@ function handler(src, startNeedle, endNeedle) {
   const jwt = require('jsonwebtoken');
   const mw  = require(path.join(ROOT, 'server/middleware/auth.js'));
   const sign = payload => jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '5m' });
-  const drive = (fn, token) => {
+  /* Awaited: the middleware became async when it started asking whether a
+     session had been revoked, so a synchronous look at `nexted` would see the
+     moment before the answer rather than the answer. */
+  const drive = async (fn, token) => {
     let status = null, nexted = false;
     const req = { headers: { authorization: `Bearer ${token}` }, cookies: {} };
     const res = { status(c) { status = c; return this; }, json() { return this; } };
-    fn(req, res, () => { nexted = true; });
+    await fn(req, res, () => { nexted = true; });
     return { status, nexted, user: req.user };
   };
 
@@ -246,17 +250,20 @@ function handler(src, startNeedle, endNeedle) {
     ['the password-door enrolment token', 'user_enrol'],
     ['a password-reset token', 'password_reset'],
   ]) {
-    const r = drive(mw.requireAuth, sign({ purpose, userId: 'u-1', empId: 'EMP-1' }));
+    const r = await drive(mw.requireAuth, sign({ purpose, userId: 'u-1', empId: 'EMP-1' }));
     ok(`requireAuth refuses ${label}`, r.nexted === false && r.status === 401,
        'the two new enrolment purposes must inherit this, not sit outside it');
   }
 
-  const real = drive(mw.requireAuth, sign({ id: 'u-1', role: 'admin', empId: 'EMP-1' }));
+  /* No empId and no users id, so there is no account row to consult and this
+     stays a test of the purpose rule alone. What a session with a real account
+     behind it has to survive is check-session-guard's business. */
+  const real = await drive(mw.requireAuth, sign({ id: 'u-1', role: 'admin' }));
   ok('  while a completed session still passes',
      real.nexted === true && real.user && real.user.role === 'admin');
 
-  const viewAs = drive(mw.requireAuth, sign({ sub: 'INV-1', role: 'investor',
-                                              purpose: 'admin_view_as', investorId: 'INV-1' }));
+  const viewAs = await drive(mw.requireAuth, sign({ sub: 'INV-1', role: 'investor',
+                                                    purpose: 'admin_view_as', investorId: 'INV-1' }));
   ok('  and the admin view-as magic link still opens a session',
      viewAs.nexted === true && viewAs.user && viewAs.user.investorId === 'INV-1',
      'the portal stores that token as svc_token; refusing it breaks View as Investor');

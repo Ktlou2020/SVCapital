@@ -22,6 +22,7 @@ const FOREIGN      = require('../services/foreignInvestor');
 const emailService = require('../services/email');
 const audit        = require('../services/audit');
 const staffTotp    = require('../services/staffTotp');
+const sessionGuard = require('../services/sessionGuard');
 
 /* Strip HTML tags from user-controlled text fields to prevent stored XSS */
 function stripHtml(str) {
@@ -78,7 +79,12 @@ if (!process.env.JWT_SECRET) {
   console.error('CRITICAL: JWT_SECRET env var is not set. Set this in Railway environment variables immediately.');
 }
 
-function signToken(user) {
+/* `req` is the request the session is being issued on. It is what lets the
+   token carry an id of its own (so it can be signed out singly) and, where
+   this browser has earned it, the binding to its httpOnly cookie — see
+   services/sessionGuard. A caller with no request gets a token with an id and
+   no binding, which is the safe direction to be wrong in. */
+function signToken(user, req) {
   return jwt.sign(
     {
       id:         user.id,
@@ -88,6 +94,7 @@ function signToken(user) {
       lastName:   user.last_name,
       investorId: user.investor_id,
       ifaId:      user.ifa_id,
+      ...sessionGuard.sessionClaims(req),
     },
     JWT_SECRET,
     { expiresIn: JWT_EXPIRES_IN }
@@ -227,7 +234,7 @@ router.post('/login', loginLimiter, async (req, res) => {
       ).catch(() => {});
     }
 
-    const token = signToken(user);
+    const token = signToken(user, req);
 
     // Issue refresh token and persist session
     const refreshToken = uuidv4();
@@ -599,7 +606,7 @@ router.post('/register', registerLimiter, async (req, res) => {
       }
     }
 
-    const token = signToken({ ...newUser, investor_id: newUser.investor_id });
+    const token = signToken({ ...newUser, investor_id: newUser.investor_id }, req);
 
     // Issue refresh token and persist session
     const refreshToken = uuidv4();
@@ -667,9 +674,23 @@ router.get('/me', requireAuth, async (req, res) => {
 
 /* ─── POST /api/auth/logout ─── */
 router.post('/logout', async (req, res) => {
-  // TODO(security): JWT denylist — add this token's jti to a Redis/DB denylist (TTL = token expiry)
-  // until then, tokens remain valid for up to 8h after logout. Requires: jti claim on all JWTs,
-  // a denylist store (Redis recommended), and a check in requireAuth middleware.
+  /* SIGNING OUT ENDS THE SESSION. It used to clear two cookies and leave the
+     token itself good for up to eight hours — anybody holding a copy of it
+     stayed signed in after its owner had left. The token presented here is
+     now recorded as revoked by its own id, so this device's session ends and
+     no other device's does.
+
+     Best effort by design: /logout must always succeed in clearing the
+     browser, even with a token too old to carry an id or one that has
+     already expired. */
+  try {
+    const h = req.headers['authorization'];
+    const presented = (h && h.startsWith('Bearer ') ? h.slice(7) : null) || req.cookies?.svc_token;
+    if (presented) {
+      const payload = jwt.verify(presented, JWT_SECRET, { algorithms: ['HS256'] });
+      await sessionGuard.revokeToken(pool, payload);
+    }
+  } catch (_) { /* nothing to revoke */ }
   await pool.query('DELETE FROM sessions WHERE refresh_token=$1', [req.cookies?.svc_refresh]).catch(() => {});
   res.clearCookie('svc_token');
   res.clearCookie('svc_refresh', { path: '/api/auth' });
@@ -695,7 +716,26 @@ router.put('/change-password', requireAuth, async (req, res) => {
 
     const newHash = await bcrypt.hash(newPassword, 12);
     await pool.query('UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2', [newHash, req.user.id]);
-    res.json({ success: true });
+
+    /* A changed password is very often changed BECAUSE somebody else has the
+       old one, so every other session ends here. This device's refresh token
+       is kept and it is handed a fresh access token, so the person who just
+       changed their password is not the one thrown out by it. */
+    const keep = req.cookies?.svc_refresh || null;
+    const { rows: kept } = keep
+      ? await pool.query('SELECT * FROM sessions WHERE refresh_token = $1 AND user_id = $2', [keep, req.user.id])
+      : { rows: [] };
+    await sessionGuard.revokeAccount(pool, { userId: req.user.id });
+    if (kept[0]) {
+      await pool.query(
+        'INSERT INTO sessions (user_id,refresh_token,expires_at,ip_address,user_agent) VALUES ($1,$2,$3,$4,$5)',
+        [kept[0].user_id, kept[0].refresh_token, kept[0].expires_at, kept[0].ip_address, kept[0].user_agent]
+      ).catch(() => {});
+    }
+    const { rows: fresh } = await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    const token = fresh[0] ? signToken(fresh[0], req) : null;
+    if (token) res.cookie('svc_token', token, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
+    res.json({ success: true, token });
   } catch (err) {
     res.status(500).json({ error: 'Internal server error.' });
   }
@@ -881,6 +921,11 @@ router.post('/reset-password', async (req, res) => {
     );
     if (!rows[0]) return res.status(404).json({ error: 'User not found.' });
 
+    /* Whoever was signed in with the old password is signed out by the new
+       one. A reset that left an intruder's session running would have fixed
+       the lock and left them inside. */
+    await sessionGuard.revokeAccount(pool, { userId: payload.sub });
+
     console.log(`[auth] password reset for ${rows[0].email}`);
     res.json({ success: true, message: 'Password updated successfully. You can now log in.' });
   } catch (err) {
@@ -935,6 +980,7 @@ async function issueStaffJwt(emp, res) {
     empId:     emp.id,
     level:     emp.level || null,
     apps,
+    ...sessionGuard.sessionClaims(res.req),
   }, JWT_SECRET, { expiresIn: '8h' }); // staff tokens must match cookie duration
   res.cookie('svc_token', token, {
     httpOnly: true, secure: IS_PROD,
@@ -1001,8 +1047,9 @@ router.post('/staff-lookup', async (req, res) => {
 
 const STAFF_COLS = `id, first_name, last_name, email, role, level, department,
               status, avatar_initials, avatar_color, xp_points, app_access,
-              id_number, pin_hash, pin_set, login_attempts, login_locked_until,
-              totp_enabled`;
+              pin_hash, pin_set, login_attempts, login_locked_until,
+              totp_enabled, setup_code_hash, setup_code_expires, setup_code_source,
+              setup_code_sent_at`;
 
 async function loadActiveStaff(email) {
   const { rows } = await pool.query(
@@ -1049,18 +1096,29 @@ async function countStaffFailure(emp, what) {
 const clearStaffFailures = emp =>
   pool.query('UPDATE employees SET login_attempts = 0, login_locked_until = NULL WHERE id = $1', [emp.id]);
 
-/* The PIN check, for the two non-login places a PIN is still worth something.
-   Somebody who has never chosen one is checked against the last four digits of
-   their ID number — the platform's existing onboarding credential, and the
-   reason enrolment also makes them choose a real one on the way through. */
+/* The PIN check, for lost-phone recovery. A PIN somebody chose, and nothing
+   else: this used to fall back to the last four digits of id_number for
+   anybody who had never set one, which made a number printed on their ID
+   document a credential. */
 async function pinMatches(emp, pin) {
-  if (!emp.pin_set) {
-    const tempPin = (emp.id_number || '').replace(/\D/g, '').slice(-4);
-    if (!tempPin) return false;
-    const a = Buffer.from(String(pin)), b = Buffer.from(tempPin);
-    return a.length === b.length && crypto.timingSafeEqual(a, b);
-  }
-  return emp.pin_hash ? bcrypt.compare(pin, emp.pin_hash) : false;
+  return (emp.pin_set && emp.pin_hash) ? bcrypt.compare(String(pin), emp.pin_hash) : false;
+}
+
+/* What somebody may prove themselves with in order to BEGIN enrolment, and
+   which of the two it was.
+
+     'code' — a one-time setup code: emailed to their work address, issued by
+              an administrator, or written by a seed. The only way in for a
+              member of staff who has never chosen a PIN, and the way back for
+              one who has forgotten theirs.
+     'pin'  — the PIN they already had.
+
+   The code is tried first so that an administrator can get somebody past a
+   PIN they no longer remember. */
+async function proveForEnrolment(emp, secret) {
+  if (await staffTotp.setupCodeMatches(emp, secret)) return 'code';
+  if (await pinMatches(emp, secret)) return 'pin';
+  return null;
 }
 
 /* The rules the chosen PIN has to meet. It is no longer a login credential, so
@@ -1131,6 +1189,83 @@ router.post('/staff-token', async (req, res) => {
   }
 });
 
+/* ─── POST /api/auth/staff-enrol/request-code ───────────────────────────────
+   Emails a one-time setup code to a member of staff who has never chosen a
+   PIN. This is the whole of what replaced "the last four digits of your ID
+   number": the code goes to the work mailbox, so getting in takes control of
+   that mailbox rather than knowledge of a number on a document.
+
+   ONLY for somebody with no PIN and no authenticator. Anybody with a PIN
+   already has a way to begin enrolment, and letting a mailbox alone displace
+   it would make every unenrolled account exactly as strong as its email. One
+   who has forgotten their PIN asks an administrator for a code instead.
+
+   The answer is the same whether or not the address is a member of staff, so
+   this cannot be used to find out who is — beyond what the lookup step already
+   says to a browser that is sitting on the sign-in page.
+   ──────────────────────────────────────────────────────────────────────── */
+const SETUP_CODE_COOLDOWN_MS = 60 * 1000;
+router.post('/staff-enrol/request-code', async (req, res) => {
+  const SAME = { ok: true, channel: 'email',
+                 message: 'If that address can be set up this way, a code is on its way to it.' };
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ error: 'Email is required.' });
+    if (!staffDomainOk(email)) return res.json(SAME);
+
+    const emp = await loadActiveStaff(email);
+    if (!emp || emp.pin_set || emp.totp_enabled) return res.json(SAME);
+
+    const locked = staffLockout(emp);
+    if (locked) return res.status(locked.status).json(locked.body);
+
+    /* A code an administrator issued, or a seed wrote, is not overwritten by
+       somebody pressing a button on the sign-in page — otherwise anyone who
+       knew the address could keep invalidating the code its owner had just
+       been given over the phone. */
+    if (staffTotp.hasLiveSetupCode(emp) && emp.setup_code_source !== 'email') {
+      return res.json({ ok: true, channel: 'issued',
+                        message: 'A setup code has already been issued for this account. Enter the one you were given.' });
+    }
+
+    /* One email a minute. The code already sent is still good. */
+    if (emp.setup_code_sent_at && staffTotp.hasLiveSetupCode(emp)
+        && Date.now() - new Date(emp.setup_code_sent_at).getTime() < SETUP_CODE_COOLDOWN_MS) {
+      return res.json(SAME);
+    }
+
+    const issued = await staffTotp.issueSetupCode(pool, emp.id, 'email');
+    if (!issued.ok) return res.json(SAME);
+
+    let sent = false;
+    try {
+      sent = await emailService.sendStaffSetupCode(emp.email, emp.first_name, issued.code, issued.expiresInMinutes);
+    } catch (err) { console.error('[staff-enrol] setup code email failed:', err.message); }
+
+    if (!sent) {
+      /* Say so. A screen that claims a code is on its way when it is not
+         leaves a new member of staff waiting on an email that will never
+         come, with no reason to think they should ask anybody. */
+      await staffTotp.clearSetupCode(pool, emp.id);
+      return res.status(503).json({
+        error: 'We could not send the code just now. Ask an administrator to issue you a setup code instead.',
+      });
+    }
+
+    setImmediate(() => audit.log({
+      actorId: emp.id, actorEmail: emp.email,
+      action: 'employee.setup_code_emailed', entityType: 'employees', entityId: emp.id,
+      description: `A setup code was emailed to ${emp.email} from the sign-in page`,
+      ip: req.ip,
+    }).catch(() => {}));
+
+    res.json(SAME);
+  } catch (err) {
+    console.error('/staff-enrol/request-code error:', err.message);
+    res.status(500).json({ error: 'Could not send a setup code.' });
+  }
+});
+
 /* ─── POST /api/auth/staff-enrol/begin ──────────────────────────────────────
    The one-time way in for an employee who has no authenticator yet. The PIN
    buys a QR code and nothing else: no session is issued here.
@@ -1159,8 +1294,9 @@ router.post('/staff-enrol/begin', async (req, res) => {
       });
     }
 
-    if (!await pinMatches(emp, pin)) {
-      const f = await countStaffFailure(emp, 'Incorrect PIN');
+    const how = await proveForEnrolment(emp, String(pin));
+    if (!how) {
+      const f = await countStaffFailure(emp, emp.pin_set ? 'Incorrect PIN' : 'That setup code is not right');
       return res.status(f.status).json(f.body);
     }
     await clearStaffFailures(emp);
@@ -1168,15 +1304,17 @@ router.post('/staff-enrol/begin', async (req, res) => {
     const begun = await staffTotp.beginEnrol(pool, emp.id);
     if (!begun.ok) return res.status(begun.status).json({ error: begun.error });
 
+    /* Whoever came in on a setup code chooses a PIN on the way through: either
+       they never had one, or they are here because they forgot it. The token
+       carries that, so /staff-enrol/complete does not have to take the page's
+       word for it. */
+    const viaCode = how === 'code';
     const enrolToken = jwt.sign(
-      { purpose: 'staff_enrol', empId: emp.id }, JWT_SECRET, { expiresIn: '15m' }
+      { purpose: 'staff_enrol', empId: emp.id, viaCode }, JWT_SECRET, { expiresIn: '15m' }
     );
     res.json({
       enrolToken, secret: begun.secret, uri: begun.uri,
-      /* An employee who has never set a PIN got in on the last four digits of
-         their ID number. They choose a real one as part of enrolling, because
-         it is what the lost-phone path will ask for later. */
-      needsPin: !emp.pin_set,
+      needsPin: viaCode || !emp.pin_set,
       firstName: emp.first_name, lastName: emp.last_name, email: emp.email,
     });
   } catch (err) {
@@ -1211,7 +1349,8 @@ router.post('/staff-enrol/complete', async (req, res) => {
     if (emp.totp_enabled)
       return res.status(409).json({ error: 'This account already has an authenticator. Sign in with your code.' });
 
-    if (!emp.pin_set) {
+    const mustSetPin = !!payload.viaCode || !emp.pin_set;
+    if (mustSetPin) {
       const bad = pinRuleError(newPin);
       if (bad) return res.status(400).json({ error: bad });
     }
@@ -1221,12 +1360,16 @@ router.post('/staff-enrol/complete', async (req, res) => {
     const r = await staffTotp.completeEnrol(pool, emp.id, secret, code);
     if (!r.ok) return res.status(r.status).json({ error: r.error });
 
-    if (!emp.pin_set) {
+    if (mustSetPin) {
       await pool.query(
         'UPDATE employees SET pin_hash = $1, pin_set = true WHERE id = $2',
         [await bcrypt.hash(String(newPin), 12), emp.id]
       );
     }
+    /* The setup code is spent. It could not be used again anyway — begin
+       refuses an account with an authenticator — but a hash with nothing left
+       to open is not worth keeping. */
+    await staffTotp.clearSetupCode(pool, emp.id);
 
     setImmediate(() => audit.log({
       actorId: emp.id, actorEmail: emp.email,
@@ -1284,6 +1427,11 @@ router.post('/staff-2fa/recover', twoFaLimiter, async (req, res) => {
         + `${r.recoveryCodesLeft} left. Their authenticator should be moved to a new phone.`,
       ip: req.ip,
     }).catch(() => {}));
+
+    /* A recovery code means the phone is gone, and nobody can say where. Any
+       session opened with it before this moment ends; the one issued on the
+       next line is stamped in the same second and survives. */
+    await sessionGuard.revokeAccount(pool, { empId: emp.id });
 
     const { token, role } = await issueStaffJwt(emp, res);
     res.json({ token, role, email: emp.email, employee: publicStaff(emp), recoveryCodesLeft: r.recoveryCodesLeft });
@@ -1497,7 +1645,7 @@ router.post('/2fa/enrol-complete', twoFaLimiter, async (req, res) => {
       ip: req.ip,
     }).catch(() => {}));
 
-    const fullToken = signToken(user);
+    const fullToken = signToken(user, req);
     res.cookie('svc_token', fullToken, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
     res.json({
       token: fullToken, recoveryCodes: codes,
@@ -1533,7 +1681,7 @@ router.post('/2fa/recover', twoFaLimiter, async (req, res) => {
     const { rows: users } = await pool.query('SELECT * FROM users WHERE id = $1', [payload.userId]);
     if (!users[0]) return res.status(404).json({ error: 'User not found.' });
     const user = users[0];
-    const fullToken = signToken(user);
+    const fullToken = signToken(user, req);
     res.json({ token: fullToken, user: { id: user.id, email: user.email, role: user.role, firstName: user.first_name, lastName: user.last_name, investorId: user.investor_id }, remainingCodes: codes.length - 1 });
   } catch (err) { console.error('/2fa/recover error:', err.message); res.status(500).json({ error: 'Internal server error.' }); }
 });
@@ -1562,7 +1710,7 @@ router.post('/2fa/verify-login', twoFaLimiter, async (req, res) => {
       'UPDATE users SET last_login = NOW(), last_login_ip = $1, last_login_at = NOW() WHERE id = $2',
       [newIp2fa || null, user.id]
     );
-    const fullToken = signToken(user);
+    const fullToken = signToken(user, req);
     res.cookie('svc_token', fullToken, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
     const redirectMap = { admin: '/admin/index.html', director: '/admin/index.html', investor: '/portal/', ifa: '/ifa/index.html', fund_manager: '/fund/index.html', staff: '/team/hub.html' };
     res.json({ token: fullToken, user: { id: user.id, email: user.email, role: user.role, firstName: user.first_name, lastName: user.last_name, investorId: user.investor_id }, redirect: redirectMap[user.role] || '/portal/' });
@@ -1601,7 +1749,7 @@ router.post('/refresh', async (req, res) => {
       'INSERT INTO sessions (user_id,refresh_token,expires_at,ip_address,user_agent) VALUES ($1,$2,NOW()+INTERVAL \'30 days\',$3,$4)',
       [users[0].id, newRt, (req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || null, req.headers['user-agent'] || null]
     );
-    const token = signToken(users[0]);
+    const token = signToken(users[0], req);
     res.cookie('svc_token', token, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
     res.cookie('svc_refresh', newRt, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 30 * 24 * 60 * 60 * 1000, path: '/api/auth' });
     res.json({ token });
@@ -1610,7 +1758,17 @@ router.post('/refresh', async (req, res) => {
 
 /* POST /api/auth/signout-all — revoke all sessions for current user */
 router.post('/signout-all', requireAuth, async (req, res) => {
-  await pool.query('DELETE FROM sessions WHERE user_id=$1', [req.user.id]).catch(() => {});
+  /* This deleted the refresh tokens and nothing else, so "sign out all
+     devices" left every device signed in until its access token ran out —
+     thirty minutes for a client and EIGHT HOURS for staff, who have no
+     refresh token to delete in the first place. It now moves the account's
+     sessions_valid_from, which the middleware asks on every request. */
+  try {
+    await sessionGuard.revokeAccount(pool, { userId: req.user.id, empId: req.user.empId });
+  } catch (err) {
+    console.error('/signout-all error:', err.message);
+    return res.status(500).json({ error: 'Could not sign out your other devices. Please try again.' });
+  }
   res.clearCookie('svc_token');
   res.clearCookie('svc_refresh', { path: '/api/auth' });
   res.json({ success: true });

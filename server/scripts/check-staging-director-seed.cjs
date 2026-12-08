@@ -132,22 +132,40 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
          This used to read: /set-pin is the sole writer of a staff PIN and
          /staff-token mints its token when pin_set is false. The staff login is
          Google Authenticator now, so the route names have moved — but the seed
-         still depends on exactly the same fact. pin_set false means the last
-         four digits of id_number open /staff-enrol/begin, which is the one-time
-         way an unenrolled account gets in; the PIN is then chosen on the way
-         through. Seed pin_set true and the account is stuck for good on
+         still depends on exactly the same fact. pin_set false means the
+         one-time setup code the seed writes opens /staff-enrol/begin, which is
+         the way an unenrolled account gets in; the PIN is then chosen on the
+         way through. Seed pin_set true and the account is stuck for good on
          whatever the build log printed, with no authenticator either. */
       ok('pin_set is false, which is what makes the PIN replaceable',
          row && row.pin_set === false, row && String(row.pin_set));
       ok('and no hash is stored, so nothing but the temp PIN can open it',
          row && row.pin_hash === null, row && String(row.pin_hash));
 
-      const temp = (captured.match(/Temporary PIN: (\d{4})/) || [])[1];
-      ok('the temporary PIN is reported, since nothing else knows it', !!temp,
+      const temp = (captured.match(/Setup code: (\d{4})/) || [])[1];
+      ok('the setup code is reported, since nothing else knows it', !!temp,
          captured.slice(-300));
-      /* /staff-token compares the submission against the LAST FOUR digits of
-         id_number. A printed PIN that is not those four digits is a dead end. */
-      ok('and it is the last four digits of id_number, which is what login compares',
+      /* First sign-in compares the submission against the account's setup code,
+         held as a hash. It USED to compare against the last four digits of
+         id_number, and this assertion used to hold the two equal — but an ID
+         number is not a secret, and for a real member of staff that rule made
+         one a password. A printed code that is not the one hashed on the row is
+         a dead end, exactly as a printed PIN that was not the id tail was. */
+      const codeRow = (await pool.query(
+        `SELECT setup_code_hash, setup_code_expires, setup_code_source
+           FROM employees WHERE email = $1`, [SEED_EMAIL])).rows[0];
+      ok('and it is the code hashed on the row, which is what sign-in compares',
+         !!(temp && codeRow && codeRow.setup_code_hash
+            && await bcrypt.compare(temp, codeRow.setup_code_hash)),
+         `printed ${temp}, hash ${codeRow && codeRow.setup_code_hash}`);
+      ok('  stored as a hash and never in the clear',
+         !!(codeRow && /^\$2[aby]\$/.test(codeRow.setup_code_hash || '')),
+         'the code is in the build log already; it need not also be in a column');
+      ok('  with an expiry in the future, and marked as a seed\'s',
+         !!(codeRow && new Date(codeRow.setup_code_expires) > new Date()
+            && codeRow.setup_code_source === 'seed'),
+         JSON.stringify(codeRow && { e: codeRow.setup_code_expires, s: codeRow.setup_code_source }));
+      ok('id_number still carries the seed\'s filler, which its own keepPin test reads',
          !!(temp && row && (row.id_number || '').replace(/\D/g, '').slice(-4) === temp),
          `printed ${temp}, stored ${row && row.id_number}`);
       ok('the stored id_number is long enough to have a last four',
@@ -160,11 +178,14 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
       /* Asserted against the shipped routes, because the seed's whole PIN
          design rests on these two facts about them. */
       const auth = fs.readFileSync(path.join(ROOT, 'server', 'routes', 'auth.js'), 'utf8');
-      ok('the temp PIN is what an unenrolled account is checked against',
-         /if \(!emp\.pin_set\) \{[\s\S]{0,300}?id_number[\s\S]{0,120}?slice\(-4\)/.test(auth),
-         'if this changes, seeding pin_set false is no longer what enables rotation');
+      ok('the setup code is what an unenrolled account is checked against',
+         /async function proveForEnrolment\(emp, secret\) \{\s*if \(await staffTotp\.setupCodeMatches\(emp, secret\)\) return 'code';/.test(auth),
+         'if this changes, the code the seed writes is no longer what opens the account');
+      ok('and the ID number is not — it opens nothing any more',
+         !/id_number[\s\S]{0,120}?slice\(-4\)/.test(auth),
+         'a number printed on a document is not a credential');
       ok('and only an account with no authenticator may use it',
-         /router\.post\('\/staff-enrol\/begin'[\s\S]{0,1200}?if \(emp\.totp_enabled\)[\s\S]{0,400}?pinMatches/.test(auth),
+         /router\.post\('\/staff-enrol\/begin'[\s\S]{0,1600}?if \(emp\.totp_enabled\)[\s\S]{0,500}?proveForEnrolment/.test(auth),
          'the temp PIN must stop working the moment the director enrols');
       ok('and enrolment is what writes the PIN, gated on its own token',
          /router\.post\('\/staff-enrol\/complete'[\s\S]{0,1200}?payload\.purpose !== 'staff_enrol'[\s\S]{0,1600}?SET pin_hash/.test(auth),
@@ -184,6 +205,8 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
         [chosen, SEED_EMAIL]
       );
       const idBefore = (await seedRow()).id_number;
+      const codeBefore = (await pool.query(
+        'SELECT setup_code_hash FROM employees WHERE email = $1', [SEED_EMAIL])).rows[0].setup_code_hash;
       captured = '';
       await quiet(() => runSetup({
         RAILWAY_PUBLIC_DOMAIN: 'svcapital-staging.up.railway.app',
@@ -198,8 +221,17 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
       ok('no fresh temp PIN is minted behind their back',
          !!(row && row.id_number === idBefore),
          `id_number went ${idBefore} -> ${row && row.id_number}`);
+      /* Matches the line the seed prints TODAY. It read /Temporary PIN:/, and
+         when the seed's wording moved to "Setup code:" this went on passing
+         without being able to fail — an assertion guarding a string nothing
+         prints any more. */
       ok('and none is printed to the log',
-         !/Temporary PIN:/.test(captured), captured.slice(-200));
+         !/Setup code: \d|Temporary PIN:/.test(captured), captured.slice(-200));
+      const kept = (await pool.query(
+        'SELECT setup_code_hash FROM employees WHERE email = $1', [SEED_EMAIL])).rows[0];
+      ok('and no setup code is written over a PIN they chose',
+         !!(kept && kept.setup_code_hash === codeBefore),
+         'a code here would be a second way into an account that already has its own');
     }
 
     console.log('\nit repairs an account an earlier version left unrotatable');
@@ -226,11 +258,16 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
       ok('the stranded PIN stops working',
          !!(row && row.pin_hash === null),
          'the old hash still opens the account');
-      const temp = (captured.match(/Temporary PIN: (\d{4})/) || [])[1];
-      ok('a fresh temporary PIN is issued and reported', !!temp, captured.slice(-300));
-      ok('and login will compare against it',
-         !!(temp && row && (row.id_number || '').replace(/\D/g, '').slice(-4) === temp),
-         `printed ${temp}, stored ${row && row.id_number}`);
+      const temp = (captured.match(/Setup code: (\d{4})/) || [])[1];
+      ok('a fresh setup code is issued and reported', !!temp, captured.slice(-300));
+      /* Against the hash on the row, which is what sign-in reads — not against
+         the tail of id_number, which it stopped reading. */
+      const repaired = (await pool.query(
+        'SELECT setup_code_hash FROM employees WHERE email = $1', [SEED_EMAIL])).rows[0];
+      ok('and sign-in will compare against it',
+         !!(temp && repaired && repaired.setup_code_hash
+            && await bcrypt.compare(temp, repaired.setup_code_hash)),
+         `printed ${temp}, hash ${repaired && repaired.setup_code_hash}`);
       ok('the repair says why it happened',
          /could never change/.test(captured), captured.slice(-300));
     }
@@ -244,9 +281,12 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
         STAGING_SEED_DIRECTOR: null, STAGING_DIRECTOR_PIN: '1357',
       }));
       const row = await seedRow();
-      ok('the supplied digits are what login will compare against',
-         !!(row && (row.id_number || '').replace(/\D/g, '').slice(-4) === '1357'),
-         row && row.id_number);
+      const supplied = (await pool.query(
+        'SELECT setup_code_hash FROM employees WHERE email = $1', [SEED_EMAIL])).rows[0];
+      ok('the supplied digits are what sign-in will compare against',
+         !!(supplied && supplied.setup_code_hash
+            && await bcrypt.compare('1357', supplied.setup_code_hash)),
+         supplied && supplied.setup_code_hash);
       ok('and they are never written to the log',
          !/1357/.test(captured), captured.slice(-200));
       ok('it is still a temporary PIN, not a permanent one',

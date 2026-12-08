@@ -230,9 +230,69 @@ async function adminReset(pool, empId) {
   return yes();
 }
 
+/* ─── One-time setup codes ──────────────────────────────────────────────────
+   What a member of staff with no PIN of their own proves themselves with, in
+   order to begin enrolment. It used to be the last four digits of their ID
+   number, which is not a secret — it is printed on a document that HR, a bank
+   and a landlord all hold copies of, and there are only ten thousand of them.
+
+   A setup code is random, held only as a hash, expires, and comes from one of
+   three places: emailed to the work address when the person asks for it,
+   issued by an administrator and passed on by voice, or written by a seed. It
+   is spent when enrolment completes.
+   ──────────────────────────────────────────────────────────────────────── */
+const SETUP_CODE_TTL_MIN = { email: 15, admin: 60, seed: 30 * 24 * 60 };
+
+const newSetupCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+
+/* Stores the hash of `code` (generated here unless one is supplied, which is
+   how a seed keeps a code its operator chose) and returns the plain code to
+   the one caller who is about to hand it to somebody. */
+async function issueSetupCode(pool, empId, source, code) {
+  if (!SETUP_CODE_TTL_MIN[source]) throw new Error(`unknown setup code source: ${source}`);
+  const plain = code || newSetupCode();
+  const { rowCount } = await pool.query(
+    `UPDATE employees
+        SET setup_code_hash    = $1,
+            setup_code_expires = NOW() + ($2 || ' minutes')::interval,
+            setup_code_source  = $3,
+            setup_code_sent_at = NOW(),
+            /* An administrator issuing a code is also clearing the way for it
+               to be used. A code somebody emailed THEMSELVES must not do the
+               same, or asking for a new one would be a way to wipe a lockout
+               earned by guessing at the last. */
+            login_attempts     = CASE WHEN $3 = 'email' THEN login_attempts ELSE 0 END,
+            login_locked_until = CASE WHEN $3 = 'email' THEN login_locked_until ELSE NULL END
+      WHERE id = $4`,
+    [await bcrypt.hash(plain, 10), String(SETUP_CODE_TTL_MIN[source]), source, empId]
+  );
+  if (!rowCount) return no(404, 'Employee not found.');
+  return yes({ code: plain, expiresInMinutes: SETUP_CODE_TTL_MIN[source] });
+}
+
+/* True only for the right code, on a row that still holds one, before it
+   expires. Takes the employee row so the route that already loaded it does not
+   ask the database twice. */
+async function setupCodeMatches(emp, code) {
+  if (!emp || !emp.setup_code_hash || !emp.setup_code_expires) return false;
+  if (new Date(emp.setup_code_expires) <= new Date()) return false;
+  return bcrypt.compare(String(code || ''), emp.setup_code_hash);
+}
+
+const hasLiveSetupCode = emp =>
+  !!(emp && emp.setup_code_hash && emp.setup_code_expires
+     && new Date(emp.setup_code_expires) > new Date());
+
+async function clearSetupCode(pool, empId) {
+  await pool.query(
+    `UPDATE employees SET setup_code_hash = NULL, setup_code_expires = NULL,
+                          setup_code_source = NULL WHERE id = $1`, [empId]);
+}
+
 module.exports = {
   status, beginEnrol, completeEnrol, disable,
   beginReplace, replaceAuthenticator,
   verifyLoginCode, consumeRecoveryCode, adminReset,
+  issueSetupCode, setupCodeMatches, hasLiveSetupCode, clearSetupCode, SETUP_CODE_TTL_MIN,
   makeRecoveryCodes, RECOVERY_CODE_COUNT,
 };

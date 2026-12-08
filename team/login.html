@@ -557,14 +557,36 @@
           </div>
         </div>
 
-        <div class="form-group">
+        <!-- Somebody with a PIN proves themselves with it. -->
+        <div class="form-group" id="enrolPinGroup">
           <label class="form-label" id="enrolPinLabel">Enter your current PIN to begin</label>
           <div class="pin-wrap" id="enrolPinWrap"></div>
           <div style="text-align:center;font-size:0.72rem;color:var(--muted);margin-top:8px" id="enrolPinHint"></div>
         </div>
 
+        <!-- Somebody without one — a new member of staff, or one who has
+             forgotten theirs — uses a one-time setup code instead. It used to
+             be "the last 4 digits of your ID number", which is a number other
+             people hold copies of. -->
+        <div class="form-group" id="enrolCodeGroup" style="display:none">
+          <label class="form-label" for="enrolSetupCode">Setup code</label>
+          <div class="input-wrap">
+            <i class="fa-solid fa-key input-icon"></i>
+            <input type="text" id="enrolSetupCode" class="form-input" inputmode="numeric"
+                   autocomplete="one-time-code" maxlength="6" placeholder="••••••"
+                   style="letter-spacing:0.3em;font-weight:700" />
+          </div>
+          <div style="font-size:0.76rem;color:var(--muted);margin-top:8px;line-height:1.5" id="enrolCodeNote"></div>
+        </div>
+
         <button type="button" class="btn-primary" id="btnEnrolBegin" disabled>
           Continue&nbsp;<i class="fa-solid fa-arrow-right"></i>
+        </button>
+        <button type="button" class="btn-ghost" id="btnResendCode" style="display:none">
+          <i class="fa-solid fa-paper-plane"></i>&nbsp;Send the code again
+        </button>
+        <button type="button" class="btn-ghost" id="btnForgotPinEnrol" style="display:none">
+          <i class="fa-solid fa-circle-question"></i>&nbsp;I've forgotten my PIN
         </button>
         <button type="button" class="btn-ghost" id="btnBackFromEnrolPin">
           <i class="fa-solid fa-arrow-left"></i>&nbsp;Use a different email
@@ -683,8 +705,9 @@
             <span id="fpBtnContent"><i class="fa-solid fa-right-to-bracket" style="margin-right:8px"></i>Sign in</span>
           </button>
           <div style="font-size:0.74rem;color:var(--muted);margin-top:12px;line-height:1.5">
-            No codes left either? An administrator can clear your authenticator
-            from Settings &rarr; Staff &amp; Roles, and you set it up again.
+            No codes left, or forgotten your recovery PIN? An administrator can
+            clear your authenticator and issue you a setup code, and you set it
+            up again with a new PIN.
           </div>
         </div>
       </div>
@@ -710,16 +733,43 @@ let _chosenPin     = null;
 let _session       = null;   // {token, role, employee} held until codes are saved
 
 /* ─── On load ─────────────────────────────────────── */
-window.addEventListener('DOMContentLoaded', () => {
-  const s = StaffAuth.getSession();
-  if (s && s.empId && s.expiresAt > Date.now()) {
-    const redirect = sessionStorage.getItem('staffLoginRedirect');
-    sessionStorage.removeItem('staffLoginRedirect');
-    window.location.replace(redirect && !redirect.includes('login.html') ? redirect : 'hub.html');
-    return;
-  }
+window.addEventListener('DOMContentLoaded', async () => {
   wireButtons();
   wireStep3PinBoxes();
+
+  /* WHAT THE BROWSER REMEMBERS IS NOT WHAT THE SERVER HONOURS.
+     This page used to see a staffSession in localStorage, believe it, and send
+     the person straight on to the hub. That was harmless while a token could
+     only end by running out — the two expired together. Now a session can be
+     ended from the server: signed out everywhere, an authenticator cleared, an
+     account deactivated. The browser still holds its copy, so the hub would
+     bounce here on its first 401 and this page would bounce straight back,
+     for ever.
+
+     So the server is asked. A session it still honours goes through; one it
+     does not is cleared out of this browser, and the sign-in form is simply
+     shown. If the server cannot be reached the form is shown too — staying
+     put is the one answer that cannot loop. */
+  const s = StaffAuth.getSession();
+  if (!(s && s.empId && s.expiresAt > Date.now())) return;
+  let honoured = false;
+  try {
+    const token = localStorage.getItem('svc_token');
+    const r = await fetch('/api/auth/staff-2fa/status', {
+      credentials: 'include',
+      headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+    honoured = r.ok;
+    if (r.status === 401) {
+      StaffAuth.clearSession();
+      localStorage.removeItem('svc_token');
+      localStorage.removeItem('svc_user');
+    }
+  } catch (_) { /* unreachable: show the form */ }
+  if (!honoured) return;
+  const redirect = sessionStorage.getItem('staffLoginRedirect');
+  sessionStorage.removeItem('staffLoginRedirect');
+  window.location.replace(redirect && !redirect.includes('login.html') ? redirect : 'hub.html');
 });
 
 /* ─── Wire buttons ─────────────────────────────────── */
@@ -732,6 +782,15 @@ function wireButtons() {
   document.getElementById('btnBackToEmail').addEventListener('click', resetToStep1);
   document.getElementById('btnEnrolBegin').addEventListener('click', beginEnrol);
   document.getElementById('btnBackFromEnrolPin').addEventListener('click', resetToStep1);
+  document.getElementById('btnResendCode').addEventListener('click', requestSetupCode);
+  document.getElementById('btnForgotPinEnrol').addEventListener('click', () => enrolWithCode(false));
+  document.getElementById('enrolSetupCode').addEventListener('input', e => {
+    e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6);
+    document.getElementById('btnEnrolBegin').disabled = e.target.value.length < 4;
+  });
+  document.getElementById('enrolSetupCode').addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.value.length >= 4) beginEnrol();
+  });
   document.getElementById('btnEnrolComplete').addEventListener('click', completeEnrol);
   document.getElementById('btnBackFromEnrolQr').addEventListener('click', resetToStep1);
   document.getElementById('btnSetPin').addEventListener('click', handleSetPin);
@@ -935,45 +994,128 @@ async function attemptLogin() {
   }
 }
 
-/* ─── ENROLMENT A — the PIN, once, for a QR code ────── */
+/* ─── ENROLMENT A — prove who you are, for a QR code ────
+   Two ways in, and which one is offered depends on the account:
+
+     · a PIN, for somebody who already has one;
+     · a one-time setup code, for somebody who does not — emailed to their
+       work address when this screen opens — and for somebody who has
+       forgotten their PIN, who gets one from an administrator.
+
+   Neither buys a session. */
 let _enrolPinRow = null;
+let _enrolMode   = 'pin';        // 'pin' | 'code'
+
 function showEnrolPin() {
   showPanel('stepEnrolPin');
   buildStepIndicator(SET_UP_STEPS, 1);
-  const first = !_foundEmployee.pin_set;
-  document.getElementById('enrolPinLabel').textContent =
-    first ? 'Enter your temporary PIN to begin' : 'Enter your current PIN to begin';
-  document.getElementById('enrolPinHint').textContent =
-    first ? 'The last 4 digits of your ID number.' : 'The PIN you have been signing in with until now.';
   document.getElementById('btnEnrolBegin').disabled = true;
-  _enrolPinRow = renderBoxes('enrolPinWrap', first ? 4 : 6, 'btnEnrolBegin', () => beginEnrol());
+  if (_foundEmployee.pin_set) enrolWithPin();
+  else enrolWithCode(true);
+}
+
+function enrolWithPin() {
+  _enrolMode = 'pin';
+  document.getElementById('enrolPinGroup').style.display = '';
+  document.getElementById('enrolCodeGroup').style.display = 'none';
+  document.getElementById('btnResendCode').style.display = 'none';
+  document.getElementById('btnForgotPinEnrol').style.display = '';
+  document.getElementById('enrolPinLabel').textContent = 'Enter your current PIN to begin';
+  document.getElementById('enrolPinHint').textContent = 'The PIN you have been signing in with until now.';
+  document.getElementById('btnEnrolBegin').disabled = true;
+  _enrolPinRow = renderBoxes('enrolPinWrap', 6, 'btnEnrolBegin', () => beginEnrol());
+}
+
+/* `emailIt` — ask the server to email a code. True for somebody with no PIN,
+   who has no other way to get one; false for somebody who has forgotten
+   theirs, because a mailbox alone must not be able to displace a PIN. */
+function enrolWithCode(emailIt) {
+  _enrolMode = 'code';
+  document.getElementById('enrolPinGroup').style.display = 'none';
+  document.getElementById('enrolCodeGroup').style.display = '';
+  document.getElementById('btnForgotPinEnrol').style.display = 'none';
+  document.getElementById('btnResendCode').style.display = emailIt ? '' : 'none';
+  const input = document.getElementById('enrolSetupCode');
+  const note  = document.getElementById('enrolCodeNote');
+  input.value = '';
+  document.getElementById('btnEnrolBegin').disabled = true;
+  if (emailIt) {
+    note.textContent = 'Sending a code to your work email…';
+    requestSetupCode();
+  } else {
+    note.innerHTML = 'Ask an administrator for a <strong>setup code</strong> — they can issue one from the '
+      + 'staff list — and enter it here. You will choose a new PIN on the next screen.';
+  }
+  setTimeout(() => input.focus(), 100);
+}
+
+async function requestSetupCode() {
+  const note = document.getElementById('enrolCodeNote');
+  const btn  = document.getElementById('btnResendCode');
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/auth/staff-enrol/request-code', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: _foundEmployee.email }),
+    });
+    const d = await r.json();
+    if (d.lockedSecsRemaining) { showPanel('step2'); showLockout(d.lockedSecsRemaining); return; }
+    if (!r.ok) {
+      /* The server says so when the email could not be sent, rather than
+         leaving somebody waiting on a message that is not coming. */
+      note.textContent = d.error || 'We could not send the code. Ask an administrator to issue you a setup code.';
+      return;
+    }
+    note.innerHTML = d.channel === 'issued'
+      ? 'A setup code has already been issued for this account. Enter the one you were given.'
+      : 'We have emailed a 6-digit code to <strong></strong>. It lasts 15 minutes. '
+        + 'No email? An administrator can issue you a code instead.';
+    const who = note.querySelector('strong');
+    if (who) who.textContent = _foundEmployee.email;
+    if (d.channel === 'issued') btn.style.display = 'none';
+  } catch (err) {
+    console.error('Setup code request error:', err);
+    note.textContent = 'Could not reach the server. Check your connection and use "Send the code again".';
+  } finally {
+    /* One a minute is all the server will send. */
+    setTimeout(() => { btn.disabled = false; }, 60000);
+  }
 }
 
 async function beginEnrol() {
-  const pin = Array.from(document.querySelectorAll('#enrolPinWrap .pin-box')).map(b => b.value).join('');
-  if (pin.length < 4) return;
+  const secret = _enrolMode === 'code'
+    ? document.getElementById('enrolSetupCode').value.replace(/\D/g, '')
+    : Array.from(document.querySelectorAll('#enrolPinWrap .pin-box')).map(b => b.value).join('');
+  if (secret.length < 4) return;
   hideError();
   const btn = document.getElementById('btnEnrolBegin');
   btn.disabled = true;
   btn.innerHTML = '<div class="spinner"></div>&nbsp;Checking…';
   const reset = () => { btn.innerHTML = 'Continue&nbsp;<i class="fa-solid fa-arrow-right"></i>'; };
+  const wrong = msg => {
+    if (_enrolMode === 'code') {
+      const input = document.getElementById('enrolSetupCode');
+      input.value = ''; input.focus();
+    } else if (_enrolPinRow) { _enrolPinRow.clear(); }
+    showError(msg);
+  };
   try {
     const r = await fetch('/api/auth/staff-enrol/begin', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: _foundEmployee.email, pin }),
+      body: JSON.stringify({ email: _foundEmployee.email, pin: secret }),
     });
     const d = await r.json();
     if (d.lockedSecsRemaining) { reset(); showPanel('step2'); showLockout(d.lockedSecsRemaining); return; }
-    if (!r.ok) { reset(); _enrolPinRow.clear(); showError(d.error || 'Incorrect PIN.'); return; }
+    if (!r.ok) { reset(); wrong(d.error || 'That is not right.'); return; }
 
     _enrolToken  = d.enrolToken;
     _enrolSecret = d.secret;
     _enrolUri    = d.uri;
     _needsPin    = !!d.needsPin;
     reset();
-    /* Somebody who got in on the last four digits of their ID number has to
-       choose a real PIN, because that is what the lost-phone path will ask
-       for. Everyone else already has one. */
+    /* Whoever came in on a setup code chooses a PIN: either they never had
+       one, or they are here because they forgot it. It is what the lost-phone
+       path will ask for later. */
     if (_needsPin) showStep3();
     else showEnrolQr();
   } catch (err) {

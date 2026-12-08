@@ -537,6 +537,19 @@ DO $$ BEGIN
   -- The last 30-second counter this secret spent, so a code cannot be replayed for
   -- the rest of its ~90s validity window. Nullable: never enrolled spends nothing.
   BEGIN ALTER TABLE employees ADD COLUMN totp_last_counter BIGINT; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  -- The staff half of session revocation; see users.sessions_valid_from.
+  BEGIN ALTER TABLE employees ADD COLUMN sessions_valid_from TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  -- The one-time setup code a member of staff who has never chosen a PIN uses
+  -- to begin enrolment. It replaced "the last four digits of your ID number",
+  -- which is not a secret: it is on a document other people hold copies of.
+  -- Held as a hash, with an expiry, and with where it came from — emailed on
+  -- request, issued by an admin, or written by a seed — because a code an
+  -- admin read out over the phone must not be overwritten by somebody else
+  -- pressing "send me a code".
+  BEGIN ALTER TABLE employees ADD COLUMN setup_code_hash TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  BEGIN ALTER TABLE employees ADD COLUMN setup_code_expires TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  BEGIN ALTER TABLE employees ADD COLUMN setup_code_source TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  BEGIN ALTER TABLE employees ADD COLUMN setup_code_sent_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
   -- Banking detail columns
   BEGIN ALTER TABLE employees ADD COLUMN bank_name TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN bank_account_type TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
@@ -595,6 +608,11 @@ DO $$ BEGIN
   BEGIN ALTER TABLE investments ADD COLUMN maturity_instruction TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   -- TOTP + login tracking for users
   BEGIN ALTER TABLE users ADD COLUMN totp_temp_secret TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  -- A session token issued BEFORE this moment is no longer honoured. It is how
+  -- "sign out everywhere", a password reset and a deactivated account actually
+  -- end a session: the token itself cannot be recalled, so the middleware asks
+  -- this column on every request. NULL means nothing has ever been revoked.
+  BEGIN ALTER TABLE users ADD COLUMN sessions_valid_from TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE users ADD COLUMN last_login_ip TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE users ADD COLUMN last_login_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
   -- TOTP + login tracking for investors
@@ -2082,6 +2100,17 @@ CREATE TABLE IF NOT EXISTS employee_recovery_codes (
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS emp_recovery_codes_idx ON employee_recovery_codes(employee_id);
+
+/* Single tokens that have been signed out. sessions_valid_from ends every
+   session an account has; this ends ONE — the device somebody pressed "sign
+   out" on — without touching the others. A row is only worth keeping until the
+   token it names would have expired anyway, which is what expires_at is for. */
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+  jti        TEXT PRIMARY KEY,
+  expires_at TIMESTAMPTZ NOT NULL,
+  revoked_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS revoked_tokens_expiry_idx ON revoked_tokens(expires_at);
 
 CREATE TABLE IF NOT EXISTS user_login_events (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -4129,8 +4158,9 @@ async function autoSetup() {
 
         /* The credential goes in as a TEMPORARY one, down the same path the
            platform onboards every other employee: pin_set false, and
-           /staff-enrol/begin validates the submission against the last four
-           digits of id_number, then issues a 15-minute token that only
+           /staff-enrol/begin validates the submission against the account's
+           one-time setup code (written further down, from these same four
+           digits), then issues a 15-minute token that only
            /staff-enrol/complete accepts — which attaches a Google
            Authenticator and, on the way through, takes a six-digit PIN of the
            person's own choosing.
@@ -4186,13 +4216,33 @@ async function autoSetup() {
         `, ['EMP-STG-DIR-1', name, email, name.slice(0, 2).toUpperCase(),
             APPS, idNumber, keepPin]);
 
+        /* WHAT THE LOGIN ACTUALLY COMPARES. The four digits above used to be
+           the credential by being the tail of id_number, because first login
+           checked a submission against the last four digits of that column.
+           It no longer does — an ID number is not a secret, and for a real
+           member of staff that rule made one a password. First login now
+           takes a one-time SETUP CODE, held as a hash, so the same four
+           digits are written there as well. id_number keeps its filler: the
+           keepPin test above still reads it to tell a chosen PIN from the
+           broken accounts an early version of this step made. */
+        if (!keepPin) {
+          await pool.query(
+            `UPDATE employees
+                SET setup_code_hash    = $1,
+                    setup_code_expires = NOW() + INTERVAL '30 days',
+                    setup_code_source  = 'seed',
+                    setup_code_sent_at = NOW()
+              WHERE email = $2`,
+            [await bcrypt.hash(temp, 10), email]);
+        }
+
         if (keepPin) {
           console.log(`✅ Staging director ${email} confirmed — existing PIN left alone.`);
         } else if (process.env.STAGING_DIRECTOR_PIN) {
-          console.log(`✅ Staging director ${email} provisioned with the temporary PIN from STAGING_DIRECTOR_PIN. First login will ask for a new one.`);
+          console.log(`✅ Staging director ${email} provisioned with the setup code from STAGING_DIRECTOR_PIN. First sign-in sets up an authenticator and asks for a PIN of your own.`);
         } else {
-          console.log(`✅ Staging director ${email} provisioned. Temporary PIN: ${temp}`);
-          console.log('   It works once — first login asks you to choose a six-digit PIN, and this one stops working.');
+          console.log(`✅ Staging director ${email} provisioned. Setup code: ${temp}`);
+          console.log('   It works once — first sign-in sets up Google Authenticator and asks you to choose a six-digit PIN, and this code stops working.');
         }
       } catch (sdErr) {
         console.warn('⚠️  Staging director seed warning:', sdErr.message);
@@ -4336,10 +4386,10 @@ async function autoSetup() {
          This step used to write id_number = '0000000009001' on every boot, on
          every environment including production.
 
-         The first-login branch validates a submitted PIN against the LAST FOUR
-         DIGITS of id_number when pin_set is false — in /staff-enrol/begin now,
-         and in /staff-token before the login became an authenticator code, but
-         against the same four digits either way. So that value
+         At the time, the first-login branch validated a submitted PIN against
+         the LAST FOUR DIGITS of id_number when pin_set was false. (It no
+         longer reads id_number at all — first sign-in takes a one-time setup
+         code — but that is what made this a live credential.) So that value
          published the COO's PIN — 9001 — to anyone who could read this
          repository, for an account seeded at level 'executive', which
          empToJwtRole maps to 'director' and elevateRoleByApps grants all
@@ -4383,6 +4433,19 @@ async function autoSetup() {
         return { pin, idNumber: '000000000' + pin, supplied: /^\d{4}$/.test(supplied) };
       };
 
+      /* The PIN this step issues is what first sign-in compares against, and
+         first sign-in no longer reads id_number at all: it takes a one-time
+         setup code held as a hash. So wherever a PIN is issued below it is
+         written there too. id_number goes on being written beside it only
+         because rule 3 above reads it to know the rotation has happened. */
+      const writeSetupCode = pin => pool.query(
+        `UPDATE employees
+            SET setup_code_hash    = $1,
+                setup_code_expires = NOW() + INTERVAL '30 days',
+                setup_code_source  = 'seed',
+                setup_code_sent_at = NOW()
+          WHERE email = $2`, [bcrypt.hashSync(pin, 10), COO_EMAIL]);
+
       if (existing) {
         await pool.query(`UPDATE employees SET ${ROLE_FIELDS} WHERE email = $1`, [COO_EMAIL]);
 
@@ -4391,13 +4454,14 @@ async function autoSetup() {
           await pool.query(
             `UPDATE employees SET id_number = $1, login_attempts = 0, login_locked_until = NULL
               WHERE email = $2`, [idNumber, COO_EMAIL]);
+          await writeSetupCode(pin);
           console.warn(`🔐 ${COO_EMAIL} was still on the PIN published in this repository. ` +
-                       `Rotated.${supplied ? ' New PIN taken from COO_TEMP_PIN.'
-                                           : ` One-time PIN: ${pin}`}`);
-          console.warn(`   Log in and set a PIN of your own — this one is only valid until you do.`);
+                       `Rotated.${supplied ? ' New setup code taken from COO_TEMP_PIN.'
+                                           : ` One-time setup code: ${pin}`}`);
+          console.warn(`   Sign in, set up an authenticator and choose a PIN of your own — this code is only valid until you do.`);
         } else if (!existing.pin_set && !existing.id_number) {
-          console.warn(`⚠️  ${COO_EMAIL} has no PIN and no id_number to derive one from — ` +
-                       `nobody can log in as the COO. Set COO_TEMP_PIN and redeploy to issue one.`);
+          console.warn(`⚠️  ${COO_EMAIL} has never signed in and has no PIN. They can ask for a setup code ` +
+                       `by email from the staff sign-in page, or an administrator can issue one.`);
         }
         return;
       }
@@ -4422,8 +4486,9 @@ async function autoSetup() {
            'CEO', 'executive', 'Executive',
            'active', $3, NULL, false, 'CO', '#eda5ff', 0, NOW())
       `, [id, COO_EMAIL, idNumber]);
+      await writeSetupCode(pin);
       console.log(`✅ COO staff record created as ${id}.` +
-                  (supplied ? ' PIN taken from COO_TEMP_PIN.' : ` One-time PIN: ${pin}`));
+                  (supplied ? ' Setup code taken from COO_TEMP_PIN.' : ` One-time setup code: ${pin}`));
     });
 
     await step("54. Backfill last_sanctions_check from the screens that did run", async () => {
@@ -6603,6 +6668,46 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("71. Announce setup codes, real sign-out, and where staff are managed", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-user-shield', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['staff-setup-codes-and-signout-2026-12',
+         'New staff get a setup code by email, "sign out" really signs out, and you can sign somebody else out',
+         'FOUR CHANGES TO HOW STAFF GET IN AND OUT.\u000A\u000A'
+         + 'A NEW MEMBER OF STAFF NO LONGER USES THEIR ID NUMBER. First sign-in used to accept '
+         + 'the last four digits of an ID number as a temporary PIN — a number printed on a '
+         + 'document other people hold copies of. It now takes a one-time SETUP CODE: six '
+         + 'digits emailed to their work address when they enter it at the sign-in page, good '
+         + 'for 15 minutes. If the email does not arrive, an administrator can issue a code and '
+         + 'read it to them instead.\u000A\u000A'
+         + 'FORGOTTEN PIN. The old "Reset Staff PIN" form said "Reset link sent!" and sent '
+         + 'nothing. Somebody who has forgotten their PIN and has not yet set up an '
+         + 'authenticator now taps "I’ve forgotten my PIN", gets a setup code from an '
+         + 'administrator, and chooses a new PIN as they set up.\u000A\u000A'
+         + 'SIGNING OUT NOW ENDS THE SESSION. It used to clear the browser and leave the session '
+         + 'itself good for up to eight hours. Signing out ends it; "Sign out all devices" ends '
+         + 'every one; so does a password reset; and a deactivated account is signed out within '
+         + 'seconds rather than at the end of the day. You can also sign SOMEBODY ELSE out of '
+         + 'every device — for a lost laptop, or somebody who has left.\u000A\u000A'
+         + 'A COPIED SESSION IS NO USE ELSEWHERE. A session is now tied to the browser it was '
+         + 'opened in. Nothing to do; you will not notice it.\u000A\u000A'
+         + 'A CORRECTION. The last notice said to look under Settings → Staff & Roles to see '
+         + 'who had set up an authenticator. That table was built from the wrong list and showed '
+         + 'almost nobody. It is rebuilt and now lists every member of staff, with those who '
+         + 'cannot sign in yet at the top.',
+         'To issue a setup code, clear a lost authenticator, or sign somebody out everywhere: '
+         + 'Director app → Employees → the key icon beside their name ("Sign-in & security"), '
+         + 'or Admin console → Settings → Staff & Roles → the buttons on their row. Both do '
+         + 'the same thing and both are recorded in the audit log. To sign yourself out everywhere: '
+         + 'Admin console → Settings → Active Sessions → Sign Out All Devices. A new member of '
+         + 'staff needs nothing from you unless their email fails: they go to the staff sign-in page '
+         + 'and enter their work email.']);
+      if (rowCount) console.log('✅ Announced setup codes and real sign-out.');
     });
 
     await step("70. Retire the opt-in 2FA notice, which step 69 overtook", async () => {

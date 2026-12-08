@@ -7,7 +7,13 @@ const bcrypt       = require('bcryptjs');
 const crypto       = require('crypto');
 const jwt          = require('jsonwebtoken');
 const emailService = require('../services/email');
-const JWT_SECRET   = process.env.JWT_SECRET || 'dev-secret';
+/* NO FALLBACK. This read `|| 'dev-secret'`, so with the variable missing this
+   file would have gone on signing password-reset links with a string anybody
+   can read in the source. The rest of the server reads the variable bare, and
+   jsonwebtoken refuses to sign with an undefined secret — which is the right
+   failure: a reset link that cannot be made is a nuisance, one that anybody
+   can forge is an account takeover. */
+const JWT_SECRET   = process.env.JWT_SECRET;
 const BASE_URL     = process.env.BASE_URL || 'https://platform.svcapital.co.za';
 
 /* GET /api/email-logs — paginated list with optional filters */

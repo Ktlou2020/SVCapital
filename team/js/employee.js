@@ -3871,7 +3871,7 @@ const HELP_CONTENT = {
     intro: 'Your personal and banking details. Keep everything up to date for accurate EVA payments.',
     sections: [
       { heading: 'Personal Details', icon: 'fa-user', color: '#eda5ff',
-        text: 'Your name, email, phone, date of birth, and SA ID number. The ID number determines your login PIN (last 4 digits). Keep this accurate.' },
+        text: 'Your name, email, phone, date of birth, and SA ID number. The ID number is held for HR and FICA records and is not used to sign in. Keep this accurate.' },
       { heading: 'Banking Details', icon: 'fa-building-columns', color: '#00d4aa',
         text: 'Your bank account details for EVA bonus payments. Account number is masked for security (•••••1234). Click Edit to update. Upload proof of banking using the upload button.' },
       { heading: 'Emergency Contact', icon: 'fa-phone-volume', color: '#e84393',
