@@ -33,6 +33,68 @@
     }
   } catch (_) {}
 
+  /* ── Links to pages the bundle does not carry ─────────────────────
+     The app ships five pages: the portal, sign-in, sign-up, password reset
+     and a redirect. Everything else on the site — the terms, the POPIA and
+     PAIA pages, the group constitution and investment policy templates, the
+     notice fund's explainer — lives on the web only, and the shared portal
+     code links to them the way a web page does: href="../terms.html".
+
+     Inside the app that resolves against https://localhost (Android) or
+     capacitor://localhost (iOS), to a file that is not there. The link opens
+     nothing, and says nothing. Sign-up's "I agree to the terms" was one of
+     them.
+
+     Fixed HERE rather than at each link, because the links are written by
+     people working on the web portal who have no reason to think about the
+     app, and the next one will be written the same way. Any same-origin link
+     to an .html page that is not one of the bundled ones is sent to the
+     public site instead, at the moment it is tapped.
+
+     BUNDLED_PAGES must match what build.js actually puts in www/ — a page
+     added to the bundle but not to this list would be sent to the web when
+     it is sitting right here. check-app-external-links holds the two
+     together. */
+  const BUNDLED_PAGES = ['/', '/index.html', '/login.html', '/signup.html',
+                         '/reset-password.html', '/portal/', '/portal/index.html'];
+  const PUBLIC_SITE = 'https://platform.svcapital.co.za';
+
+  function publicUrlFor(rawHref, base) {
+    const raw = String(rawHref || '').trim();
+    if (!raw) return null;
+    let u;
+    try { u = new URL(raw, base); } catch (_) { return null; }
+    let here;
+    try { here = new URL(base); } catch (_) { return null; }
+    /* Already going somewhere else — Paystack, WhatsApp, a mailto: or tel:
+       link, the public site itself. Not this function's business, and this
+       one comparison is what turns all of them away: there is no separate
+       list of schemes to keep up to date.
+
+       Compared by scheme and host, NOT by .origin: on iOS the app is served
+       from capacitor://localhost, and the origin of every non-http scheme is
+       the string "null" — so whatsapp://send and capacitor://localhost would
+       have compared equal and a deep link into another app been "rescued". */
+    if (u.protocol !== here.protocol || u.host !== here.host) return null;
+    if (!/\.html?$/i.test(u.pathname)) return null;
+    if (BUNDLED_PAGES.indexOf(u.pathname) !== -1) return null;
+    return PUBLIC_SITE + u.pathname + u.search + u.hash;
+  }
+
+  document.addEventListener('click', function (e) {
+    const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    const out = publicUrlFor(a.getAttribute('href'), window.location.href);
+    if (!out) return;
+    /* Rewritten on the element, in the capture phase, so the tap that is
+       already under way follows the new address. _blank hands it to the
+       device's browser where the WebView does that, which keeps the app
+       where it was for when they come back. */
+    a.setAttribute('href', out);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener');
+  }, true);
+
   if (!window.Capacitor) return;
 
   const P = window.Capacitor.Plugins;
