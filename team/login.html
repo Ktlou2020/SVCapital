@@ -470,12 +470,13 @@
           <div class="lockout-timer" id="lockoutTimer">15:00</div>
         </div>
 
-        <!-- PIN entry -->
+        <!-- Authenticator code. These six digits come from the app, not from
+             memory: the PIN no longer signs anybody in. -->
         <div id="pinSection">
           <div class="form-group">
-            <label class="form-label" id="pinLabel">Enter your PIN</label>
+            <label class="form-label" id="pinLabel">Enter your authenticator code</label>
             <div class="pin-wrap" id="pinWrap"></div>
-            <div style="text-align:center;font-size:0.72rem;color:var(--muted);margin-top:8px" id="pinHint"></div>
+            <div style="text-align:center;font-size:0.72rem;color:var(--muted);margin-top:8px" id="pinHint">The 6-digit code from Google Authenticator. It changes every 30 seconds.</div>
           </div>
 
           <button type="button" class="btn-primary" id="btnLogin" disabled>
@@ -483,6 +484,9 @@
           </button>
         </div>
 
+        <button type="button" class="btn-ghost" id="btnLostPhone">
+          <i class="fa-solid fa-key"></i>&nbsp;I don't have my phone
+        </button>
         <button type="button" class="btn-ghost" id="btnBackToEmail">
           <i class="fa-solid fa-arrow-left"></i>&nbsp;Use a different email
         </button>
@@ -494,7 +498,9 @@
 
         <div style="margin-bottom:4px">
           <div style="font-size:0.88rem;color:var(--muted);margin-bottom:14px">
-            Choose a secure 6-digit PIN you'll use for all future logins.
+            Choose a 6-digit recovery PIN. <strong>You will not sign in with it</strong> —
+            your authenticator code does that. It is what we ask for if you ever
+            lose your phone, so keep it to yourself.
           </div>
           <div class="pin-rules">
             <div class="pin-rule" id="rule-len"><i class="fa-solid fa-circle"></i>&nbsp;6 digits</div>
@@ -528,7 +534,7 @@
         </div>
 
         <button type="button" class="btn-primary" id="btnSetPin" disabled>
-          Set PIN &amp; Sign In&nbsp;<i class="fa-solid fa-shield-halved"></i>
+          Continue&nbsp;<i class="fa-solid fa-arrow-right"></i>
         </button>
         <button type="button" class="btn-ghost" id="btnBackFromStep3">
           <i class="fa-solid fa-arrow-left"></i>&nbsp;Use a different account
@@ -536,87 +542,150 @@
 
       </div>
 
-      <!-- ── STEP 2FA: authenticator code (only when the person has one enrolled) ── -->
-      <div id="step2fa" style="display:none">
+      <!-- ── ENROLMENT, STEP A: prove who you are with the PIN ──────────────
+           This is the only thing a PIN still buys, and it buys a QR code
+           rather than a session. It stops working the moment this account has
+           an authenticator on it. -->
+      <div id="stepEnrolPin" style="display:none">
 
-        <div style="text-align:center;margin-bottom:20px">
-          <div style="font-size:1.9rem;margin-bottom:10px"><i class="fa-solid fa-mobile-screen-button" style="color:var(--teal)"></i></div>
-          <div style="font-size:1rem;font-weight:800;margin-bottom:6px">Enter your authenticator code</div>
+        <div style="text-align:center;margin-bottom:18px">
+          <div style="font-size:1.9rem;margin-bottom:10px"><i class="fa-solid fa-shield-halved" style="color:var(--teal)"></i></div>
+          <div style="font-size:1rem;font-weight:800;margin-bottom:6px">Set up Google Authenticator</div>
           <div style="font-size:0.84rem;color:var(--muted);line-height:1.5">
-            Open your authenticator app and type the 6-digit code for <strong id="tfaEmail"></strong>.
+            Staff sign-in now needs a code from an authenticator app. This is a
+            one-off setup and takes about a minute.
           </div>
         </div>
 
         <div class="form-group">
-          <div class="pin-wrap" id="tfaWrap"></div>
-          <div style="text-align:center;font-size:0.72rem;color:var(--muted);margin-top:8px">
-            The code changes every 30 seconds.
-          </div>
+          <label class="form-label" id="enrolPinLabel">Enter your current PIN to begin</label>
+          <div class="pin-wrap" id="enrolPinWrap"></div>
+          <div style="text-align:center;font-size:0.72rem;color:var(--muted);margin-top:8px" id="enrolPinHint"></div>
         </div>
 
-        <button type="button" class="btn-primary" id="btnTfa" disabled>
-          Verify&nbsp;<i class="fa-solid fa-shield-halved"></i>
+        <button type="button" class="btn-primary" id="btnEnrolBegin" disabled>
+          Continue&nbsp;<i class="fa-solid fa-arrow-right"></i>
         </button>
-
-        <!-- Recovery code: the way back in when the phone is gone. -->
-        <div id="tfaRecoverWrap" style="display:none;margin-top:18px;padding-top:18px;border-top:1px solid rgba(255,255,255,0.08)">
-          <label class="form-label" for="tfaRecoveryCode">Recovery code</label>
-          <input class="form-input" id="tfaRecoveryCode" placeholder="XXXXX-XXXXX"
-                 autocomplete="off" spellcheck="false" style="text-transform:uppercase" />
-          <div style="font-size:0.72rem;color:var(--muted);margin-top:6px">
-            One of the codes you saved when you set this up. Each one works once.
-          </div>
-          <button type="button" class="btn-primary" id="btnTfaRecover" style="margin-top:12px">
-            Use recovery code
-          </button>
-        </div>
-
-        <button type="button" class="btn-ghost" id="btnTfaShowRecover">
-          <i class="fa-solid fa-key"></i>&nbsp;I don't have my phone
-        </button>
-        <button type="button" class="btn-ghost" id="btnBackFromTfa">
-          <i class="fa-solid fa-arrow-left"></i>&nbsp;Use a different account
+        <button type="button" class="btn-ghost" id="btnBackFromEnrolPin">
+          <i class="fa-solid fa-arrow-left"></i>&nbsp;Use a different email
         </button>
 
       </div>
 
-      <!-- ── FORGOT PIN PANEL ── -->
+      <!-- ── ENROLMENT, STEP B: scan it, then prove the app works ─────────── -->
+      <div id="stepEnrolQr" style="display:none">
+
+        <div style="text-align:center;margin-bottom:14px">
+          <div style="font-size:1rem;font-weight:800;margin-bottom:6px">Scan this with your authenticator app</div>
+          <div style="font-size:0.82rem;color:var(--muted);line-height:1.5">
+            Open Google Authenticator, tap <strong>+</strong>, then <strong>Scan a QR code</strong>.
+          </div>
+        </div>
+
+        <div id="enrolQr" style="display:flex;justify-content:center;padding:14px;background:#fff;border-radius:12px;margin-bottom:12px;min-height:150px;align-items:center"></div>
+
+        <div style="text-align:center;margin-bottom:16px">
+          <div style="font-size:0.72rem;color:var(--muted);margin-bottom:4px">Can't scan? Type this key in instead:</div>
+          <code id="enrolSecret" style="font-size:0.8rem;letter-spacing:0.08em;word-break:break-all"></code>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Enter the 6-digit code it shows</label>
+          <div class="pin-wrap" id="enrolCodeWrap"></div>
+        </div>
+
+        <button type="button" class="btn-primary" id="btnEnrolComplete" disabled>
+          Finish setup&nbsp;<i class="fa-solid fa-check"></i>
+        </button>
+        <button type="button" class="btn-ghost" id="btnBackFromEnrolQr">
+          <i class="fa-solid fa-arrow-left"></i>&nbsp;Start again
+        </button>
+
+      </div>
+
+      <!-- ── ENROLMENT, STEP C: the recovery codes, shown exactly once ────── -->
+      <div id="stepCodes" style="display:none">
+
+        <div style="text-align:center;margin-bottom:16px">
+          <div style="font-size:1.9rem;margin-bottom:10px"><i class="fa-solid fa-key" style="color:var(--teal)"></i></div>
+          <div style="font-size:1rem;font-weight:800;margin-bottom:6px">Save your recovery codes</div>
+          <div style="font-size:0.84rem;color:var(--muted);line-height:1.5">
+            These are shown <strong>once</strong> and never again. If you lose your
+            phone, one of these plus your recovery PIN is the way back in.
+            Keep them somewhere that is not the phone.
+          </div>
+        </div>
+
+        <div id="codesList" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:0.86rem"></div>
+
+        <button type="button" class="btn-ghost" id="btnCopyCodes" style="margin-bottom:10px">
+          <i class="fa-regular fa-copy"></i>&nbsp;Copy all codes
+        </button>
+
+        <label style="display:flex;gap:9px;align-items:flex-start;font-size:0.8rem;color:var(--muted);margin-bottom:14px;cursor:pointer">
+          <input type="checkbox" id="codesSaved" style="margin-top:3px;flex-shrink:0" />
+          <span>I have saved these codes somewhere safe.</span>
+        </label>
+
+        <button type="button" class="btn-primary" id="btnCodesDone" disabled>
+          Go to the console&nbsp;<i class="fa-solid fa-arrow-right"></i>
+        </button>
+
+      </div>
+
+      <!-- ── LOST PHONE ─────────────────────────────────────────────────────
+           STILL TWO SECRETS. A recovery code on its own would make a lost
+           phone a one-secret login, which is weaker than the authenticator it
+           stands in for, so the recovery PIN is asked for alongside it. -->
       <div class="forgot-panel" id="forgotPinPanel">
         <button type="button" class="back-btn" id="btnCloseForgot">
           <i class="fa-solid fa-arrow-left" style="font-size:0.7rem"></i> Back to sign in
         </button>
 
-        <div style="margin-bottom:24px">
-          <div style="font-size:1rem;font-weight:800;margin-bottom:6px">Reset Staff PIN</div>
-          <div style="font-size:0.85rem;color:var(--muted);line-height:1.5">Enter your work email and we'll send a PIN reset link to your registered address.</div>
+        <div style="margin-bottom:20px">
+          <div style="font-size:1rem;font-weight:800;margin-bottom:6px">Lost your phone?</div>
+          <div style="font-size:0.85rem;color:var(--muted);line-height:1.5">
+            Use one of the recovery codes you saved when you set up your
+            authenticator, together with your recovery PIN. Each code works once.
+          </div>
         </div>
 
-        <!-- Success -->
-        <div class="fp-success" id="fpSuccess">
-          <div class="fp-success-icon"><i class="fa-solid fa-envelope-circle-check"></i></div>
-          <div class="fp-success-title">Reset link sent!</div>
-          <div class="fp-success-sub">A PIN reset link has been sent to <strong id="fpEmailSent"></strong>.</div>
-          <div class="fp-success-note"><i class="fa-solid fa-circle-info" style="margin-right:5px;color:var(--teal)"></i> The link expires in 30 minutes. If you don't see it, check your spam or contact your system administrator.</div>
-          <button type="button" class="btn-primary" id="btnFpBackToLogin">Back to Sign In</button>
-        </div>
-
-        <!-- Form -->
         <div id="fpFormState">
           <div class="alert alert--error" id="fpAlert" style="display:none">
             <i class="fa-solid fa-circle-exclamation" style="margin-top:1px;flex-shrink:0"></i>
-            <span id="fpAlertMsg">Please enter your work email address.</span>
+            <span id="fpAlertMsg">Please fill in all three fields.</span>
           </div>
           <div class="form-group">
-            <label class="form-label" for="fpEmailInput">Work Email Address</label>
+            <label class="form-label" for="fpEmailInput">Work email address</label>
             <div class="input-wrap">
               <i class="fa-solid fa-envelope input-icon"></i>
               <input type="email" id="fpEmailInput" class="form-input"
                      placeholder="you@svcapital.co.za" autocomplete="email" />
             </div>
           </div>
+          <div class="form-group">
+            <label class="form-label" for="fpPinInput">Recovery PIN</label>
+            <div class="input-wrap">
+              <i class="fa-solid fa-lock input-icon"></i>
+              <input type="password" id="fpPinInput" class="form-input" inputmode="numeric"
+                     placeholder="••••••" autocomplete="off" maxlength="6" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="fpCodeInput">Recovery code</label>
+            <div class="input-wrap">
+              <i class="fa-solid fa-key input-icon"></i>
+              <input type="text" id="fpCodeInput" class="form-input" placeholder="XXXXX-XXXXX"
+                     autocomplete="off" spellcheck="false" style="text-transform:uppercase" />
+            </div>
+          </div>
           <button type="button" class="btn-primary" id="fpBtn">
-            <span id="fpBtnContent"><i class="fa-solid fa-paper-plane" style="margin-right:8px"></i>Send Reset Link</span>
+            <span id="fpBtnContent"><i class="fa-solid fa-right-to-bracket" style="margin-right:8px"></i>Sign in</span>
           </button>
+          <div style="font-size:0.74rem;color:var(--muted);margin-top:12px;line-height:1.5">
+            No codes left either? An administrator can clear your authenticator
+            from Settings &rarr; Staff &amp; Roles, and you set it up again.
+          </div>
         </div>
       </div>
 
@@ -625,27 +694,30 @@
 
 </div><!-- /page -->
 
+<!-- Same QR library the admin console uses, from the same CDN. -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script src="../js/staff-auth.js?v=5"></script>
 <script>
 /* ─── State ─────────────────────────────────────────── */
 let _foundEmployee = null;
-let _setupToken    = null;
-let _isFirstTime   = false;
 let _lockCountdown = null;
 let _lookingUp     = false;
-let _pending2FAToken = null;
+let _enrolToken    = null;   // 15-min token from /staff-enrol/begin
+let _enrolSecret   = null;   // the candidate secret, not yet saved server-side
+let _enrolUri      = null;
+let _needsPin      = false;  // never chose a PIN, so they choose one on the way
+let _chosenPin     = null;
+let _session       = null;   // {token, role, employee} held until codes are saved
 
 /* ─── On load ─────────────────────────────────────── */
 window.addEventListener('DOMContentLoaded', () => {
   const s = StaffAuth.getSession();
-  if (s) { window.location.replace('hub.html'); return; }
-  try {
-    const jwt = localStorage.getItem('svc_token') || sessionStorage.getItem('svc_token');
-    if (jwt) {
-      const p = JSON.parse(atob(jwt.split('.')[1]));
-      if (p && p.exp * 1000 > Date.now()) { window.location.replace('/admin/index.html'); return; }
-    }
-  } catch(_) {}
+  if (s && s.empId && s.expiresAt > Date.now()) {
+    const redirect = sessionStorage.getItem('staffLoginRedirect');
+    sessionStorage.removeItem('staffLoginRedirect');
+    window.location.replace(redirect && !redirect.includes('login.html') ? redirect : 'hub.html');
+    return;
+  }
   wireButtons();
   wireStep3PinBoxes();
 });
@@ -655,113 +727,63 @@ function wireButtons() {
   document.getElementById('btnContinue').addEventListener('click', lookupEmail);
   document.getElementById('emailInput').addEventListener('keydown', e => { if (e.key === 'Enter') lookupEmail(); });
   document.getElementById('btnForgotPin').addEventListener('click', showForgotPin);
+  document.getElementById('btnLostPhone').addEventListener('click', showForgotPin);
   document.getElementById('btnLogin').addEventListener('click', attemptLogin);
   document.getElementById('btnBackToEmail').addEventListener('click', resetToStep1);
+  document.getElementById('btnEnrolBegin').addEventListener('click', beginEnrol);
+  document.getElementById('btnBackFromEnrolPin').addEventListener('click', resetToStep1);
+  document.getElementById('btnEnrolComplete').addEventListener('click', completeEnrol);
+  document.getElementById('btnBackFromEnrolQr').addEventListener('click', resetToStep1);
   document.getElementById('btnSetPin').addEventListener('click', handleSetPin);
   document.getElementById('btnBackFromStep3').addEventListener('click', resetToStep1);
-  document.getElementById('btnTfa').addEventListener('click', submitTfa);
-  document.getElementById('btnBackFromTfa').addEventListener('click', resetToStep1);
-  document.getElementById('btnTfaShowRecover').addEventListener('click', () => {
-    document.getElementById('tfaRecoverWrap').style.display = 'block';
-    document.getElementById('btnTfaShowRecover').style.display = 'none';
-    document.getElementById('tfaRecoveryCode').focus();
+  document.getElementById('btnCopyCodes').addEventListener('click', copyCodes);
+  document.getElementById('codesSaved').addEventListener('change', e => {
+    document.getElementById('btnCodesDone').disabled = !e.target.checked;
   });
-  document.getElementById('btnTfaRecover').addEventListener('click', submitTfaRecovery);
-  document.getElementById('tfaRecoveryCode').addEventListener('keydown', e => { if (e.key === 'Enter') submitTfaRecovery(); });
+  document.getElementById('btnCodesDone').addEventListener('click', () => {
+    if (_session) finalizeLogin(_session.token, _session.role, _session.employee);
+  });
   document.getElementById('btnCloseForgot').addEventListener('click', closeForgotPin);
-  document.getElementById('fpBtn').addEventListener('click', submitFpReset);
-  document.getElementById('btnFpBackToLogin').addEventListener('click', closeForgotPin);
-  document.getElementById('fpEmailInput').addEventListener('keydown', e => { if (e.key === 'Enter') submitFpReset(); });
+  document.getElementById('fpBtn').addEventListener('click', submitRecovery);
+  ['fpEmailInput','fpPinInput','fpCodeInput'].forEach(id =>
+    document.getElementById(id).addEventListener('keydown', e => { if (e.key === 'Enter') submitRecovery(); }));
 }
 
-/* ─── STEP 1 — Email lookup ─────────────────────────── */
-async function lookupEmail() {
-  if (_lookingUp) return;
-  const emailRaw = document.getElementById('emailInput').value.trim().toLowerCase();
-  if (!emailRaw)               { shakeInput('emailInput'); return showError('Please enter your work email address.'); }
-  if (!emailRaw.includes('@')) { shakeInput('emailInput'); return showError('Please enter a valid email address.'); }
-
-  _lookingUp = true;
+/* ─── Panels ─────────────────────────────────────────
+   One list, so a new panel cannot be left showing behind another — which is
+   exactly what happened when each transition hid the panels it remembered. */
+const PANELS = ['step1','step2','step3','stepEnrolPin','stepEnrolQr','stepCodes'];
+function showPanel(id) {
+  PANELS.forEach(p => {
+    const el = document.getElementById(p);
+    if (el) el.style.display = (p === id) ? 'block' : 'none';
+  });
   hideError();
-  const btn = document.getElementById('btnContinue');
-  const origHTML = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = '<div class="spinner"></div>&nbsp;Looking up…';
-
-  try {
-    const res  = await fetch('/api/auth/staff-lookup', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: emailRaw }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      shakeInput('emailInput');
-      showError(data.error || 'No staff account found for that email address.');
-      btn.disabled = false; btn.innerHTML = origHTML; _lookingUp = false;
-      return;
-    }
-    _foundEmployee = data.employee;
-    _isFirstTime   = !data.employee.pin_set;
-    showStep2(data.employee);
-  } catch(err) {
-    console.error('Staff lookup error:', err);
-    showError('Could not reach the server. Please check your connection and try again.');
-    btn.disabled = false; btn.innerHTML = origHTML; _lookingUp = false;
-  }
 }
 
-/* ─── STEP 2 — Show PIN screen ───────────────────────── */
-function showStep2(emp) {
-  _lookingUp = false;
-  buildStepIndicator(_isFirstTime);
-
-  const avatar = document.getElementById('empAvatar');
-  avatar.textContent = emp.avatar_initials || (emp.first_name[0] + emp.last_name[0]).toUpperCase();
-  avatar.style.background = emp.avatar_color || '#eda5ff';
-  document.getElementById('empName').textContent = emp.first_name + ' ' + emp.last_name;
-  document.getElementById('empRoleChip').innerHTML = `<i class="fa-solid fa-id-badge"></i> ${emp.role}`;
-
-  document.getElementById('step1').style.display = 'none';
-  document.getElementById('step2').style.display = 'block';
-
-  if (emp.locked) {
-    showLockout(emp.lockedSecsRemaining || 900);
-    return;
-  }
-
-  document.getElementById('pinLabel').textContent = _isFirstTime
-    ? 'Enter last 4 digits of your ID number'
-    : 'Enter your 6-digit PIN';
-  document.getElementById('pinHint').textContent = _isFirstTime
-    ? 'This is your one-time temporary PIN'
-    : '';
-
-  renderPinBoxes(_isFirstTime ? 4 : 6);
-  setTimeout(() => document.querySelector('#pinWrap .pin-box')?.focus(), 100);
+/* The indicator, from a list of labels and which one is current. */
+function buildStepIndicator(labels, activeIndex) {
+  const parts = [];
+  labels.forEach((label, i) => {
+    if (i) parts.push(`<div class="step-line${i <= activeIndex ? ' done' : ''}"></div>`);
+    const cls = i < activeIndex ? 'step done' : (i === activeIndex ? 'step active' : 'step');
+    const inner = i < activeIndex
+      ? '<i class="fa-solid fa-check" style="font-size:0.6rem"></i>' : String(i + 1);
+    parts.push(`<div class="${cls}"><div class="step-dot">${inner}</div><span>${label}</span></div>`);
+  });
+  const el = document.getElementById('stepIndicator');
+  el.style.display = '';
+  el.innerHTML = parts.join('');
 }
+const SIGN_IN_STEPS = ['Email', 'Code', 'Access'];
+const SET_UP_STEPS  = ['Email', 'Verify', 'Scan', 'Codes'];
 
-/* ─── Build step indicator ───────────────────────────── */
-function buildStepIndicator(isFirstTime) {
-  document.getElementById('stepIndicator').innerHTML = isFirstTime ? `
-    <div class="step done" id="stepDot1"><div class="step-dot">1</div><span>Email</span></div>
-    <div class="step-line done" id="stepLine1"></div>
-    <div class="step active" id="stepDot2"><div class="step-dot">2</div><span>Temp PIN</span></div>
-    <div class="step-line" id="stepLine2"></div>
-    <div class="step" id="stepDot3"><div class="step-dot">3</div><span>Set PIN</span></div>
-    <div class="step-line" id="stepLine3"></div>
-    <div class="step" id="stepDot4"><div class="step-dot"><i class="fa-solid fa-check" style="font-size:0.6rem"></i></div><span>Access</span></div>
-  ` : `
-    <div class="step done" id="stepDot1"><div class="step-dot">1</div><span>Email</span></div>
-    <div class="step-line done" id="stepLine1"></div>
-    <div class="step active" id="stepDot2"><div class="step-dot">2</div><span>Verify</span></div>
-    <div class="step-line" id="stepLine2"></div>
-    <div class="step" id="stepDot3"><div class="step-dot"><i class="fa-solid fa-check" style="font-size:0.6rem"></i></div><span>Access</span></div>
-  `;
-}
-
-/* ─── Render & wire PIN boxes in #pinWrap ────────────── */
-function renderPinBoxes(count) {
-  const wrap = document.getElementById('pinWrap');
+/* ─── One box renderer for every 6-or-4 digit row ─────
+   There were three near-copies of this, each bound to its own wrapper and
+   button by name. One of them is enough. */
+function renderBoxes(wrapId, count, btnId, onFull) {
+  const wrap = document.getElementById(wrapId);
+  if (!wrap) return;
   wrap.innerHTML = '';
   for (let i = 0; i < count; i++) {
     const inp = document.createElement('input');
@@ -769,22 +791,24 @@ function renderPinBoxes(count) {
     inp.maxLength = 1;
     inp.setAttribute('inputmode', 'numeric');
     inp.setAttribute('pattern', '[0-9]');
-    inp.setAttribute('autocomplete', 'off');
+    inp.setAttribute('autocomplete', 'one-time-code');
     wrap.appendChild(inp);
   }
   const boxes = Array.from(wrap.querySelectorAll('.pin-box'));
+  const btn = document.getElementById(btnId);
+  const value = () => boxes.map(b => b.value).join('');
+  const full = () => boxes.every(b => b.value.length === 1);
   boxes.forEach((box, i) => {
     box.addEventListener('input', e => {
       e.target.value = e.target.value.replace(/\D/g, '');
       e.target.classList.toggle('filled', !!e.target.value);
       if (e.target.value && i < boxes.length - 1) boxes[i + 1].focus();
-      const allFilled = boxes.every(b => b.value.length === 1);
-      document.getElementById('btnLogin').disabled = !allFilled;
-      if (allFilled) setTimeout(() => attemptLogin(), 120);
+      if (btn) btn.disabled = !full();
+      if (full()) setTimeout(() => onFull(value()), 120);
     });
     box.addEventListener('keydown', e => {
       if (e.key === 'Backspace' && !e.target.value && i > 0) boxes[i - 1].focus();
-      if (e.key === 'Enter') attemptLogin();
+      if (e.key === 'Enter' && full()) onFull(value());
     });
     if (i === 0) {
       box.addEventListener('paste', e => {
@@ -792,12 +816,265 @@ function renderPinBoxes(count) {
         if (pasted.length >= count) {
           e.preventDefault();
           boxes.forEach((b, j) => { b.value = pasted[j] || ''; b.classList.toggle('filled', !!pasted[j]); });
-          document.getElementById('btnLogin').disabled = false;
-          setTimeout(() => attemptLogin(), 150);
+          if (btn) btn.disabled = false;
+          setTimeout(() => onFull(value()), 150);
         }
       });
     }
   });
+  setTimeout(() => boxes[0]?.focus(), 100);
+  return { clear: (shakeId) => {
+    boxes.forEach(b => { b.classList.add('error'); b.value = ''; b.classList.remove('filled'); });
+    const w = document.getElementById(shakeId || wrapId);
+    w.classList.add('shake');
+    setTimeout(() => { w.classList.remove('shake'); boxes.forEach(b => b.classList.remove('error')); }, 500);
+    boxes[0]?.focus();
+    if (btn) btn.disabled = true;
+  }};
+}
+
+/* ─── STEP 1 — Email lookup ─────────────────────────── */
+async function lookupEmail() {
+  if (_lookingUp) return;
+  const emailEl = document.getElementById('emailInput');
+  const email = emailEl.value.toLowerCase().trim();
+  if (!email || !email.includes('@')) { shakeInput('emailInput'); showError('Please enter your work email address.'); return; }
+  if (!email.endsWith('@svcapital.co.za')) { shakeInput('emailInput'); showError('Please use your @svcapital.co.za work email.'); return; }
+
+  _lookingUp = true;
+  hideError();
+  const btn = document.getElementById('btnContinue');
+  btn.disabled = true;
+  btn.innerHTML = '<div class="spinner"></div>&nbsp;Checking…';
+  try {
+    const res  = await fetch('/api/auth/staff-lookup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.employee) {
+      showError(data.error || 'No active staff account found for that email.');
+      return;
+    }
+    _foundEmployee = data.employee;
+    fillPreviewCard(_foundEmployee);
+
+    if (data.locked) {
+      showPanel('step2');
+      buildStepIndicator(SIGN_IN_STEPS, 1);
+      showLockout(data.lockedSecsRemaining || 900);
+      return;
+    }
+    /* THE FORK. An authenticator means a code signs you in. No authenticator
+       means the only thing available is setting one up — there is no third
+       branch where the PIN gets you in, and that is the point. */
+    if (_foundEmployee.totp_enabled) showStep2();
+    else showEnrolPin();
+  } catch (err) {
+    console.error('Lookup error:', err);
+    showError('Could not reach the server. Please check your connection and try again.');
+  } finally {
+    _lookingUp = false;
+    btn.disabled = false;
+    btn.innerHTML = 'Continue&nbsp;<i class="fa-solid fa-arrow-right"></i>';
+  }
+}
+
+function fillPreviewCard(emp) {
+  const initials = (emp.avatar_initials
+    || ((emp.first_name || '')[0] || '') + ((emp.last_name || '')[0] || '')).toUpperCase();
+  const av = document.getElementById('empAvatar');
+  av.textContent = initials;
+  if (emp.avatar_color) av.style.background = emp.avatar_color;
+  document.getElementById('empName').textContent =
+    [emp.first_name, emp.last_name].filter(Boolean).join(' ') || emp.email;
+  document.getElementById('empRoleChip').textContent = emp.role || 'Staff';
+}
+
+/* ─── STEP 2 — the authenticator code, which is the login ── */
+let _codeRow = null;
+function showStep2() {
+  showPanel('step2');
+  buildStepIndicator(SIGN_IN_STEPS, 1);
+  document.getElementById('lockoutMsg').style.display = 'none';
+  document.getElementById('pinSection').style.display = 'block';
+  document.getElementById('btnLogin').disabled = true;
+  _codeRow = renderBoxes('pinWrap', 6, 'btnLogin', () => attemptLogin());
+}
+
+async function attemptLogin() {
+  const code = Array.from(document.querySelectorAll('#pinWrap .pin-box')).map(b => b.value).join('');
+  if (code.length !== 6) return;
+  hideError();
+  const btn = document.getElementById('btnLogin');
+  btn.disabled = true;
+  btn.innerHTML = '<div class="spinner"></div>&nbsp;Verifying…';
+  const reset = () => { btn.innerHTML = 'Sign In&nbsp;<i class="fa-solid fa-right-to-bracket"></i>'; };
+  try {
+    const r = await fetch('/api/auth/staff-token', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: _foundEmployee.email, code }),
+    });
+    const d = await r.json();
+
+    if (d.lockedSecsRemaining) { reset(); showLockout(d.lockedSecsRemaining); return; }
+
+    /* The server refuses a session to anybody without an authenticator, and
+       says so rather than failing silently — so a staff member who has not set
+       one up lands on setup instead of staring at a rejected code. */
+    if (r.status === 409 && d.requiresEnrolment) { reset(); showEnrolPin(); return; }
+
+    if (!r.ok) { reset(); _codeRow.clear(); showError(d.error || 'That code is not right.'); return; }
+
+    finalizeLogin(d.token, d.role, d.employee);
+  } catch (err) {
+    console.error('Login error:', err);
+    reset();
+    _codeRow.clear();
+    showError('Could not reach the server. Please check your connection and try again.');
+  }
+}
+
+/* ─── ENROLMENT A — the PIN, once, for a QR code ────── */
+let _enrolPinRow = null;
+function showEnrolPin() {
+  showPanel('stepEnrolPin');
+  buildStepIndicator(SET_UP_STEPS, 1);
+  const first = !_foundEmployee.pin_set;
+  document.getElementById('enrolPinLabel').textContent =
+    first ? 'Enter your temporary PIN to begin' : 'Enter your current PIN to begin';
+  document.getElementById('enrolPinHint').textContent =
+    first ? 'The last 4 digits of your ID number.' : 'The PIN you have been signing in with until now.';
+  document.getElementById('btnEnrolBegin').disabled = true;
+  _enrolPinRow = renderBoxes('enrolPinWrap', first ? 4 : 6, 'btnEnrolBegin', () => beginEnrol());
+}
+
+async function beginEnrol() {
+  const pin = Array.from(document.querySelectorAll('#enrolPinWrap .pin-box')).map(b => b.value).join('');
+  if (pin.length < 4) return;
+  hideError();
+  const btn = document.getElementById('btnEnrolBegin');
+  btn.disabled = true;
+  btn.innerHTML = '<div class="spinner"></div>&nbsp;Checking…';
+  const reset = () => { btn.innerHTML = 'Continue&nbsp;<i class="fa-solid fa-arrow-right"></i>'; };
+  try {
+    const r = await fetch('/api/auth/staff-enrol/begin', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: _foundEmployee.email, pin }),
+    });
+    const d = await r.json();
+    if (d.lockedSecsRemaining) { reset(); showPanel('step2'); showLockout(d.lockedSecsRemaining); return; }
+    if (!r.ok) { reset(); _enrolPinRow.clear(); showError(d.error || 'Incorrect PIN.'); return; }
+
+    _enrolToken  = d.enrolToken;
+    _enrolSecret = d.secret;
+    _enrolUri    = d.uri;
+    _needsPin    = !!d.needsPin;
+    reset();
+    /* Somebody who got in on the last four digits of their ID number has to
+       choose a real PIN, because that is what the lost-phone path will ask
+       for. Everyone else already has one. */
+    if (_needsPin) showStep3();
+    else showEnrolQr();
+  } catch (err) {
+    console.error('Enrol begin error:', err);
+    reset();
+    showError('Could not reach the server. Please check your connection and try again.');
+  }
+}
+
+/* ─── STEP 3 — choose the recovery PIN (first-timers only) ── */
+function showStep3() {
+  showPanel('step3');
+  buildStepIndicator(SET_UP_STEPS, 1);
+  setTimeout(() => document.getElementById('np1')?.focus(), 100);
+}
+
+function handleSetPin() {
+  const newPin  = ['np1','np2','np3','np4','np5','np6'].map(id => document.getElementById(id)?.value || '').join('');
+  const confPin = ['cp1','cp2','cp3','cp4','cp5','cp6'].map(id => document.getElementById(id)?.value || '').join('');
+  if (newPin.length !== 6) return showError('Please enter a 6-digit PIN.');
+  if (newPin !== confPin) { shakePinRow('confirmPinWrap'); return showError('PINs do not match. Please try again.'); }
+  if (!validatePinRules()) return showError('PIN does not meet the requirements listed above.');
+  _chosenPin = newPin;
+  showEnrolQr();
+}
+
+/* ─── ENROLMENT B — scan, then prove the app works ──── */
+let _enrolCodeRow = null;
+function showEnrolQr() {
+  showPanel('stepEnrolQr');
+  buildStepIndicator(SET_UP_STEPS, 2);
+  const box = document.getElementById('enrolQr');
+  box.innerHTML = '';
+  if (typeof QRCode !== 'undefined') {
+    new QRCode(box, { text: _enrolUri, width: 150, height: 150, correctLevel: QRCode.CorrectLevel.M });
+  } else {
+    /* No QR is a nuisance, not a blocker — the key below is the same secret. */
+    box.innerHTML = '<div style="font-size:0.74rem;color:#555;padding:10px;text-align:center">'
+      + 'QR code could not be drawn. Type the key below into your app instead.</div>';
+  }
+  document.getElementById('enrolSecret').textContent = (_enrolSecret.match(/.{1,4}/g) || []).join(' ');
+  document.getElementById('btnEnrolComplete').disabled = true;
+  _enrolCodeRow = renderBoxes('enrolCodeWrap', 6, 'btnEnrolComplete', () => completeEnrol());
+}
+
+async function completeEnrol() {
+  const code = Array.from(document.querySelectorAll('#enrolCodeWrap .pin-box')).map(b => b.value).join('');
+  if (code.length !== 6) return;
+  hideError();
+  const btn = document.getElementById('btnEnrolComplete');
+  btn.disabled = true;
+  btn.innerHTML = '<div class="spinner"></div>&nbsp;Finishing…';
+  const reset = () => { btn.innerHTML = 'Finish setup&nbsp;<i class="fa-solid fa-check"></i>'; };
+  try {
+    const r = await fetch('/api/auth/staff-enrol/complete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enrolToken: _enrolToken, secret: _enrolSecret, code, newPin: _chosenPin }),
+    });
+    const d = await r.json();
+    if (!r.ok) {
+      reset();
+      if (/expired|Invalid setup/i.test(d.error || '')) { resetToStep1(); showError(d.error); return; }
+      _enrolCodeRow.clear();
+      showError(d.error || 'That code is not right.');
+      return;
+    }
+    _session = { token: d.token, role: d.role, employee: d.employee };
+    showCodes(d.recoveryCodes || []);
+  } catch (err) {
+    console.error('Enrol complete error:', err);
+    reset();
+    _enrolCodeRow.clear();
+    showError('Could not reach the server. Please check your connection and try again.');
+  }
+}
+
+/* ─── ENROLMENT C — the recovery codes, shown once ──── */
+function showCodes(codes) {
+  showPanel('stepCodes');
+  buildStepIndicator(SET_UP_STEPS, 3);
+  document.getElementById('codesList').innerHTML =
+    codes.map(c => `<div style="padding:7px 9px;border:1px solid rgba(255,255,255,0.14);border-radius:7px;text-align:center">${c}</div>`).join('');
+  document.getElementById('codesSaved').checked = false;
+  document.getElementById('btnCodesDone').disabled = true;
+  window._svRecoveryCodes = codes;
+}
+
+function copyCodes() {
+  const text = (window._svRecoveryCodes || []).join('\n');
+  const btn = document.getElementById('btnCopyCodes');
+  const done = () => {
+    btn.innerHTML = '<i class="fa-solid fa-check"></i>&nbsp;Copied';
+    setTimeout(() => { btn.innerHTML = '<i class="fa-regular fa-copy"></i>&nbsp;Copy all codes'; }, 1800);
+  };
+  if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done).catch(() => {});
+  else {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (_) {}
+    document.body.removeChild(ta);
+  }
 }
 
 /* ─── Lockout display ───────────────────────────────── */
@@ -814,223 +1091,12 @@ function showLockout(secs) {
       clearInterval(_lockCountdown);
       document.getElementById('lockoutMsg').style.display = 'none';
       document.getElementById('pinSection').style.display = 'block';
-      document.getElementById('btnLogin').disabled = true; // still need boxes filled
+      document.getElementById('btnLogin').disabled = true;
     }
     secs--;
   }
   tick();
   _lockCountdown = setInterval(tick, 1000);
-}
-
-/* ─── STEP 2 — Attempt login (server-side validation) ── */
-async function attemptLogin() {
-  const boxes = Array.from(document.querySelectorAll('#pinWrap .pin-box'));
-  const pin   = boxes.map(b => b.value).join('');
-  const expected = _isFirstTime ? 4 : 6;
-  if (pin.length < expected) return;
-
-  hideError();
-  const loginBtn = document.getElementById('btnLogin');
-  loginBtn.disabled = true;
-  loginBtn.innerHTML = '<div class="spinner"></div>&nbsp;Verifying…';
-
-  try {
-    const tr  = await fetch('/api/auth/staff-token', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: _foundEmployee.email, pin }),
-    });
-    const td = await tr.json();
-
-    if (td.locked || td.lockedSecsRemaining) {
-      loginBtn.innerHTML = 'Sign In&nbsp;<i class="fa-solid fa-right-to-bracket"></i>';
-      showLockout(td.lockedSecsRemaining || 900);
-      return;
-    }
-
-    if (!tr.ok) {
-      boxes.forEach(b => { b.classList.add('error'); b.value = ''; });
-      const wrap = document.getElementById('pinWrap');
-      wrap.classList.add('shake');
-      setTimeout(() => { wrap.classList.remove('shake'); boxes.forEach(b => b.classList.remove('error')); }, 500);
-      showError(td.error || 'Incorrect PIN. Please try again.');
-      boxes[0]?.focus();
-      loginBtn.disabled = true;
-      loginBtn.innerHTML = 'Sign In&nbsp;<i class="fa-solid fa-right-to-bracket"></i>';
-      return;
-    }
-
-    if (td.requiresPinSetup) {
-      _setupToken = td.setupToken;
-      showStep3();
-      return;
-    }
-
-    /* The PIN was right but this person has an authenticator enrolled, so the
-       server has handed back a 5-minute pending token and no session. */
-    if (td.requires2FA) {
-      _pending2FAToken = td.pending2FAToken;
-      showStep2fa();
-      return;
-    }
-
-    finalizeLogin(td.token, td.role);
-  } catch(err) {
-    console.error('Login error:', err);
-    showError('Could not reach the server. Please check your connection and try again.');
-    loginBtn.disabled = false;
-    loginBtn.innerHTML = 'Sign In&nbsp;<i class="fa-solid fa-right-to-bracket"></i>';
-  }
-}
-
-/* ─── STEP 3 — Show PIN setup ───────────────────────── */
-function showStep3() {
-  const sd2 = document.getElementById('stepDot2'), sl2 = document.getElementById('stepLine2');
-  const sd3 = document.getElementById('stepDot3');
-  if (sd2) { sd2.classList.remove('active'); sd2.classList.add('done'); }
-  if (sl2) sl2.classList.add('done');
-  if (sd3) sd3.classList.add('active');
-
-  document.getElementById('step2').style.display = 'none';
-  document.getElementById('step3').style.display = 'block';
-  hideError();
-  setTimeout(() => document.getElementById('np1')?.focus(), 100);
-}
-
-/* ─── STEP 2FA — authenticator code ──────────────────
-   Shown only when the server says this account has one enrolled. From here the
-   pending token is the only credential the page holds, and it is worth nothing
-   on its own: it expires in five minutes and requireAuth refuses it, so a
-   person stranded on this screen is signed out, not half signed in. */
-function showStep2fa() {
-  const sd2 = document.getElementById('stepDot2'), sl2 = document.getElementById('stepLine2');
-  const sd3 = document.getElementById('stepDot3');
-  if (sd2) { sd2.classList.remove('active'); sd2.classList.add('done'); }
-  if (sl2) sl2.classList.add('done');
-  if (sd3) sd3.classList.add('active');
-
-  document.getElementById('step2').style.display = 'none';
-  document.getElementById('step3').style.display = 'none';
-  document.getElementById('step2fa').style.display = 'block';
-  const em = document.getElementById('tfaEmail');
-  if (em) em.textContent = _foundEmployee?.email || '';
-  hideError();
-  renderTfaBoxes();
-}
-
-/* The 6 code boxes. Separate from renderPinBoxes(), which is bound to #pinWrap
-   and #btnLogin and submits the PIN. */
-function renderTfaBoxes() {
-  const wrap = document.getElementById('tfaWrap');
-  if (!wrap) return;
-  wrap.innerHTML = '';
-  for (let i = 0; i < 6; i++) {
-    const inp = document.createElement('input');
-    inp.className = 'pin-box';
-    inp.maxLength = 1;
-    inp.setAttribute('inputmode', 'numeric');
-    inp.setAttribute('pattern', '[0-9]');
-    inp.setAttribute('autocomplete', 'one-time-code');
-    wrap.appendChild(inp);
-  }
-  const boxes = Array.from(wrap.querySelectorAll('.pin-box'));
-  const btn = document.getElementById('btnTfa');
-  const allIn = () => boxes.every(b => b.value.length === 1);
-  boxes.forEach((box, i) => {
-    box.addEventListener('input', e => {
-      e.target.value = e.target.value.replace(/\D/g, '');
-      e.target.classList.toggle('filled', !!e.target.value);
-      if (e.target.value && i < boxes.length - 1) boxes[i + 1].focus();
-      btn.disabled = !allIn();
-      if (allIn()) setTimeout(() => submitTfa(), 120);
-    });
-    box.addEventListener('keydown', e => {
-      if (e.key === 'Backspace' && !e.target.value && i > 0) boxes[i - 1].focus();
-      if (e.key === 'Enter' && allIn()) submitTfa();
-    });
-    if (i === 0) {
-      box.addEventListener('paste', e => {
-        const pasted = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '');
-        if (pasted.length >= 6) {
-          e.preventDefault();
-          boxes.forEach((b, j) => { b.value = pasted[j] || ''; b.classList.toggle('filled', !!pasted[j]); });
-          btn.disabled = false;
-          setTimeout(() => submitTfa(), 150);
-        }
-      });
-    }
-  });
-  setTimeout(() => boxes[0]?.focus(), 100);
-}
-
-function _tfaClear(msg) {
-  const boxes = Array.from(document.querySelectorAll('#tfaWrap .pin-box'));
-  boxes.forEach(b => { b.classList.add('error'); b.value = ''; b.classList.remove('filled'); });
-  const wrap = document.getElementById('tfaWrap');
-  wrap.classList.add('shake');
-  setTimeout(() => { wrap.classList.remove('shake'); boxes.forEach(b => b.classList.remove('error')); }, 500);
-  showError(msg);
-  boxes[0]?.focus();
-  const btn = document.getElementById('btnTfa');
-  btn.disabled = true;
-  btn.innerHTML = 'Verify&nbsp;<i class="fa-solid fa-shield-halved"></i>';
-}
-
-async function submitTfa() {
-  const code = Array.from(document.querySelectorAll('#tfaWrap .pin-box')).map(b => b.value).join('');
-  if (code.length !== 6) return;
-  hideError();
-  const btn = document.getElementById('btnTfa');
-  btn.disabled = true;
-  btn.innerHTML = '<div class="spinner"></div>&nbsp;Verifying…';
-  try {
-    const r = await fetch('/api/auth/staff-2fa/verify-login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pending2FAToken: _pending2FAToken, token: code }),
-    });
-    const d = await r.json();
-    if (!r.ok) {
-      /* A 401 here is either a wrong code or an expired pending token. The
-         second means the PIN has to be given again, so say which it is rather
-         than leaving somebody retyping codes at a dead screen. */
-      if (/expired/i.test(d.error || '')) { resetToStep1(); showError(d.error); return; }
-      _tfaClear(d.error || 'That code is not right.');
-      return;
-    }
-    finalizeLogin(d.token, d.role);
-  } catch (err) {
-    console.error('2FA verify error:', err);
-    _tfaClear('Could not reach the server. Please check your connection and try again.');
-  }
-}
-
-async function submitTfaRecovery() {
-  const input = document.getElementById('tfaRecoveryCode');
-  const code = (input.value || '').trim().toUpperCase();
-  if (!code) { showError('Enter one of your recovery codes.'); return; }
-  hideError();
-  const btn = document.getElementById('btnTfaRecover');
-  const orig = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = '<div class="spinner"></div>&nbsp;Checking…';
-  try {
-    const r = await fetch('/api/auth/staff-2fa/recover', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pending2FAToken: _pending2FAToken, recoveryCode: code }),
-    });
-    const d = await r.json();
-    if (!r.ok) {
-      if (/expired/i.test(d.error || '')) { resetToStep1(); showError(d.error); return; }
-      showError(d.error || 'That recovery code is not valid.');
-      btn.disabled = false; btn.innerHTML = orig;
-      input.value = '';
-      return;
-    }
-    finalizeLogin(d.token, d.role);
-  } catch (err) {
-    console.error('2FA recover error:', err);
-    showError('Could not reach the server. Please check your connection and try again.');
-    btn.disabled = false; btn.innerHTML = orig;
-  }
 }
 
 /* ─── Wire step-3 PIN boxes (static HTML, wired once) ── */
@@ -1051,11 +1117,11 @@ function wirePinRow(ids, onComplete) {
       e.target.value = e.target.value.replace(/\D/g, '');
       e.target.classList.toggle('filled', !!e.target.value);
       if (e.target.value && i < boxes.length - 1) boxes[i + 1].focus();
-      if (boxes.every(b => b.value.length === 1)) onComplete?.();
+      checkSetPinReady();
+      if (boxes.every(b => b.value.length === 1)) onComplete();
     });
     box.addEventListener('keydown', e => {
       if (e.key === 'Backspace' && !e.target.value && i > 0) boxes[i - 1].focus();
-      if (e.key === 'Enter') onComplete?.();
     });
   });
 }
@@ -1079,58 +1145,19 @@ function checkSetPinReady() {
   document.getElementById('btnSetPin').disabled = !(newFull && confFull);
 }
 
-/* ─── STEP 3 — Submit set PIN ────────────────────────── */
-async function handleSetPin() {
-  const newPin  = ['np1','np2','np3','np4','np5','np6'].map(id => document.getElementById(id)?.value || '').join('');
-  const confPin = ['cp1','cp2','cp3','cp4','cp5','cp6'].map(id => document.getElementById(id)?.value || '').join('');
-
-  if (newPin.length !== 6) return showError('Please enter a 6-digit PIN.');
-  if (newPin !== confPin)  { shakePinRow('confirmPinWrap'); return showError('PINs do not match. Please try again.'); }
-  if (!validatePinRules()) return showError('PIN does not meet the requirements listed above.');
-
-  hideError();
-  const btn = document.getElementById('btnSetPin');
-  const origHTML = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = '<div class="spinner"></div>&nbsp;Setting PIN…';
-
-  try {
-    const res  = await fetch('/api/auth/set-pin', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ setupToken: _setupToken, pin: newPin }),
-    });
-    const data = await res.json();
-
-    if (!res.ok) {
-      showError(data.error || 'Could not set PIN. Please try again.');
-      btn.disabled = false; btn.innerHTML = origHTML;
-      return;
-    }
-
-    // Advance indicator
-    const sd3 = document.getElementById('stepDot3'), sl3 = document.getElementById('stepLine3');
-    const sd4 = document.getElementById('stepDot4');
-    if (sd3) { sd3.classList.remove('active'); sd3.classList.add('done'); }
-    if (sl3) sl3.classList.add('done');
-    if (sd4) sd4.classList.add('done');
-
-    finalizeLogin(data.token, data.role);
-  } catch(err) {
-    console.error('Set PIN error:', err);
-    showError('Could not reach the server. Please check your connection and try again.');
-    btn.disabled = false; btn.innerHTML = origHTML;
-  }
-}
-
-/* ─── Finalize login ─────────────────────────────────── */
-function finalizeLogin(token, role) {
+/* ─── Finalize login ─────────────────────────────────
+   Takes the employee from the RESPONSE rather than from the lookup, because
+   the lost-phone path never ran a lookup — it has only the email that was
+   typed into the recovery form. */
+function finalizeLogin(token, role, employee) {
+  const emp = employee || _foundEmployee || {};
   localStorage.setItem('svc_token', token);
   localStorage.setItem('svc_user', JSON.stringify({
-    id: _foundEmployee.id, email: _foundEmployee.email, role,
-    firstName: _foundEmployee.first_name, lastName: _foundEmployee.last_name,
-    empId: _foundEmployee.id, _staffSso: true,
+    id: emp.id, email: emp.email, role,
+    firstName: emp.first_name, lastName: emp.last_name,
+    empId: emp.id, _staffSso: true,
   }));
-  StaffAuth.setSession(_foundEmployee);
+  StaffAuth.setSession(emp);
   const redirect = sessionStorage.getItem('staffLoginRedirect');
   sessionStorage.removeItem('staffLoginRedirect');
   setTimeout(() => {
@@ -1139,86 +1166,77 @@ function finalizeLogin(token, role) {
     } else {
       window.location.replace('hub.html');
     }
-  }, 600);
+  }, 400);
 }
 
 /* ─── Back to step 1 ─────────────────────────────────── */
 function resetToStep1() {
-  _foundEmployee = null; _setupToken = null; _isFirstTime = false;
-  _pending2FAToken = null;
+  _foundEmployee = null; _enrolToken = null; _enrolSecret = null;
+  _enrolUri = null; _needsPin = false; _chosenPin = null; _session = null;
   clearInterval(_lockCountdown);
-  document.getElementById('step1').style.display = 'block';
-  document.getElementById('step2').style.display = 'none';
-  document.getElementById('step3').style.display = 'none';
-  document.getElementById('step2fa').style.display = 'none';
-  document.getElementById('tfaRecoverWrap').style.display = 'none';
-  document.getElementById('btnTfaShowRecover').style.display = '';
+  showPanel('step1');
   document.getElementById('lockoutMsg').style.display = 'none';
   document.getElementById('pinSection').style.display = 'block';
-  document.getElementById('stepIndicator').innerHTML = `
-    <div class="step active" id="stepDot1"><div class="step-dot">1</div><span>Email</span></div>
-    <div class="step-line" id="stepLine1"></div>
-    <div class="step" id="stepDot2"><div class="step-dot">2</div><span>Verify</span></div>
-    <div class="step-line" id="stepLine2"></div>
-    <div class="step" id="stepDot3"><div class="step-dot"><i class="fa-solid fa-check" style="font-size:0.6rem"></i></div><span>Access</span></div>
-  `;
+  document.getElementById('forgotPinPanel').classList.remove('show');
+  buildStepIndicator(SIGN_IN_STEPS, 0);
   document.getElementById('btnContinue').disabled = false;
   hideError();
   setTimeout(() => document.getElementById('emailInput').focus(), 50);
 }
 
-/* ─── Forgot PIN Flow ────────────────────────────────── */
+/* ─── Lost phone ─────────────────────────────────────── */
 function showForgotPin() {
-  document.getElementById('step1').style.display = 'none';
-  document.getElementById('step2').style.display = 'none';
-  document.getElementById('step3').style.display = 'none';
-  document.getElementById('step2fa').style.display = 'none';
+  PANELS.forEach(p => { const el = document.getElementById(p); if (el) el.style.display = 'none'; });
   document.getElementById('stepIndicator').style.display = 'none';
   document.getElementById('forgotPinPanel').classList.add('show');
   document.getElementById('fpAlert').style.display = 'none';
-  document.getElementById('fpSuccess').classList.remove('show');
-  document.getElementById('fpFormState').style.display = 'block';
+  const em = document.getElementById('fpEmailInput');
+  if (_foundEmployee?.email) em.value = _foundEmployee.email;
   hideError();
-  setTimeout(() => document.getElementById('fpEmailInput')?.focus(), 80);
+  setTimeout(() => (em.value ? document.getElementById('fpPinInput') : em).focus(), 80);
 }
 
 function closeForgotPin() {
   document.getElementById('forgotPinPanel').classList.remove('show');
-  document.getElementById('stepIndicator').style.display = '';
-  document.getElementById('step1').style.display = 'block';
-  document.getElementById('step2').style.display = 'none';
-  document.getElementById('step3').style.display = 'none';
-  document.getElementById('step2fa').style.display = 'none';
-  if (document.getElementById('fpEmailInput')) document.getElementById('fpEmailInput').value = '';
   document.getElementById('fpAlert').style.display = 'none';
-  hideError();
+  ['fpPinInput','fpCodeInput'].forEach(id => { document.getElementById(id).value = ''; });
+  resetToStep1();
 }
 
-function submitFpReset() {
-  const emailEl  = document.getElementById('fpEmailInput');
-  const alertEl  = document.getElementById('fpAlert');
+async function submitRecovery() {
+  const email = document.getElementById('fpEmailInput').value.toLowerCase().trim();
+  const pin   = document.getElementById('fpPinInput').value.trim();
+  const code  = document.getElementById('fpCodeInput').value.trim().toUpperCase();
+  const alertEl = document.getElementById('fpAlert');
   const alertMsg = document.getElementById('fpAlertMsg');
-  const btn      = document.getElementById('fpBtn');
-  const btnCnt   = document.getElementById('fpBtnContent');
-  const email    = emailEl.value.toLowerCase().trim();
+  const btn = document.getElementById('fpBtn');
+  const btnCnt = document.getElementById('fpBtnContent');
+  const fail = msg => { alertMsg.textContent = msg; alertEl.style.display = 'flex'; };
 
   alertEl.style.display = 'none';
-  if (!email || !email.includes('@') || !email.includes('.')) {
-    emailEl.classList.add('error');
-    alertMsg.textContent = 'Please enter a valid work email address.';
-    alertEl.style.display = 'flex';
-    setTimeout(() => emailEl.classList.remove('error'), 600);
-    return;
-  }
+  if (!email || !email.includes('@')) return fail('Please enter your work email address.');
+  if (!/^\d{4,6}$/.test(pin)) return fail('Please enter your 6-digit recovery PIN.');
+  if (!code) return fail('Please enter one of your recovery codes.');
+
   btn.disabled = true;
-  btnCnt.innerHTML = '<div class="spinner"></div> Sending…';
-  setTimeout(() => {
-    document.getElementById('fpFormState').style.display = 'none';
-    document.getElementById('fpEmailSent').textContent = email;
-    document.getElementById('fpSuccess').classList.add('show');
+  btnCnt.innerHTML = '<div class="spinner"></div>&nbsp;Checking…';
+  const reset = () => {
     btn.disabled = false;
-    btnCnt.innerHTML = '<i class="fa-solid fa-paper-plane" style="margin-right:8px"></i>Send Reset Link';
-  }, 1200);
+    btnCnt.innerHTML = '<i class="fa-solid fa-right-to-bracket" style="margin-right:8px"></i>Sign in';
+  };
+  try {
+    const r = await fetch('/api/auth/staff-2fa/recover', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, pin, recoveryCode: code }),
+    });
+    const d = await r.json();
+    if (!r.ok) { reset(); document.getElementById('fpCodeInput').value = ''; return fail(d.error || 'Could not sign you in.'); }
+    finalizeLogin(d.token, d.role, d.employee);
+  } catch (err) {
+    console.error('Recovery error:', err);
+    reset();
+    fail('Could not reach the server. Please check your connection and try again.');
+  }
 }
 
 /* ─── UI helpers ─────────────────────────────────────── */

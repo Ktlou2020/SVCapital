@@ -96,8 +96,61 @@ async function completeEnrol(pool, empId, secret, token) {
   return yes({ recoveryCodes: await replaceRecoveryCodes(pool, empId) });
 }
 
+/* A new secret for somebody who already has one, WITHOUT turning theirs off
+   first. Changing phones used to mean disable-then-enrol, which leaves the
+   account with no second factor in between — and now that staff cannot sign in
+   without one, that gap is a lockout waiting to happen. */
+async function beginReplace(pool, empId) {
+  const { rows } = await pool.query(
+    'SELECT email, totp_enabled FROM employees WHERE id = $1', [empId]
+  );
+  if (!rows[0]) return no(404, 'Employee not found.');
+  if (!rows[0].totp_enabled) {
+    return no(400, 'There is no authenticator on this account yet — set one up instead.');
+  }
+  const secret = generateSecret();
+  return yes({ secret, uri: otpauthUri(secret, rows[0].email) });
+}
+
+/* Swap the old phone for the new one in a single write. BOTH codes are
+   required: the current one proves it is really this person, the new one
+   proves the new phone works before the old one stops being accepted. Get the
+   second wrong and nothing changes, which is the whole point — the alternative
+   is an account whose only second factor is on a phone that is already in a
+   drawer somewhere. */
+async function replaceAuthenticator(pool, empId, currentToken, newSecret, newToken) {
+  if (!currentToken || !newSecret || !newToken) {
+    return no(400, 'A code from your current authenticator and one from the new one are both required.');
+  }
+  const { rows } = await pool.query(
+    'SELECT totp_secret, totp_enabled, totp_last_counter FROM employees WHERE id = $1', [empId]
+  );
+  if (!rows[0]) return no(404, 'Employee not found.');
+  if (!rows[0].totp_enabled) {
+    return no(400, 'There is no authenticator on this account yet — set one up instead.');
+  }
+  const last = rows[0].totp_last_counter === null ? -1 : Number(rows[0].totp_last_counter);
+  if (verifyAt(rows[0].totp_secret, currentToken, last) === null) {
+    return no(401, 'The code from your current authenticator is not right.');
+  }
+  const counter = verifyAt(newSecret, newToken);
+  if (counter === null) {
+    return no(400, 'The code from the new authenticator is not right. Check the 6 digits and try again.');
+  }
+  await pool.query(
+    `UPDATE employees SET totp_secret = $1, totp_last_counter = $2
+      WHERE id = $3 AND totp_enabled = true`,
+    [newSecret, counter, empId]
+  );
+  /* Old recovery codes go with the old phone: they were handed out alongside a
+     secret that no longer opens anything. */
+  return yes({ recoveryCodes: await replaceRecoveryCodes(pool, empId) });
+}
+
 /* Switching 2FA off needs a current code, so a stolen console session cannot
-   quietly remove the thing protecting it. */
+   quietly remove the thing protecting it. Staff cannot reach this any more —
+   the route refuses them, because an employee with no authenticator has no way
+   to sign in. It stays for the admin reset, which goes through adminReset. */
 async function disable(pool, empId, token) {
   if (!token) return no(400, 'Authenticator code required.');
   const { rows } = await pool.query(
@@ -179,6 +232,7 @@ async function adminReset(pool, empId) {
 
 module.exports = {
   status, beginEnrol, completeEnrol, disable,
+  beginReplace, replaceAuthenticator,
   verifyLoginCode, consumeRecoveryCode, adminReset,
   makeRecoveryCodes, RECOVERY_CODE_COUNT,
 };

@@ -12,7 +12,7 @@
  *
  * Clearing id_number does not fix it, it locks the account. There is no admin
  * path to reset a staff PIN — ALWAYS_PROTECTED_COLS blocks pin_hash and
- * pin_set through the table API, and /set-pin only accepts the token
+ * pin_set through the table API, and /staff-enrol/complete only accepts the token
  * /staff-token issues after a successful first login. So the credential has to
  * be REPLACED, down the same temp-PIN path step 2f uses for the staging
  * director.

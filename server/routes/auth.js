@@ -172,6 +172,35 @@ router.post('/login', loginLimiter, async (req, res) => {
       return res.json({ requires2FA: true, pending2FAToken });
     }
 
+    /* THE OTHER DOOR INTO THE CONSOLE.
+       An authenticator is now required on staff accounts, and the staff PIN
+       login enforces it — but /admin/ admits anyone whose role is admin or
+       director, and those accounts can also arrive here, on this table, with a
+       password. Leaving this branch open would have made the whole mandate a
+       formality: you would simply sign in the other way.
+
+       ONLY admin and director. An investor's 2FA stays theirs to choose — this
+       is about who can reach the console, not about making every client of the
+       platform carry an authenticator.
+
+       The password has already been checked above, so it is what proves
+       identity for the enrolment that follows; no session is issued until an
+       authenticator is attached. */
+    if (['admin', 'director'].includes(user.role)) {
+      const enrolToken = jwt.sign(
+        { purpose: 'user_enrol', userId: user.id },
+        JWT_SECRET,
+        { expiresIn: '15m' }
+      );
+      const { generateSecret, otpauthUri } = require('../services/totp');
+      const secret = generateSecret();
+      return res.json({
+        requiresEnrolment: true, enrolToken, secret,
+        uri: otpauthUri(secret, user.email),
+        error: 'Two-factor authentication is required on staff accounts. Set up your authenticator to continue.',
+      });
+    }
+
     // Feature B: login anomaly — track IP and alert on new location
     const newIp = (req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
     if (user.last_login_ip && user.last_login_ip !== newIp && newIp) {
@@ -929,7 +958,7 @@ router.post('/staff-lookup', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT id, first_name, last_name, email, role, level, department,
               status, avatar_initials, avatar_color, xp_points,
-              app_access, pin_set, login_locked_until
+              app_access, pin_set, login_locked_until, totp_enabled
        FROM employees
        WHERE email = $1 AND status = 'active'
        LIMIT 1`,
@@ -950,183 +979,323 @@ router.post('/staff-lookup', async (req, res) => {
   }
 });
 
+/* ─── THE STAFF DOOR ────────────────────────────────────────────────────────
+   The six digits a staff member types here are a Google Authenticator code.
+   They are not a PIN, and a PIN will not open this door at all.
+
+   The PIN still exists and is still accepted in exactly two places, NEITHER OF
+   WHICH IS A LOGIN. First, enrolment: it proves who is claiming the account
+   before an authenticator is attached to it. Second, lost-phone recovery,
+   where it sits beside a single-use recovery code, so that losing a phone does
+   not reduce the account to one secret. Both are gated so that neither can
+   stand in for the code — enrolment is refused the moment totp_enabled is
+   true, and recovery spends a code that then never works again.
+
+   The enforcement is this: an employee with no authenticator is issued no
+   session, whatever they type. The only thing they can do is enrol. That is
+   also why the enrolment path has to exist at all. Nobody was enrolled when
+   this shipped, and enrolment used to live inside the console — a mandate
+   without a way in would simply have been a locked door with the whole
+   company on the outside of it.
+   ──────────────────────────────────────────────────────────────────────── */
+
+const STAFF_COLS = `id, first_name, last_name, email, role, level, department,
+              status, avatar_initials, avatar_color, xp_points, app_access,
+              id_number, pin_hash, pin_set, login_attempts, login_locked_until,
+              totp_enabled`;
+
+async function loadActiveStaff(email) {
+  const { rows } = await pool.query(
+    `SELECT ${STAFF_COLS} FROM employees
+      WHERE email = $1 AND status = 'active' LIMIT 1`,
+    [String(email || '').toLowerCase().trim()]
+  );
+  return rows[0] || null;
+}
+
+const staffDomainOk = email =>
+  String(email || '').toLowerCase().trim().endsWith('@svcapital.co.za');
+
+/* A live lockout, as a ready response, or null. */
+function staffLockout(emp) {
+  if (!(emp.login_locked_until && new Date(emp.login_locked_until) > new Date())) return null;
+  const secsLeft = Math.ceil((new Date(emp.login_locked_until) - Date.now()) / 1000);
+  return { status: 429, body: {
+    error: `Account locked after too many failed attempts. Try again in ${Math.ceil(secsLeft / 60)} minute(s).`,
+    lockedSecsRemaining: secsLeft } };
+}
+
+/* Counts a wrong guess and locks the account at the limit. Every path that
+   takes a secret goes through this, so a wrong code costs exactly what a wrong
+   PIN costs and neither can be ground down while the other is being watched. */
+async function countStaffFailure(emp, what) {
+  const newAttempts = (emp.login_attempts || 0) + 1;
+  if (newAttempts >= MAX_LOGIN_ATTEMPTS) {
+    await pool.query(
+      `UPDATE employees SET login_attempts = 0,
+         login_locked_until = NOW() + INTERVAL '${LOCKOUT_MINUTES} minutes'
+       WHERE id = $1`, [emp.id]);
+    return { status: 429, body: {
+      error: `Too many failed attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`,
+      lockedSecsRemaining: LOCKOUT_MINUTES * 60 } };
+  }
+  await pool.query('UPDATE employees SET login_attempts = $1 WHERE id = $2', [newAttempts, emp.id]);
+  const left = MAX_LOGIN_ATTEMPTS - newAttempts;
+  return { status: 401, body: {
+    error: `${what}. ${left} attempt${left !== 1 ? 's' : ''} remaining.`,
+    attemptsLeft: left } };
+}
+
+const clearStaffFailures = emp =>
+  pool.query('UPDATE employees SET login_attempts = 0, login_locked_until = NULL WHERE id = $1', [emp.id]);
+
+/* The PIN check, for the two non-login places a PIN is still worth something.
+   Somebody who has never chosen one is checked against the last four digits of
+   their ID number — the platform's existing onboarding credential, and the
+   reason enrolment also makes them choose a real one on the way through. */
+async function pinMatches(emp, pin) {
+  if (!emp.pin_set) {
+    const tempPin = (emp.id_number || '').replace(/\D/g, '').slice(-4);
+    if (!tempPin) return false;
+    const a = Buffer.from(String(pin)), b = Buffer.from(tempPin);
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  return emp.pin_hash ? bcrypt.compare(pin, emp.pin_hash) : false;
+}
+
+/* The rules the chosen PIN has to meet. It is no longer a login credential, so
+   this is about the recovery path being worth something rather than about the
+   front door. */
+function pinRuleError(pin) {
+  if (!/^\d{6}$/.test(String(pin || ''))) return 'PIN must be exactly 6 digits.';
+  if (/^(.)\1{5}$/.test(pin)) return 'PIN cannot be the same digit six times.';
+  if (/^(012345|123456|234567|345678|456789|987654|876543|765432|654321|543210)$/.test(pin))
+    return 'PIN cannot be a simple sequence.';
+  return null;
+}
+
+const sixDigits = v => String(v || '').replace(/\s/g, '');
+
+/* What the login page is allowed to know about the employee it just signed in.
+   StaffAuth.setSession wants the display fields; pin_hash and id_number are
+   not display fields and never leave here. */
+const publicStaff = emp => ({
+  id: emp.id, email: emp.email, first_name: emp.first_name, last_name: emp.last_name,
+  role: emp.role, level: emp.level, department: emp.department,
+  avatar_initials: emp.avatar_initials, avatar_color: emp.avatar_color,
+  xp_points: emp.xp_points, app_access: emp.app_access,
+  pin_set: emp.pin_set, totp_enabled: emp.totp_enabled,
+});
+
 /* ─── POST /api/auth/staff-token ────────────────────────────────────────────
-   Validates a PIN submission. Two paths:
-     • pin_set = false (first login): validates against last 4 of id_number.
-       On success returns {requiresPinSetup: true, setupToken} — a 15-min JWT
-       that only authorises the /set-pin endpoint.
-     • pin_set = true  (returning):  validates against bcrypt pin_hash.
-       On success issues full JWT + sets httpOnly cookie.
-   Lockout: 5 failed attempts → 15-minute account lock.
+   Email + authenticator code -> staff session. This is the whole login.
    ──────────────────────────────────────────────────────────────────────── */
 router.post('/staff-token', async (req, res) => {
   try {
+    const { email } = req.body;
+    const code = sixDigits(req.body.code);
+    if (!email || !code) return res.status(400).json({ error: 'Email and authenticator code are required.' });
+    if (!/^\d{6}$/.test(code))
+      return res.status(400).json({ error: 'Enter the 6-digit code from your authenticator app.' });
+    if (!staffDomainOk(email))
+      return res.status(403).json({ error: 'Only @svcapital.co.za accounts may sign in here.' });
+
+    const emp = await loadActiveStaff(email);
+    if (!emp) return res.status(404).json({ error: 'Employee not found.' });
+
+    const locked = staffLockout(emp);
+    if (locked) return res.status(locked.status).json(locked.body);
+
+    /* NO AUTHENTICATOR, NO SESSION — the enforcement, in one branch. There is
+       deliberately no fallback to the PIN here: if there were, the PIN would
+       still be a way in and this change would mean nothing. */
+    if (!emp.totp_enabled) {
+      return res.status(409).json({
+        requiresEnrolment: true,
+        pinSet: !!emp.pin_set,
+        error: 'You need Google Authenticator to sign in. Set it up to continue.',
+      });
+    }
+
+    const r = await staffTotp.verifyLoginCode(pool, emp.id, code);
+    if (!r.ok) {
+      const f = await countStaffFailure(emp, 'That code is not right');
+      return res.status(f.status).json(f.body);
+    }
+    await clearStaffFailures(emp);
+    const { token, role } = await issueStaffJwt(emp, res);
+    res.json({ token, role, email: emp.email, employee: publicStaff(emp) });
+  } catch (err) {
+    console.error('Staff-token error:', err.message);
+    res.status(500).json({ error: 'Could not verify your code.' });
+  }
+});
+
+/* ─── POST /api/auth/staff-enrol/begin ──────────────────────────────────────
+   The one-time way in for an employee who has no authenticator yet. The PIN
+   buys a QR code and nothing else: no session is issued here.
+   ──────────────────────────────────────────────────────────────────────── */
+router.post('/staff-enrol/begin', async (req, res) => {
+  try {
     const { email, pin } = req.body;
     if (!email || !pin) return res.status(400).json({ error: 'Email and PIN are required.' });
-    if (!/^\d{4,6}$/.test(pin)) return res.status(400).json({ error: 'PIN must be 4–6 digits.' });
-    if (!email.toLowerCase().trim().endsWith('@svcapital.co.za'))
-      return res.status(403).json({ error: 'Only @svcapital.co.za accounts may use PIN login.' });
+    if (!/^\d{4,6}$/.test(String(pin))) return res.status(400).json({ error: 'PIN must be 4–6 digits.' });
+    if (!staffDomainOk(email))
+      return res.status(403).json({ error: 'Only @svcapital.co.za accounts may sign in here.' });
+
+    const emp = await loadActiveStaff(email);
+    if (!emp) return res.status(404).json({ error: 'Employee not found.' });
+
+    const locked = staffLockout(emp);
+    if (locked) return res.status(locked.status).json(locked.body);
+
+    /* THE BOOTSTRAP CLOSES THE MOMENT IT IS USED. Once this account has an
+       authenticator the PIN buys nothing at all, so the window in which a PIN
+       is worth anything is exactly "until this person enrols" — and they are
+       being asked to do that right now. */
+    if (emp.totp_enabled) {
+      return res.status(409).json({
+        error: 'This account already has an authenticator. Sign in with your 6-digit code.',
+      });
+    }
+
+    if (!await pinMatches(emp, pin)) {
+      const f = await countStaffFailure(emp, 'Incorrect PIN');
+      return res.status(f.status).json(f.body);
+    }
+    await clearStaffFailures(emp);
+
+    const begun = await staffTotp.beginEnrol(pool, emp.id);
+    if (!begun.ok) return res.status(begun.status).json({ error: begun.error });
+
+    const enrolToken = jwt.sign(
+      { purpose: 'staff_enrol', empId: emp.id }, JWT_SECRET, { expiresIn: '15m' }
+    );
+    res.json({
+      enrolToken, secret: begun.secret, uri: begun.uri,
+      /* An employee who has never set a PIN got in on the last four digits of
+         their ID number. They choose a real one as part of enrolling, because
+         it is what the lost-phone path will ask for later. */
+      needsPin: !emp.pin_set,
+      firstName: emp.first_name, lastName: emp.last_name, email: emp.email,
+    });
+  } catch (err) {
+    console.error('/staff-enrol/begin error:', err.message);
+    res.status(500).json({ error: 'Could not start setup.' });
+  }
+});
+
+/* ─── POST /api/auth/staff-enrol/complete ───────────────────────────────────
+   A code from the app proves the phone really holds the secret, and only then
+   is a session issued. Where the employee had no PIN, theirs is set here too.
+   ──────────────────────────────────────────────────────────────────────── */
+router.post('/staff-enrol/complete', async (req, res) => {
+  try {
+    const { enrolToken, secret, newPin } = req.body;
+    const code = sixDigits(req.body.code);
+    if (!enrolToken || !secret || !code)
+      return res.status(400).json({ error: 'Setup token, secret and code are all required.' });
+
+    let payload;
+    try { payload = jwt.verify(enrolToken, JWT_SECRET, { algorithms: ['HS256'] }); }
+    catch { return res.status(401).json({ error: 'Setup has expired. Please start again.' }); }
+    if (payload.purpose !== 'staff_enrol' || !payload.empId)
+      return res.status(401).json({ error: 'Invalid setup token.' });
 
     const { rows } = await pool.query(
-      `SELECT id, first_name, last_name, email, role, level, department,
-              status, avatar_initials, avatar_color, xp_points, app_access,
-              id_number, pin_hash, pin_set, login_attempts, login_locked_until,
-              totp_enabled
-       FROM employees WHERE email = $1 AND status = 'active' LIMIT 1`,
-      [email.toLowerCase().trim()]
+      `SELECT ${STAFF_COLS} FROM employees WHERE id = $1 AND status = 'active' LIMIT 1`,
+      [payload.empId]
     );
     const emp = rows[0];
     if (!emp) return res.status(404).json({ error: 'Employee not found.' });
+    if (emp.totp_enabled)
+      return res.status(409).json({ error: 'This account already has an authenticator. Sign in with your code.' });
 
-    // Check lockout
-    if (emp.login_locked_until && new Date(emp.login_locked_until) > new Date()) {
-      const secsLeft = Math.ceil((new Date(emp.login_locked_until) - Date.now()) / 1000);
-      return res.status(429).json({
-        error: `Account locked after too many failed attempts. Try again in ${Math.ceil(secsLeft/60)} minute(s).`,
-        lockedSecsRemaining: secsLeft,
-      });
-    }
-
-    // Validate PIN
-    let valid = false;
     if (!emp.pin_set) {
-      const idDigits = (emp.id_number || '').replace(/\D/g, '');
-      const tempPin  = idDigits.slice(-4);
-      if (tempPin) {
-        const _a = Buffer.from(String(pin));
-        const _b = Buffer.from(String(tempPin));
-        const _match = _a.length === _b.length && crypto.timingSafeEqual(_a, _b);
-        valid = _match;
-      }
-    } else {
-      valid = emp.pin_hash ? await bcrypt.compare(pin, emp.pin_hash) : false;
+      const bad = pinRuleError(newPin);
+      if (bad) return res.status(400).json({ error: bad });
     }
 
-    if (!valid) {
-      const newAttempts = (emp.login_attempts || 0) + 1;
-      if (newAttempts >= MAX_LOGIN_ATTEMPTS) {
-        await pool.query(
-          `UPDATE employees SET login_attempts = 0,
-             login_locked_until = NOW() + INTERVAL '${LOCKOUT_MINUTES} minutes'
-           WHERE id = $1`, [emp.id]
-        );
-        return res.status(429).json({
-          error: `Too many failed attempts. Account locked for ${LOCKOUT_MINUTES} minutes.`,
-          lockedSecsRemaining: LOCKOUT_MINUTES * 60,
-        });
-      }
-      await pool.query('UPDATE employees SET login_attempts = $1 WHERE id = $2', [newAttempts, emp.id]);
-      const left = MAX_LOGIN_ATTEMPTS - newAttempts;
-      return res.status(401).json({
-        error: `Incorrect PIN. ${left} attempt${left !== 1 ? 's' : ''} remaining.`,
-        attemptsLeft: left,
-      });
-    }
-
-    // Clear failed attempts on success
-    await pool.query(
-      'UPDATE employees SET login_attempts = 0, login_locked_until = NULL WHERE id = $1', [emp.id]
-    );
-
-    // First-time login — return a short-lived setup token, not a full JWT
-    if (!emp.pin_set) {
-      const setupToken = jwt.sign(
-        { empId: emp.id, email: emp.email, type: 'pin-setup' },
-        JWT_SECRET, { expiresIn: '15m' }
-      );
-      return res.json({ requiresPinSetup: true, setupToken });
-    }
-
-    /* SECOND FACTOR. The PIN is correct, but once this person has an
-       authenticator enrolled the PIN alone stops being enough to reach the
-       console: they get a 5-minute pending token and nothing else, and
-       /staff-2fa/verify-login is the only thing that turns it into a session.
-       The pending token carries a `purpose`, which requireAuth refuses, so it
-       opens no other door while it waits. */
-    if (emp.totp_enabled) {
-      const pending2FAToken = jwt.sign(
-        { purpose: 'staff_2fa_pending', empId: emp.id },
-        JWT_SECRET,
-        { expiresIn: '5m' }
-      );
-      return res.json({ requires2FA: true, pending2FAToken });
-    }
-
-    // Returning user — issue full JWT
-    const { token, role } = await issueStaffJwt(emp, res);
-    res.json({ token, role, email: emp.email });
-  } catch (err) {
-    console.error('Staff-token error:', err.message);
-    res.status(500).json({ error: 'Could not verify PIN.' });
-  }
-});
-
-/* ─── Staff two-factor authentication ───────────────────────────────────────
-   Google Authenticator over the staff PIN login. These sit beside /2fa/*,
-   which serve the `users` table; these serve `employees`, which is the identity
-   the admin console's PIN login actually runs on.
-   ──────────────────────────────────────────────────────────────────────── */
-
-/* Turns a pending token back into the employee it was issued for, or null. */
-function _staffPending(req) {
-  const { pending2FAToken } = req.body;
-  if (!pending2FAToken) return null;
-  let payload;
-  try { payload = jwt.verify(pending2FAToken, JWT_SECRET, { algorithms: ['HS256'] }); }
-  catch { return null; }
-  if (payload.purpose !== 'staff_2fa_pending' || !payload.empId) return null;
-  return payload.empId;
-}
-
-/* Loads the employee and issues the real staff session. Shared by the code path
-   and the recovery-code path so there is one place a staff JWT is born after
-   2FA, and the account's active status is re-checked at that moment rather than
-   trusted from when the pending token was minted five minutes earlier. */
-async function _finishStaffLogin(empId, res) {
-  const { rows } = await pool.query(
-    `SELECT id, first_name, last_name, email, role, level, department, status,
-            app_access
-       FROM employees WHERE id = $1 AND status = 'active' LIMIT 1`,
-    [empId]
-  );
-  if (!rows[0]) { res.status(404).json({ error: 'Employee not found.' }); return false; }
-  const { token, role } = await issueStaffJwt(rows[0], res);
-  res.json({ token, role, email: rows[0].email });
-  return true;
-}
-
-/* ─── POST /api/auth/staff-2fa/verify-login ─── */
-router.post('/staff-2fa/verify-login', twoFaLimiter, async (req, res) => {
-  try {
-    const empId = _staffPending(req);
-    if (!empId) return res.status(401).json({ error: 'Session expired. Please log in again.' });
-    const r = await staffTotp.verifyLoginCode(pool, empId, req.body.token);
+    /* The code is checked BEFORE the PIN is written, so a rejected code leaves
+       the account exactly as it was rather than half-migrated. */
+    const r = await staffTotp.completeEnrol(pool, emp.id, secret, code);
     if (!r.ok) return res.status(r.status).json({ error: r.error });
-    await _finishStaffLogin(empId, res);
+
+    if (!emp.pin_set) {
+      await pool.query(
+        'UPDATE employees SET pin_hash = $1, pin_set = true WHERE id = $2',
+        [await bcrypt.hash(String(newPin), 12), emp.id]
+      );
+    }
+
+    setImmediate(() => audit.log({
+      actorId: emp.id, actorEmail: emp.email,
+      action: 'employee.2fa_enrolled', entityType: 'employees', entityId: emp.id,
+      description: `${emp.first_name} ${emp.last_name} set up Google Authenticator on the staff login`,
+      ip: req.ip,
+    }).catch(() => {}));
+
+    const { token, role } = await issueStaffJwt(emp, res);
+    res.json({ token, role, email: emp.email, employee: publicStaff(emp), recoveryCodes: r.recoveryCodes });
   } catch (err) {
-    console.error('/staff-2fa/verify-login error:', err.message);
-    res.status(500).json({ error: 'Internal server error.' });
+    console.error('/staff-enrol/complete error:', err.message);
+    res.status(500).json({ error: 'Could not finish setup.' });
   }
 });
 
-/* ─── POST /api/auth/staff-2fa/recover ─── */
+/* ─── POST /api/auth/staff-2fa/recover ──────────────────────────────────────
+   The lost-phone route. STILL TWO SECRETS: the PIN and a single-use recovery
+   code. A recovery code on its own would make losing a phone a one-secret
+   login, which is weaker than the thing it is standing in for.
+   ──────────────────────────────────────────────────────────────────────── */
 router.post('/staff-2fa/recover', twoFaLimiter, async (req, res) => {
   try {
-    const empId = _staffPending(req);
-    if (!empId) return res.status(401).json({ error: 'Session expired. Please log in again.' });
-    const r = await staffTotp.consumeRecoveryCode(pool, empId, req.body.recoveryCode);
-    if (!r.ok) return res.status(r.status).json({ error: r.error });
-    await _finishStaffLogin(empId, res);
+    const { email, pin, recoveryCode } = req.body;
+    if (!email || !pin || !recoveryCode)
+      return res.status(400).json({ error: 'Email, PIN and a recovery code are all required.' });
+    if (!staffDomainOk(email))
+      return res.status(403).json({ error: 'Only @svcapital.co.za accounts may sign in here.' });
+
+    const emp = await loadActiveStaff(email);
+    if (!emp) return res.status(404).json({ error: 'Employee not found.' });
+
+    const locked = staffLockout(emp);
+    if (locked) return res.status(locked.status).json(locked.body);
+
+    if (!emp.totp_enabled)
+      return res.status(400).json({ error: 'There is no authenticator on this account yet. Set one up to sign in.' });
+
+    if (!await pinMatches(emp, pin)) {
+      const f = await countStaffFailure(emp, 'Incorrect PIN');
+      return res.status(f.status).json(f.body);
+    }
+
+    const r = await staffTotp.consumeRecoveryCode(pool, emp.id, recoveryCode);
+    if (!r.ok) {
+      const f = await countStaffFailure(emp, 'That recovery code is not valid');
+      return res.status(f.status).json(f.body);
+    }
+    await clearStaffFailures(emp);
+
+    setImmediate(() => audit.log({
+      actorId: emp.id, actorEmail: emp.email,
+      action: 'employee.2fa_recovery_used', entityType: 'employees', entityId: emp.id,
+      description: `${emp.first_name} ${emp.last_name} signed in with a recovery code — `
+        + `${r.recoveryCodesLeft} left. Their authenticator should be moved to a new phone.`,
+      ip: req.ip,
+    }).catch(() => {}));
+
+    const { token, role } = await issueStaffJwt(emp, res);
+    res.json({ token, role, email: emp.email, employee: publicStaff(emp), recoveryCodesLeft: r.recoveryCodesLeft });
   } catch (err) {
     console.error('/staff-2fa/recover error:', err.message);
     res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-/* The enrolment routes below act on the signed-in employee only — req.user.empId,
-   never an id from the body — so one member of staff cannot enrol, disable or
-   inspect another's second factor. Clearing somebody else's is a separate,
-   audited admin act. */
+/* The routes below manage an authenticator from inside the console. They act on
+   the signed-in employee only — req.user.empId, never an id from the body — so
+   one member of staff cannot touch another's. */
 const _empIdOf = req => req.user && req.user.empId;
 
 /* ─── GET /api/auth/staff-2fa/status ─── */
@@ -1136,19 +1305,22 @@ router.get('/staff-2fa/status', requireAuth, async (req, res) => {
     if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
     const r = await staffTotp.status(pool, empId);
     if (!r.ok) return res.status(r.status).json({ error: r.error });
-    res.json({ enabled: r.enabled, recoveryCodesLeft: r.recoveryCodesLeft });
+    res.json({ enabled: r.enabled, recoveryCodesLeft: r.recoveryCodesLeft, mandatory: true });
   } catch (err) {
     console.error('/staff-2fa/status error:', err.message);
     res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-/* ─── POST /api/auth/staff-2fa/setup ─── */
+/* ─── POST /api/auth/staff-2fa/setup ───────────────────────────────────────
+   A new secret for moving to a new phone. The old one keeps working until the
+   swap completes, so there is no moment where the account cannot be signed into.
+   ──────────────────────────────────────────────────────────────────────── */
 router.post('/staff-2fa/setup', requireAuth, async (req, res) => {
   try {
     const empId = _empIdOf(req);
     if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
-    const r = await staffTotp.beginEnrol(pool, empId);
+    const r = await staffTotp.beginReplace(pool, empId);
     if (!r.ok) return res.status(r.status).json({ error: r.error });
     res.json({ secret: r.secret, uri: r.uri });
   } catch (err) {
@@ -1157,85 +1329,51 @@ router.post('/staff-2fa/setup', requireAuth, async (req, res) => {
   }
 });
 
-/* ─── POST /api/auth/staff-2fa/enable ─── */
-router.post('/staff-2fa/enable', requireAuth, async (req, res) => {
+/* ─── POST /api/auth/staff-2fa/replace ─── */
+router.post('/staff-2fa/replace', requireAuth, async (req, res) => {
   try {
     const empId = _empIdOf(req);
     if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
-    const r = await staffTotp.completeEnrol(pool, empId, req.body.secret, req.body.token);
+    const r = await staffTotp.replaceAuthenticator(
+      pool, empId, sixDigits(req.body.currentCode), req.body.secret, sixDigits(req.body.code)
+    );
     if (!r.ok) return res.status(r.status).json({ error: r.error });
-    res.json({ success: true, recoveryCodes: r.recoveryCodes }); // shown once, never again
+    setImmediate(() => audit.log({
+      actorId: req.user.id, actorEmail: req.user.email,
+      action: 'employee.2fa_replaced', entityType: 'employees', entityId: empId,
+      description: 'Moved Google Authenticator to a new device',
+      ip: req.ip,
+    }).catch(() => {}));
+    res.json({ success: true, recoveryCodes: r.recoveryCodes });
   } catch (err) {
-    console.error('/staff-2fa/enable error:', err.message);
+    console.error('/staff-2fa/replace error:', err.message);
     res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
-/* ─── POST /api/auth/staff-2fa/disable ─── */
-router.post('/staff-2fa/disable', requireAuth, async (req, res) => {
-  try {
-    const empId = _empIdOf(req);
-    if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
-    const r = await staffTotp.disable(pool, empId, req.body.token);
-    if (!r.ok) return res.status(r.status).json({ error: r.error });
-    res.json({ success: true });
-  } catch (err) {
-    console.error('/staff-2fa/disable error:', err.message);
-    res.status(500).json({ error: 'Internal server error.' });
-  }
-});
-
-/* ─── POST /api/auth/set-pin ────────────────────────────────────────────────
-   Called after a successful first-login temp-PIN check.
-   Accepts the short-lived setupToken + the employee's chosen 6-digit PIN.
-   Validates, hashes (bcrypt 12), stores, then issues a full JWT.
-   PIN rules: exactly 6 digits, not all identical, not a simple sequence.
+/* ─── POST /api/auth/staff-2fa/disable ──────────────────────────────────────
+   REFUSED, and not merely removed, so that anything still calling it is told
+   why. An employee with no authenticator cannot sign in, so switching it off
+   is not a setting any more — it is a lockout. Moving to a new phone is
+   /staff-2fa/replace; a lost phone with no recovery codes left is an admin
+   clearing it, which is audited.
    ──────────────────────────────────────────────────────────────────────── */
-router.post('/set-pin', async (req, res) => {
-  try {
-    const { setupToken, pin } = req.body;
-    if (!setupToken || !pin) return res.status(400).json({ error: 'setupToken and pin are required.' });
-    if (!/^\d{6}$/.test(pin)) return res.status(400).json({ error: 'PIN must be exactly 6 digits.' });
-
-    // Verify setup token
-    let payload;
-    try {
-      payload = jwt.verify(setupToken, JWT_SECRET);
-    } catch {
-      return res.status(401).json({ error: 'Setup session expired — please start over.' });
-    }
-    if (payload.type !== 'pin-setup')
-      return res.status(401).json({ error: 'Invalid token type.' });
-
-    // PIN strength rules
-    if (/^(\d)\1{5}$/.test(pin))
-      return res.status(400).json({ error: 'PIN cannot be all the same digit (e.g. 111111).' });
-    const ascending  = '0123456789';
-    const descending = '9876543210';
-    if (ascending.includes(pin) || descending.includes(pin))
-      return res.status(400).json({ error: 'PIN cannot be a simple sequence (e.g. 123456).' });
-
-    const pinHash = await bcrypt.hash(pin, 12);
-    await pool.query(
-      `UPDATE employees
-         SET pin_hash = $1, pin_set = true, login_attempts = 0, login_locked_until = NULL
-       WHERE id = $2`,
-      [pinHash, payload.empId]
-    );
-
-    const { rows } = await pool.query(
-      'SELECT id, first_name, last_name, email, role, level FROM employees WHERE id = $1',
-      [payload.empId]
-    );
-    if (!rows[0]) return res.status(404).json({ error: 'Employee not found.' });
-
-    const { token, role } = await issueStaffJwt(rows[0], res);
-    res.json({ token, role, email: rows[0].email });
-  } catch (err) {
-    console.error('Set-pin error:', err.message);
-    res.status(500).json({ error: 'Could not save PIN.' });
-  }
+router.post('/staff-2fa/disable', requireAuth, (req, res) => {
+  res.status(403).json({
+    error: 'Google Authenticator is required on staff accounts and cannot be switched off. '
+         + 'Use “Move to a new phone” if you are changing devices.',
+  });
 });
+
+/* /set-pin IS GONE. It wrote a staff PIN in exchange for a 'pin-setup' token
+   that /staff-token minted on a correct temp PIN, back when the PIN was how
+   staff signed in. The PIN is no longer a login credential, so a step whose
+   whole job was choosing one on the way into a session no longer has a place
+   to stand: /staff-enrol/complete now writes the PIN, in the same act that
+   attaches the authenticator, and is the only writer of pin_hash there is.
+   The seed in db/setup.js still depends on pin_set false meaning "rotatable",
+   and it still does — the temp PIN opens /staff-enrol/begin exactly as it used
+   to open /staff-token. */
 
 /* ─── GET /api/auth/2fa/status ─── */
 router.get('/2fa/status', requireAuth, async (req, res) => {
@@ -1293,6 +1431,14 @@ router.post('/2fa/enable', requireAuth, async (req, res) => {
 /* ─── POST /api/auth/2fa/disable ─── */
 router.post('/2fa/disable', requireAuth, async (req, res) => {
   try {
+    /* Staff cannot switch it off, for the same reason /staff-2fa/disable
+       refuses: an admin account with no authenticator cannot be signed into,
+       so "off" is not a setting, it is a lockout. An investor still may. */
+    if (['admin', 'director'].includes(req.user.role)) {
+      return res.status(403).json({
+        error: 'Two-factor authentication is required on staff accounts and cannot be switched off.',
+      });
+    }
     const { token } = req.body;
     if (!token) return res.status(400).json({ error: 'Authenticator code required.' });
     const { rows } = await pool.query('SELECT totp_secret, totp_enabled FROM users WHERE id = $1', [req.user.id]);
@@ -1302,6 +1448,67 @@ router.post('/2fa/disable', requireAuth, async (req, res) => {
     await pool.query('UPDATE users SET totp_secret = NULL, totp_enabled = false WHERE id = $1', [req.user.id]);
     res.json({ success: true });
   } catch (err) { console.error('/2fa/disable error:', err.message); res.status(500).json({ error: 'Internal server error.' }); }
+});
+
+/* ─── POST /api/auth/2fa/enrol-complete ─────────────────────────────────────
+   The other half of the mandate on the password door. The password was already
+   proved at /login, which is what the enrolToken stands for; this attaches the
+   authenticator and only then issues the session.
+   ──────────────────────────────────────────────────────────────────────── */
+router.post('/2fa/enrol-complete', twoFaLimiter, async (req, res) => {
+  try {
+    const { enrolToken, secret, token } = req.body;
+    if (!enrolToken || !secret || !token)
+      return res.status(400).json({ error: 'Setup token, secret and code are all required.' });
+
+    let payload;
+    try { payload = jwt.verify(enrolToken, JWT_SECRET, { algorithms: ['HS256'] }); }
+    catch { return res.status(401).json({ error: 'Setup has expired. Please sign in again.' }); }
+    if (payload.purpose !== 'user_enrol' || !payload.userId)
+      return res.status(401).json({ error: 'Invalid setup token.' });
+
+    const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [payload.userId]);
+    const user = rows[0];
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    /* The mandate is on staff roles only, so this route refuses to enrol
+       anybody else through it — an investor turning 2FA on does it from their
+       own settings, where it is a choice rather than a condition of entry. */
+    if (!['admin', 'director'].includes(user.role))
+      return res.status(403).json({ error: 'This setup path is for staff accounts.' });
+    if (user.totp_enabled)
+      return res.status(409).json({ error: 'Two-factor authentication is already on. Sign in with your code.' });
+
+    const { verify } = require('../services/totp');
+    if (!verify(secret, String(token).replace(/\s/g, '')))
+      return res.status(400).json({ error: 'That code is not right. Check the 6 digits and try again.' });
+
+    await pool.query('UPDATE users SET totp_secret = $1, totp_enabled = true WHERE id = $2', [secret, user.id]);
+    const codes = generateRecoveryCodes();
+    await pool.query('DELETE FROM totp_recovery_codes WHERE user_id = $1', [user.id]);
+    for (const code of codes) {
+      await pool.query('INSERT INTO totp_recovery_codes (user_id, code_hash) VALUES ($1, $2)',
+                       [user.id, await bcrypt.hash(code, 10)]);
+    }
+
+    setImmediate(() => audit.log({
+      actorId: user.id, actorEmail: user.email,
+      action: 'user.2fa_enrolled', entityType: 'users', entityId: user.id,
+      description: `${user.email} set up an authenticator on the staff password login`,
+      ip: req.ip,
+    }).catch(() => {}));
+
+    const fullToken = signToken(user);
+    res.cookie('svc_token', fullToken, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
+    res.json({
+      token: fullToken, recoveryCodes: codes,
+      user: { id: user.id, email: user.email, role: user.role,
+              firstName: user.first_name, lastName: user.last_name, investorId: user.investor_id },
+      redirect: '/admin/index.html',
+    });
+  } catch (err) {
+    console.error('/2fa/enrol-complete error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
 });
 
 /* ─── POST /api/auth/2fa/recover ─── */

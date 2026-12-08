@@ -529,8 +529,9 @@ DO $$ BEGIN
   BEGIN ALTER TABLE employees ADD COLUMN pin_set BOOLEAN DEFAULT false; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN login_attempts INT DEFAULT 0; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN login_locked_until TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
-  -- TOTP 2FA columns. Google Authenticator on the staff PIN login: /auth/staff-token
-  -- refuses to issue a staff JWT on the PIN alone once totp_enabled is true.
+  -- TOTP 2FA columns. The staff login IS Google Authenticator: /auth/staff-token
+  -- takes a code, not a PIN, and issues no session to an account where
+  -- totp_enabled is false — such an account can only enrol.
   BEGIN ALTER TABLE employees ADD COLUMN totp_secret TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN totp_enabled BOOLEAN DEFAULT false; EXCEPTION WHEN duplicate_column THEN NULL; END;
   -- The last 30-second counter this secret spent, so a code cannot be replayed for
@@ -4116,9 +4117,9 @@ async function autoSetup() {
            The id_number half of that test repairs the accounts an earlier
            version of this step created. It wrote pin_hash directly and set
            pin_set true, which reads as "already chosen" but was not: it left
-           id_number NULL, and with pin_set true /staff-token never issues the
-           setup token that /set-pin demands, so the owner could not replace a
-           PIN that had been printed to a build log. A chosen PIN always
+           id_number NULL, and with pin_set true the temp-PIN branch never
+           runs, so the owner could not replace a PIN that had been printed to
+           a build log. A chosen PIN always
            arrives on a row that was seeded with an id_number, so the two
            cases are distinguishable and only the broken one is reset. */
         const keepPin = !!(existing && existing.pin_set && existing.id_number);
@@ -4128,15 +4129,23 @@ async function autoSetup() {
 
         /* The credential goes in as a TEMPORARY one, down the same path the
            platform onboards every other employee: pin_set false, and
-           /staff-token validates the submission against the last four digits
-           of id_number, then issues a 15-minute token that only /set-pin
-           accepts and forces a six-digit PIN of the person's own choosing.
+           /staff-enrol/begin validates the submission against the last four
+           digits of id_number, then issues a 15-minute token that only
+           /staff-enrol/complete accepts — which attaches a Google
+           Authenticator and, on the way through, takes a six-digit PIN of the
+           person's own choosing.
+
+           (That used to be /staff-token and /set-pin, back when a PIN was how
+           staff signed in. The staff login is an authenticator code now and
+           the PIN is only a setup-and-recovery credential, so the route names
+           moved. What this seed depends on did not.)
 
            Writing pin_hash directly instead looks simpler and is a trap. It
-           makes pin_set true, /staff-token then takes the returning-user
-           branch, no setup token is ever issued, and /set-pin — the only
-           endpoint that writes a PIN — has no other caller. The account is
-           then stuck for good on a credential printed to the build log. */
+           makes pin_set true, the temp-PIN branch is never taken, no setup
+           token is ever issued, and /staff-enrol/complete — the only endpoint
+           that writes a PIN — has no other caller. The account is then stuck
+           for good on a credential printed to the build log, and with no
+           authenticator either, which now means it cannot sign in at all. */
         let temp = null;
         if (!keepPin) {
           const supplied = String(process.env.STAGING_DIRECTOR_PIN || '').trim();
@@ -4327,17 +4336,20 @@ async function autoSetup() {
          This step used to write id_number = '0000000009001' on every boot, on
          every environment including production.
 
-         /staff-token's first-login branch validates a submitted PIN against
-         the LAST FOUR DIGITS of id_number when pin_set is false. So that value
+         The first-login branch validates a submitted PIN against the LAST FOUR
+         DIGITS of id_number when pin_set is false — in /staff-enrol/begin now,
+         and in /staff-token before the login became an authenticator code, but
+         against the same four digits either way. So that value
          published the COO's PIN — 9001 — to anyone who could read this
          repository, for an account seeded at level 'executive', which
          empToJwtRole maps to 'director' and elevateRoleByApps grants all
          fourteen apps. Full admin console.
 
          There is no admin path to reset a staff PIN: ALWAYS_PROTECTED_COLS
-         blocks pin_hash and pin_set through the table API, and /set-pin only
-         accepts the 15-minute token that /staff-token issues on a successful
-         first login. Clearing id_number therefore locks the account rather
+         blocks pin_hash and pin_set through the table API, and
+         /staff-enrol/complete only accepts the 15-minute token that
+         /staff-enrol/begin issues on a correct PIN, for an account that has no
+         authenticator yet. Clearing id_number therefore locks the account rather
          than securing it, so the fix has to replace the credential, not remove
          it — the same temp-PIN path step 2f uses for the staging director, and
          the same path every other employee is onboarded down.
@@ -4345,8 +4357,8 @@ async function autoSetup() {
          Three rules, in order of how much they matter:
 
            1. A chosen PIN is never touched. pin_set true means somebody has
-              been through /set-pin and the published default was never their
-              way in.
+              been through enrolment and chosen their own, so the published
+              default was never their way in.
            2. A real id_number is never overwritten. It is PII on a
               FICA-relevant column, and overwriting it is precisely how the
               placeholder came to sit on a live row.
@@ -6591,6 +6603,64 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("70. Retire the opt-in 2FA notice, which step 69 overtook", async () => {
+      /* Step 68 asked staff to please turn two-factor on and said enrolment was
+         theirs to do. One deploy later it is compulsory and the PIN no longer
+         signs anybody in, so that notice now tells people something false about
+         how to get into the console. Switched off rather than rewritten: its
+         replacement says all of it and more, and two notices on one subject is
+         how somebody ends up following the older one.
+
+         Guarded on the original wording, so a notice somebody has already
+         edited is left exactly as they left it. */
+      const { rowCount } = await pool.query(
+        `UPDATE feature_announcements
+            SET active = false
+          WHERE id = 'staff-2fa-pin-login-2026-12'
+            AND active
+            AND POSITION('please turn it on' IN COALESCE(title, '')) > 0`);
+      if (rowCount) console.log('✅ Retired the opt-in 2FA notice — step 69 replaces it.');
+    });
+
+    await step("69. Announce that the authenticator code has replaced the staff PIN", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-mobile-screen-button', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['staff-login-authenticator-only-2026-12',
+         'Your PIN no longer signs you in — the six digits are now your Google Authenticator code',
+         'The staff login asks for the same six digits it always did, but they now come '
+         + 'from Google Authenticator instead of from memory. THE PIN WILL NOT SIGN YOU IN, '
+         + 'on any account, from the moment this deploys.\u000A\u000A'
+         + 'FIRST TIME: enter your email, and if you have not set up an authenticator yet you '
+         + 'will be asked for your existing PIN ONCE. That gets you a QR code, not a session — '
+         + 'scan it, type the code it shows, and you are in. Nobody was enrolled when this '
+         + 'shipped, so this is how everyone gets across; it takes about a minute and the PIN '
+         + 'stops working for setup the moment you finish.\u000A\u000A'
+         + 'SAVE THE EIGHT RECOVERY CODES. They are shown exactly once. With your recovery PIN '
+         + 'they are the only way in if you lose your phone — each works once, and we ask for '
+         + 'both so that a lost phone does not leave a single secret standing between anyone '
+         + 'and the console.\u000A\u000A'
+         + 'YOUR PIN IS NOW A RECOVERY PIN. Keep it. It is asked for when you set up an '
+         + 'authenticator and when you use a recovery code, and nowhere else.\u000A\u000A'
+         + 'CHANGING PHONES: there is no longer a way to switch two-factor off, because an '
+         + 'account with no authenticator cannot be signed into at all. Use “Move to a new '
+         + 'phone”, which asks for a code from the old one and the new one and swaps them in '
+         + 'one step, so there is never a moment you cannot get in.\u000A\u000A'
+         + 'THE PASSWORD LOGIN IS COVERED TOO. An admin or director signing in at /login.html '
+         + 'with an email and password is now asked to set up an authenticator before being let '
+         + 'through — otherwise the second door would have made all of this optional. Clients '
+         + 'are unaffected: two-factor stays theirs to choose.',
+         'The staff sign-in is unchanged at /team/login.html — the code just comes from your '
+         + 'phone now. “I don’t have my phone” on that screen is the recovery route. To change '
+         + 'devices: Settings → Account Security → Move to a new phone. To see who has enrolled, '
+         + 'Settings → Staff & Roles → the “2FA · PIN login” column. If somebody has lost both '
+         + 'their phone and their recovery codes, an admin clears their authenticator from that '
+         + 'same column and they set it up again at the sign-in screen.']);
+      if (rowCount) console.log('✅ Announced the authenticator-only staff login.');
     });
 
     await step("68. Announce Google Authenticator on the staff PIN login", async () => {

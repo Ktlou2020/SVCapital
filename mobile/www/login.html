@@ -929,6 +929,20 @@
         show2FAStep();
         return;
       }
+      /* STAFF ENROLMENT IS NOT DONE IN THE APP.
+         An admin or director without an authenticator gets requiresEnrolment
+         and no token. The web login carries the QR screen for that; this page
+         is the client portal and does not. Without this branch the response
+         looked like a success and the page stored `undefined` as the token —
+         a signed-in-looking app with no session behind it. Say so instead.
+         Signing in here works normally once the authenticator is set up. */
+      if (data.requiresEnrolment) {
+        btn.disabled = false; btn.classList.remove('loading');
+        btnText.innerHTML = '<i class="fa-solid fa-arrow-right-to-bracket" style="margin-right:8px"></i>Sign In';
+        showError('Staff accounts need two-factor authentication set up before signing in. '
+                + 'Please do that once in a web browser at platform.svcapital.co.za, then sign in here.');
+        return;
+      }
 
       /* Store token */
       localStorage.setItem('svc_token', data.token);

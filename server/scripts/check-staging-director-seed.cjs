@@ -129,10 +129,14 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
       }
 
       /* THE credential has to be rotatable, and only one state allows that.
-         /set-pin is the sole writer of a staff PIN and it demands a
-         'pin-setup' token; /staff-token mints that token on exactly one
-         branch — the one it takes when pin_set is false. Seed pin_set true
-         and the account is stuck for good on whatever the build log printed. */
+         This used to read: /set-pin is the sole writer of a staff PIN and
+         /staff-token mints its token when pin_set is false. The staff login is
+         Google Authenticator now, so the route names have moved — but the seed
+         still depends on exactly the same fact. pin_set false means the last
+         four digits of id_number open /staff-enrol/begin, which is the one-time
+         way an unenrolled account gets in; the PIN is then chosen on the way
+         through. Seed pin_set true and the account is stuck for good on
+         whatever the build log printed, with no authenticator either. */
       ok('pin_set is false, which is what makes the PIN replaceable',
          row && row.pin_set === false, row && String(row.pin_set));
       ok('and no hash is stored, so nothing but the temp PIN can open it',
@@ -156,12 +160,18 @@ const dropSeed = () => pool.query('DELETE FROM employees WHERE email = $1', [SEE
       /* Asserted against the shipped routes, because the seed's whole PIN
          design rests on these two facts about them. */
       const auth = fs.readFileSync(path.join(ROOT, 'server', 'routes', 'auth.js'), 'utf8');
-      ok('a setup token is issued only when pin_set is false',
-         /if \(!emp\.pin_set\) \{[\s\S]{0,400}?type: 'pin-setup'/.test(auth),
+      ok('the temp PIN is what an unenrolled account is checked against',
+         /if \(!emp\.pin_set\) \{[\s\S]{0,300}?id_number[\s\S]{0,120}?slice\(-4\)/.test(auth),
          'if this changes, seeding pin_set false is no longer what enables rotation');
-      ok('and /set-pin is what writes the PIN, gated on that token',
-         /router\.post\('\/set-pin'[\s\S]{0,1800}?payload\.type !== 'pin-setup'[\s\S]{0,900}?SET pin_hash/.test(auth),
+      ok('and only an account with no authenticator may use it',
+         /router\.post\('\/staff-enrol\/begin'[\s\S]{0,1200}?if \(emp\.totp_enabled\)[\s\S]{0,400}?pinMatches/.test(auth),
+         'the temp PIN must stop working the moment the director enrols');
+      ok('and enrolment is what writes the PIN, gated on its own token',
+         /router\.post\('\/staff-enrol\/complete'[\s\S]{0,1200}?payload\.purpose !== 'staff_enrol'[\s\S]{0,1600}?SET pin_hash/.test(auth),
          'no other endpoint writes pin_hash, so no other route can rotate it');
+      ok('and nothing else writes pin_hash at all',
+         (auth.match(/SET pin_hash/g) || []).length === 1,
+         'a second writer is a second way to rotate the seeded credential');
     }
 
     console.log('\nit does not reset a PIN the person has already chosen');

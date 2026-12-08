@@ -2452,7 +2452,13 @@
                 <!-- Step 0: action buttons -->
                 <div id="tfa-step-0">
                   <button id="tfa-enable-btn" class="btn btn--primary btn--sm" onclick="tfaStartSetup()" style="display:none;width:100%;margin-bottom:8px"><i class="fa-solid fa-qrcode"></i> Set Up Authenticator</button>
+                  <!-- Changing phones, not switching off. Two-factor is required on
+                       staff accounts now, so "disable" would not be a setting — it
+                       would be a lockout, since the code is the only way in. The old
+                       Disable button is gone and the server refuses the call. -->
+                  <button id="tfa-replace-btn" class="btn btn--secondary btn--sm" onclick="tfaStartReplace()" style="display:none;width:100%;margin-bottom:8px"><i class="fa-solid fa-mobile-screen-button"></i> Move to a new phone</button>
                   <button id="tfa-disable-btn" class="btn btn--danger btn--sm" onclick="tfaShowDisable()" style="display:none;width:100%"><i class="fa-solid fa-shield-xmark"></i> Disable 2FA</button>
+                  <div id="tfa-required-note" style="display:none;font-size:0.72rem;color:var(--text-dim);line-height:1.5"><i class="fa-solid fa-lock" style="margin-right:4px"></i> Required on staff accounts — it cannot be switched off.</div>
                 </div>
                 <!-- Step 1: QR + verify -->
                 <div id="tfa-step-1" style="display:none">
@@ -2462,10 +2468,15 @@
                   </div>
                   <div style="font-size:0.7rem;color:var(--text-dim);margin-bottom:6px;text-align:center">Or enter manually:</div>
                   <div id="tfa-manual-key" style="font-family:monospace;font-size:0.72rem;background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:6px;padding:6px 10px;text-align:center;word-break:break-all;margin-bottom:12px;color:#eda5ff"></div>
-                  <input type="text" id="tfa-code-input" inputmode="numeric" maxlength="7" placeholder="000 000" style="width:100%;text-align:center;font-size:1.3rem;font-weight:700;letter-spacing:0.2em;padding:10px;border:2px solid var(--border);border-radius:8px;background:var(--input-bg,rgba(255,255,255,.05));color:var(--text);outline:none;margin-bottom:10px" oninput="this.value=this.value.replace(/[^0-9 ]/g,'')" onkeydown="if(event.key==='Enter')tfaVerifyEnable()">
+                  <div id="tfa-current-wrap" style="display:none;margin-bottom:10px">
+                    <div style="font-size:0.72rem;color:var(--text-dim);margin-bottom:4px">Code from your <strong>current</strong> authenticator</div>
+                    <input type="text" id="tfa-current-code" inputmode="numeric" maxlength="7" placeholder="000 000" style="width:100%;text-align:center;font-size:1.1rem;font-weight:700;letter-spacing:0.2em;padding:9px;border:2px solid var(--border);border-radius:8px;background:var(--input-bg,rgba(255,255,255,.05));color:var(--text);outline:none" oninput="this.value=this.value.replace(/[^0-9 ]/g,'')">
+                  </div>
+                  <div id="tfa-new-code-label" style="display:none;font-size:0.72rem;color:var(--text-dim);margin-bottom:4px">Code from the <strong>new</strong> one</div>
+                  <input type="text" id="tfa-code-input" inputmode="numeric" maxlength="7" placeholder="000 000" style="width:100%;text-align:center;font-size:1.3rem;font-weight:700;letter-spacing:0.2em;padding:10px;border:2px solid var(--border);border-radius:8px;background:var(--input-bg,rgba(255,255,255,.05));color:var(--text);outline:none;margin-bottom:10px" oninput="this.value=this.value.replace(/[^0-9 ]/g,'')" onkeydown="if(event.key==='Enter')tfaConfirmStep1()">
                   <div style="display:flex;gap:8px">
                     <button class="btn btn--secondary btn--sm" onclick="tfaCancelSetup()" style="flex:1">Cancel</button>
-                    <button class="btn btn--primary btn--sm" onclick="tfaVerifyEnable()" style="flex:2"><i class="fa-solid fa-check"></i> Verify &amp; Enable</button>
+                    <button id="tfa-confirm-btn" class="btn btn--primary btn--sm" onclick="tfaConfirmStep1()" style="flex:2"><i class="fa-solid fa-check"></i> Verify &amp; Enable</button>
                   </div>
                 </div>
                 <!-- Step 2: recovery codes -->
@@ -5688,7 +5699,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.3/jspdf.plugin.autotable.min.js"></script>
 <script src="../js/api.js?v=33"></script>
 <script src="../js/investor-documents.js?v=9"></script>
-<script src="js/admin.js?v=252"></script>
+<script src="js/admin.js?v=253"></script>
 <!-- sv-intelligence.js hidden -->
 </body>
 </html>

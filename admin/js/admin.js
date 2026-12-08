@@ -13448,35 +13448,123 @@ async function tfa_loadStatus() {
       badge.style.background = enabled ? 'rgba(34,197,94,.15)' : 'rgba(239,68,68,.12)';
       badge.style.color = enabled ? '#22c55e' : '#ef4444';
     }
-    if (enableBtn) enableBtn.style.display = enabled ? 'none' : '';
-    if (disableBtn) disableBtn.style.display = enabled ? '' : 'none';
+    /* With two-factor required on staff accounts there is nothing to switch
+       off: an account with no authenticator cannot be signed into, so the
+       only sensible action on an enrolled account is changing phones. The
+       Disable button is therefore never shown to staff, and the server
+       refuses the call as well — a hidden button is not a control. */
+    const replaceBtn = document.getElementById('tfa-replace-btn');
+    const note = document.getElementById('tfa-required-note');
+    const staff = !!_staffSession();
+    const mandatory = staff || ['admin', 'director'].includes(Auth?.getUser?.()?.role);
+    /* There is no in-console enrolment for staff any more: setting up an
+       authenticator happens at the sign-in screen, because that is the only
+       moment a staff member can be without one. Offering a Set Up button here
+       would point at an endpoint that no longer exists, so for a staff session
+       it stays hidden and the note explains where setup lives. */
+    const canEnrolHere = !staff;
+    if (enableBtn) enableBtn.style.display = (!enabled && canEnrolHere) ? '' : 'none';
+    if (replaceBtn) replaceBtn.style.display = (enabled && mandatory) ? '' : 'none';
+    if (disableBtn) disableBtn.style.display = (enabled && !mandatory) ? '' : 'none';
+    if (note) {
+      note.style.display = (mandatory || (!enabled && staff)) ? '' : 'none';
+      note.innerHTML = (!enabled && staff)
+        ? '<i class="fa-solid fa-circle-info" style="margin-right:4px"></i> Set up at the staff sign-in screen — sign out and in again to do it.'
+        : '<i class="fa-solid fa-lock" style="margin-right:4px"></i> Required on staff accounts — it cannot be switched off.';
+    }
+    _tfaMode = 'enable';
     tfaCancelSetup();
     tfaCancelDisable();
   } catch (e) { console.error('[tfa_loadStatus]', e); }
 }
 
+/* Which of the two things step 1 is doing: a first enrolment, or swapping the
+   secret for a new phone. They share the QR screen and differ in what they
+   submit, so one flag beats two near-identical screens. */
+let _tfaMode = 'enable';
+
+async function tfaStartReplace() {
+  _tfaMode = 'replace';
+  try {
+    const res = await fetch(`${_tfaBase()}/setup`, { method: 'POST', credentials: 'include' });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Could not start');
+    _tfa2FASecret = d.secret;
+    _tfaRenderQr(d.uri, d.secret);
+    document.getElementById('tfa-current-wrap').style.display = '';
+    document.getElementById('tfa-new-code-label').style.display = '';
+    const btn = document.getElementById('tfa-confirm-btn');
+    if (btn) btn.innerHTML = '<i class="fa-solid fa-check"></i> Switch to this phone';
+    document.getElementById('tfa-current-code').value = '';
+    setTimeout(() => document.getElementById('tfa-current-code')?.focus(), 100);
+  } catch (e) { Toast.error('Could not start: ' + e.message); }
+}
+
+function _tfaRenderQr(uri, secret) {
+  const container = document.getElementById('tfa-qr-container');
+  if (container) {
+    container.innerHTML = '';
+    if (typeof QRCode !== 'undefined') {
+      new QRCode(container, { text: uri, width: 164, height: 164, correctLevel: QRCode.CorrectLevel.M });
+    } else {
+      container.innerHTML = '<div style="font-size:0.72rem;color:#7a92a8;padding:10px">QR library not loaded — use the key below</div>';
+    }
+  }
+  const keyEl = document.getElementById('tfa-manual-key');
+  if (keyEl) keyEl.textContent = secret.match(/.{1,4}/g).join(' ');
+  document.getElementById('tfa-step-0').style.display = 'none';
+  document.getElementById('tfa-step-1').style.display = '';
+  document.getElementById('tfa-step-2').style.display = 'none';
+  document.getElementById('tfa-code-input').value = '';
+}
+
+/* One button, two jobs — whichever step 1 was opened for. */
+function tfaConfirmStep1() {
+  return _tfaMode === 'replace' ? tfaConfirmReplace() : tfaVerifyEnable();
+}
+
+async function tfaConfirmReplace() {
+  const current = (document.getElementById('tfa-current-code')?.value || '').replace(/\s/g, '');
+  const code    = (document.getElementById('tfa-code-input')?.value || '').replace(/\s/g, '');
+  if (current.length !== 6) { Toast.error('Enter the code from your current authenticator'); return; }
+  if (code.length !== 6) { Toast.error('Enter the code from the new authenticator'); return; }
+  if (!_tfa2FASecret) { Toast.error('Setup expired — please start again'); tfaCancelSetup(); return; }
+  try {
+    const res = await fetch(`${_tfaBase()}/replace`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentCode: current, secret: _tfa2FASecret, code }),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Failed');
+    /* New phone, new recovery codes: the old ones were issued beside a secret
+       that no longer opens anything. */
+    _tfaShowCodes(d.recoveryCodes || []);
+    Toast.success('Moved to the new phone');
+  } catch (e) { Toast.error(e.message || 'Could not switch'); }
+}
+
+function _tfaShowCodes(codes) {
+  const el = document.getElementById('tfa-recovery-codes');
+  if (el) el.innerHTML = codes.map(c => `<div style="padding:3px 6px;background:rgba(0,0,0,.25);border-radius:4px;text-align:center">${c}</div>`).join('');
+  document.getElementById('tfa-step-1').style.display = 'none';
+  document.getElementById('tfa-step-2').style.display = '';
+}
+
 async function tfaStartSetup() {
+  _tfaMode = 'enable';
+  const cw = document.getElementById('tfa-current-wrap');
+  const nl = document.getElementById('tfa-new-code-label');
+  if (cw) cw.style.display = 'none';
+  if (nl) nl.style.display = 'none';
+  const btn = document.getElementById('tfa-confirm-btn');
+  if (btn) btn.innerHTML = '<i class="fa-solid fa-check"></i> Verify &amp; Enable';
   try {
     const res = await fetch(`${_tfaBase()}/setup`, { method: 'POST', credentials: 'include' });
     if (!res.ok) throw new Error((await res.json()).error || 'Setup failed');
     const { secret, uri } = await res.json();
     _tfa2FASecret = secret;
-    // render QR
-    const container = document.getElementById('tfa-qr-container');
-    if (container) {
-      container.innerHTML = '';
-      if (typeof QRCode !== 'undefined') {
-        new QRCode(container, { text: uri, width: 164, height: 164, correctLevel: QRCode.CorrectLevel.M });
-      } else {
-        container.innerHTML = '<div style="font-size:0.72rem;color:#7a92a8;padding:10px">QR library not loaded — use the key below</div>';
-      }
-    }
-    const keyEl = document.getElementById('tfa-manual-key');
-    if (keyEl) keyEl.textContent = secret.match(/.{1,4}/g).join(' ');
-    document.getElementById('tfa-step-0').style.display = 'none';
-    document.getElementById('tfa-step-1').style.display = '';
-    document.getElementById('tfa-step-2').style.display = 'none';
-    document.getElementById('tfa-code-input').value = '';
+    _tfaRenderQr(uri, secret);
     setTimeout(() => document.getElementById('tfa-code-input')?.focus(), 100);
   } catch (e) { Toast.error('Failed to start setup: ' + e.message); }
 }

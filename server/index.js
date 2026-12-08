@@ -223,6 +223,15 @@ app.use(['/api/tables'], (req, res, next) => {
 app.use('/api/auth/', authLimiter);
 app.use('/api/auth/staff-token', staffPinLimiter);
 app.use('/api/auth/staff-lookup', staffPinLimiter);
+/* THE SECRET-ACCEPTING ENDPOINT MOVED, SO THE LIMITER HAS TO MOVE WITH IT.
+   /staff-token used to be where a PIN was submitted; it now takes an
+   authenticator code, and the PIN is submitted to /staff-enrol/begin and
+   /staff-2fa/recover instead. Each account has its own lockout after three
+   wrong guesses, which is the real control, but leaving these two off the
+   per-device limiter would have handed anyone a fresh 8 attempts per account
+   to walk through a staff list with. */
+app.use('/api/auth/staff-enrol', staffPinLimiter);
+app.use('/api/auth/staff-2fa/recover', staffPinLimiter);
 
 /* Prevent caching of all API responses */
 app.use('/api/', (_req, res, next) => {

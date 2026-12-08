@@ -538,6 +538,7 @@
     });
   </script>
   <script src="/js/analytics.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
 <div class="login-layout">
@@ -655,6 +656,37 @@
         </div>
         <div id="twoFAError" style="display:none;color:#ef4444;font-size:0.82rem;margin-bottom:10px;text-align:center"></div>
         <button type="button" id="verify2FABtn" onclick="verify2FA()" style="width:100%;padding:13px;background:linear-gradient(135deg,#FF9B0C,#FF5229);color:#fff;border:none;border-radius:10px;font-size:0.95rem;font-weight:700;cursor:pointer;margin-bottom:10px">Verify Code</button>
+        <button type="button" onclick="back2FAStep()" style="width:100%;padding:10px;background:transparent;color:#6b7280;border:1px solid #e5e7eb;border-radius:10px;font-size:0.85rem;cursor:pointer">← Back to Sign In</button>
+      </div>
+
+      <!-- Mandatory enrolment for staff roles. An admin or director whose
+           account has no authenticator is sent here instead of into the
+           console: the password proved who they are, and that is all it does
+           now. Investors never see this — their 2FA stays optional. -->
+      <div id="enrolStep" style="display:none">
+        <div style="text-align:center;margin-bottom:16px">
+          <i class="fa-solid fa-shield-halved" style="font-size:2rem;color:#FF9B0C;margin-bottom:10px;display:block"></i>
+          <div style="font-size:1rem;font-weight:700;color:#303030">Set up two-factor authentication</div>
+          <div style="font-size:0.82rem;color:#6b7280;margin-top:6px;line-height:1.5">
+            This is required on staff accounts. Scan the code with Google
+            Authenticator, then enter the 6 digits it shows.
+          </div>
+        </div>
+        <div id="enrolQrBox" style="display:flex;justify-content:center;padding:12px;background:#fff;border-radius:10px;margin-bottom:10px;min-height:150px;align-items:center"></div>
+        <div style="text-align:center;margin-bottom:14px">
+          <div style="font-size:0.72rem;color:#6b7280;margin-bottom:3px">Can't scan? Type this key in instead:</div>
+          <code id="enrolSecretText" style="font-size:0.78rem;color:#303030;letter-spacing:0.06em;word-break:break-all"></code>
+        </div>
+        <div style="margin-bottom:12px">
+          <input type="text" id="enrolCodeInput" inputmode="numeric" pattern="[0-9]{6}" maxlength="12" placeholder="000 000" style="width:100%;text-align:center;font-size:1.6rem;font-weight:700;letter-spacing:0.25em;padding:14px;border:2px solid #e5e7eb;border-radius:10px;outline:none;transition:border-color 0.2s" onfocus="this.style.borderColor='#FF9B0C'" onblur="this.style.borderColor='#e5e7eb'" onkeydown="if(event.key==='Enter')completeEnrolment()" />
+        </div>
+        <div id="enrolError" style="display:none;color:#ef4444;font-size:0.82rem;margin-bottom:10px;text-align:center"></div>
+        <div id="enrolCodesBox" style="display:none;margin-bottom:12px">
+          <div style="font-size:0.82rem;font-weight:700;color:#303030;margin-bottom:6px">Save these recovery codes</div>
+          <div style="font-size:0.74rem;color:#6b7280;margin-bottom:8px;line-height:1.5">Shown once. Each works one time, if you lose your phone.</div>
+          <div id="enrolCodesList" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-family:ui-monospace,Menlo,monospace;font-size:0.82rem;color:#303030"></div>
+        </div>
+        <button type="button" id="enrolBtn" onclick="completeEnrolment()" style="width:100%;padding:13px;background:linear-gradient(135deg,#FF9B0C,#FF5229);color:#fff;border:none;border-radius:10px;font-size:0.95rem;font-weight:700;cursor:pointer;margin-bottom:10px">Finish setup</button>
         <button type="button" onclick="back2FAStep()" style="width:100%;padding:10px;background:transparent;color:#6b7280;border:1px solid #e5e7eb;border-radius:10px;font-size:0.85rem;cursor:pointer">← Back to Sign In</button>
       </div>
 
@@ -932,6 +964,16 @@ if (window.Capacitor) {
         show2FAStep();
         return;
       }
+      /* A staff account with no authenticator gets no session, only a way to
+         set one up. The server decides this, not the page. */
+      if (data.requiresEnrolment) {
+        _enrolToken  = data.enrolToken;
+        _enrolSecret = data.secret;
+        btn.disabled = false; btn.classList.remove('loading');
+        btnText.innerHTML = '<i class="fa-solid fa-arrow-right-to-bracket" style="margin-right:8px"></i>Sign In';
+        showEnrolStep(data.uri);
+        return;
+      }
 
       /* Store token */
       localStorage.setItem('svc_token', data.token);
@@ -953,6 +995,57 @@ if (window.Capacitor) {
       btn.disabled = false; btn.classList.remove('loading');
       btnText.innerHTML = '<i class="fa-solid fa-arrow-right-to-bracket" style="margin-right:8px"></i>Sign In';
       showError(err.message || 'Login failed. Please try again.');
+    }
+  }
+
+  let _enrolToken = null, _enrolSecret = null;
+
+  function showEnrolStep(uri) {
+    document.getElementById('loginForm').style.display = 'none';
+    document.getElementById('twoFAStep').style.display = 'none';
+    document.getElementById('enrolStep').style.display = 'block';
+    const box = document.getElementById('enrolQrBox');
+    box.innerHTML = '';
+    if (typeof QRCode !== 'undefined') {
+      new QRCode(box, { text: uri, width: 150, height: 150, correctLevel: QRCode.CorrectLevel.M });
+    } else {
+      box.innerHTML = '<div style="font-size:0.74rem;color:#6b7280;text-align:center;padding:10px">QR code could not be drawn — type the key below into your app.</div>';
+    }
+    document.getElementById('enrolSecretText').textContent = (_enrolSecret.match(/.{1,4}/g) || []).join(' ');
+    setTimeout(() => document.getElementById('enrolCodeInput')?.focus(), 100);
+  }
+
+  async function completeEnrolment() {
+    const code  = (document.getElementById('enrolCodeInput')?.value || '').replace(/\s/g, '');
+    const btn   = document.getElementById('enrolBtn');
+    const errEl = document.getElementById('enrolError');
+    const fail  = msg => { errEl.textContent = msg; errEl.style.display = 'block'; };
+    errEl.style.display = 'none';
+    if (!/^\d{6}$/.test(code)) return fail('Please enter the 6-digit code from your app.');
+    btn.disabled = true; btn.textContent = 'Finishing…';
+    try {
+      const res = await fetch((window.__SVC_API_BASE__ || '/api/') + 'auth/2fa/enrol-complete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
+        body: JSON.stringify({ enrolToken: _enrolToken, secret: _enrolSecret, token: code }),
+      });
+      const data = await res.json();
+      if (!res.ok) { btn.disabled = false; btn.textContent = 'Finish setup'; return fail(data.error || 'That code is not right.'); }
+
+      localStorage.setItem('svc_token', data.token);
+      localStorage.setItem('svc_user',  JSON.stringify(data.user));
+
+      /* The codes are shown once, so the redirect waits on the person saying
+         they have them rather than on a timer. */
+      document.getElementById('enrolCodesList').innerHTML =
+        (data.recoveryCodes || []).map(c => `<div style="padding:6px 8px;border:1px solid #e5e7eb;border-radius:6px;text-align:center">${c}</div>`).join('');
+      document.getElementById('enrolCodesBox').style.display = 'block';
+      document.getElementById('enrolCodeInput').style.display = 'none';
+      btn.disabled = false;
+      btn.textContent = 'I have saved them — continue';
+      btn.onclick = () => { window.location.href = data.redirect || '/admin/index.html'; };
+    } catch (err) {
+      btn.disabled = false; btn.textContent = 'Finish setup';
+      fail('Could not reach the server. Please try again.');
     }
   }
 
@@ -987,6 +1080,8 @@ if (window.Capacitor) {
   }
 
   function back2FAStep() {
+    const es = document.getElementById('enrolStep');
+    if (es) es.style.display = 'none';
     _pending2FAToken = null;
     document.getElementById('twoFAStep').style.display = 'none';
     document.getElementById('loginForm').style.display = 'block';
