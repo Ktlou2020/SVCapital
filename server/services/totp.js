@@ -33,22 +33,37 @@ function hotp(key, counter) {
 
 function generateSecret() { return b32Encode(crypto.randomBytes(20)); }
 
-function verify(secret, token) {
-  // TODO(security): Add replay protection — persist last_used_counter per secret in DB.
-  // Reject any code whose counter <= last_used_counter. Requires adding a totp_last_counter
-  // column to the investors/employees table. Until then, codes are valid for the full ~90s window.
+/* Returns the 30-second counter the code matched at, or null if it matched none.
+   `after` is the last counter this secret already spent: a code that matches at
+   or below it is a REPLAY and is refused even though the maths checks out, which
+   is what stops one code being reused for the rest of its ~90s window. Pass -1
+   (the default) to accept any window — correct only where no counter is kept,
+   such as proving possession during enrolment, where there is no session to
+   steal yet and the next call is the one that starts recording counters. */
+function verifyAt(secret, token, after = -1) {
   const key = b32Decode(secret);
   const t = Math.floor(Date.now() / 30000);
+  const actual = Buffer.from(String(token).trim().padStart(6, '0'));
   for (const w of [-1, 0, 1]) {
-    const expected = Buffer.from(String(hotp(key, t+w)).padStart(6, '0'));
-    const actual = Buffer.from(String(token).trim().padStart(6, '0'));
-    if (expected.length === actual.length && crypto.timingSafeEqual(expected, actual)) { return true; }
+    const counter = t + w;
+    const expected = Buffer.from(String(hotp(key, counter)).padStart(6, '0'));
+    if (expected.length === actual.length && crypto.timingSafeEqual(expected, actual)) {
+      /* Matched, so the code is genuine. Return it only if it is also unspent,
+         and return HERE rather than carrying on round the loop: a genuine code
+         matches exactly one counter, so the other windows cannot match anyway,
+         and falling through would hand a replay a second chance to pass. */
+      return counter > after ? counter : null;
+    }
   }
-  return false;
+  return null;
+}
+
+function verify(secret, token) {
+  return verifyAt(secret, token) !== null;
 }
 
 function otpauthUri(secret, email, issuer = 'SV Capital') {
   return `otpauth://totp/${encodeURIComponent(issuer + ':' + email)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&digits=6&period=30`;
 }
 
-module.exports = { generateSecret, verify, otpauthUri };
+module.exports = { generateSecret, verify, verifyAt, otpauthUri };

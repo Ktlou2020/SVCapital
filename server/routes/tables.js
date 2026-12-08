@@ -360,7 +360,14 @@ const EMPLOYEE_OWNED_COLS = {
 const STRIP_COLS = {
   investors: ['totp_secret', 'totp_temp_secret'],
   users: ['password_hash', 'staff_pin', 'totp_secret', 'totp_temp_secret'],
-  employees: ['pin_hash', 'id_number', 'login_attempts', 'login_locked_until'],
+  /* totp_secret is as good as the password: anybody holding it can generate
+     valid codes for that account forever, so it is stripped unconditionally,
+     from the employee themselves as much as from an admin — nothing outside the
+     server has any use for it. totp_enabled is deliberately NOT stripped; who
+     has a second factor is exactly what the console needs to report.
+     totp_last_counter goes too, having no use off the server. */
+  employees: ['pin_hash', 'id_number', 'login_attempts', 'login_locked_until',
+              'totp_secret', 'totp_last_counter'],
   /* Who moved the money is recorded on every transaction, and the reader
      here is SELECT *. A client asking for their own transactions would
      otherwise be handed the email address and the IP of the staff member

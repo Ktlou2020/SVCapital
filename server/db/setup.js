@@ -529,9 +529,13 @@ DO $$ BEGIN
   BEGIN ALTER TABLE employees ADD COLUMN pin_set BOOLEAN DEFAULT false; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN login_attempts INT DEFAULT 0; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN login_locked_until TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
-  -- TOTP 2FA columns (reserved for next phase)
+  -- TOTP 2FA columns. Google Authenticator on the staff PIN login: /auth/staff-token
+  -- refuses to issue a staff JWT on the PIN alone once totp_enabled is true.
   BEGIN ALTER TABLE employees ADD COLUMN totp_secret TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN totp_enabled BOOLEAN DEFAULT false; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  -- The last 30-second counter this secret spent, so a code cannot be replayed for
+  -- the rest of its ~90s validity window. Nullable: never enrolled spends nothing.
+  BEGIN ALTER TABLE employees ADD COLUMN totp_last_counter BIGINT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   -- Banking detail columns
   BEGIN ALTER TABLE employees ADD COLUMN bank_name TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE employees ADD COLUMN bank_account_type TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
@@ -2063,6 +2067,20 @@ CREATE TABLE IF NOT EXISTS totp_recovery_codes (
   created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS recovery_codes_user_idx ON totp_recovery_codes(user_id);
+
+/* Staff recovery codes live in their own table because totp_recovery_codes.user_id
+   is a UUID keyed to users(id), and an employee id is TEXT. A staff member who
+   loses their phone is the whole reason this exists: without it the only way back
+   into the console is another admin clearing their 2FA. */
+CREATE TABLE IF NOT EXISTS employee_recovery_codes (
+  id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  employee_id TEXT NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+  code_hash   TEXT NOT NULL,
+  used        BOOLEAN DEFAULT false,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS emp_recovery_codes_idx ON employee_recovery_codes(employee_id);
 
 CREATE TABLE IF NOT EXISTS user_login_events (
   id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -6573,6 +6591,39 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("68. Announce Google Authenticator on the staff PIN login", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-shield-halved', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['staff-2fa-pin-login-2026-12',
+         'Google Authenticator now protects the staff PIN login — please turn it on',
+         'The admin console has two doors and only one of them had a second factor. '
+         + 'The email-and-password login already asked for an authenticator code; the '
+         + 'STAFF PIN LOGIN, which is how nearly everyone actually signs in, asked for '
+         + 'nothing beyond six digits. It now asks for a code from Google Authenticator '
+         + '(or any authenticator app) once you have enrolled. Enrolment is yours to do '
+         + 'and takes a minute: scan the QR code, type the code it shows, and SAVE THE '
+         + 'EIGHT RECOVERY CODES somewhere that is not the phone — they are the only way '
+         + 'back in if you lose it, each works once, and they are shown exactly once. '
+         + 'Turning 2FA off asks for a current code, so a session somebody else has got '
+         + 'hold of cannot simply remove it. Two related fixes went in beside this: a '
+         + 'login that had passed the password but not yet the code was being accepted by '
+         + 'much of the API, and could be used to REPLACE somebody else’s '
+         + 'authenticator — it is now refused everywhere; and a used code can no longer '
+         + 'be replayed for the rest of its 90-second life. The Staff & Roles table now '
+         + 'reports the two doors in separate columns, because a single "2FA: On" there '
+         + 'described the password login and said nothing about the PIN login.',
+         'Settings → Account Security → Set Up Authenticator. The panel names which '
+         + 'login it is protecting, which is whichever one you signed in through. To see '
+         + 'who has it on, Settings → Staff & Roles → the "2FA · PIN login" column; '
+         + 'the Reset button there clears somebody’s 2FA when their phone AND their '
+         + 'recovery codes are both gone, and is recorded in the audit log. It will not '
+         + 'clear your own — use the panel in Account Security for that.']);
+      if (rowCount) console.log('✅ Announced staff 2FA on the PIN login.');
     });
 
     await step("67. Announce the notice fund's client-facing page", async () => {

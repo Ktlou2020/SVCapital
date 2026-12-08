@@ -1465,6 +1465,58 @@ router.post('/reset-2fa', async (req, res) => {
   }
 });
 
+/* ─── POST /api/admin/reset-staff-2fa ───────────────────────────────────────
+   Clears the authenticator on a STAFF account (employees), for the case where
+   the phone and all eight recovery codes are gone. It leaves that person on
+   their PIN alone, so it removes a protection and is audited as such.
+   ──────────────────────────────────────────────────────────────────────── */
+router.post('/reset-staff-2fa', async (req, res) => {
+  try {
+    const { employeeId } = req.body;
+    if (!employeeId) return res.status(400).json({ error: 'employeeId is required.' });
+
+    /* NOT ON YOURSELF. Turning your own 2FA off goes through
+       /auth/staff-2fa/disable, which demands a current code — that is what
+       stops somebody who has taken over a console session from simply removing
+       the second factor standing in their way. Allowing a self-reset here would
+       hand that back to them, since this route asks for no code at all. */
+    if (req.user.empId && String(req.user.empId) === String(employeeId)) {
+      return res.status(403).json({
+        error: 'Use Settings → Two-Factor Authentication to turn off your own 2FA. It asks for a current code.',
+      });
+    }
+
+    const { rows } = await pool.query(
+      'SELECT id, email, first_name, last_name, totp_enabled FROM employees WHERE id = $1',
+      [employeeId]
+    );
+    if (!rows[0]) return res.status(404).json({ error: 'Employee not found.' });
+    const emp = rows[0];
+    if (!emp.totp_enabled) {
+      return res.status(400).json({ error: '2FA is not enabled on this staff account.' });
+    }
+
+    const staffTotp = require('../services/staffTotp');
+    const r = await staffTotp.adminReset(pool, employeeId);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+
+    setImmediate(() => audit.log({
+      actorId:    req.user.id,
+      actorEmail: req.user.email,
+      action:     'employee.2fa_reset',
+      entityType: 'employees',
+      entityId:   employeeId,
+      description: `Admin cleared staff 2FA for ${emp.first_name} ${emp.last_name} (${emp.email}) — PIN login only until re-enrolled`,
+      ip:         req.ip,
+    }).catch(() => {}));
+
+    res.json({ success: true });
+  } catch (err) {
+    console.error('/admin/reset-staff-2fa error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
 /* ─── POST /api/admin/investments/allocate-pools ──────────────────────────
    Matches investments to pools by name (case-insensitive, trimmed).
    Updates pool_id (and pool_name to the canonical pool name) on any

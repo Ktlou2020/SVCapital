@@ -21,6 +21,7 @@ const FICA_CONSENT = require('../services/ficaConsent');
 const FOREIGN      = require('../services/foreignInvestor');
 const emailService = require('../services/email');
 const audit        = require('../services/audit');
+const staffTotp    = require('../services/staffTotp');
 
 /* Strip HTML tags from user-controlled text fields to prevent stored XSS */
 function stripHtml(str) {
@@ -969,7 +970,8 @@ router.post('/staff-token', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT id, first_name, last_name, email, role, level, department,
               status, avatar_initials, avatar_color, xp_points, app_access,
-              id_number, pin_hash, pin_set, login_attempts, login_locked_until
+              id_number, pin_hash, pin_set, login_attempts, login_locked_until,
+              totp_enabled
        FROM employees WHERE email = $1 AND status = 'active' LIMIT 1`,
       [email.toLowerCase().trim()]
     );
@@ -1035,12 +1037,151 @@ router.post('/staff-token', async (req, res) => {
       return res.json({ requiresPinSetup: true, setupToken });
     }
 
+    /* SECOND FACTOR. The PIN is correct, but once this person has an
+       authenticator enrolled the PIN alone stops being enough to reach the
+       console: they get a 5-minute pending token and nothing else, and
+       /staff-2fa/verify-login is the only thing that turns it into a session.
+       The pending token carries a `purpose`, which requireAuth refuses, so it
+       opens no other door while it waits. */
+    if (emp.totp_enabled) {
+      const pending2FAToken = jwt.sign(
+        { purpose: 'staff_2fa_pending', empId: emp.id },
+        JWT_SECRET,
+        { expiresIn: '5m' }
+      );
+      return res.json({ requires2FA: true, pending2FAToken });
+    }
+
     // Returning user — issue full JWT
     const { token, role } = await issueStaffJwt(emp, res);
     res.json({ token, role, email: emp.email });
   } catch (err) {
     console.error('Staff-token error:', err.message);
     res.status(500).json({ error: 'Could not verify PIN.' });
+  }
+});
+
+/* ─── Staff two-factor authentication ───────────────────────────────────────
+   Google Authenticator over the staff PIN login. These sit beside /2fa/*,
+   which serve the `users` table; these serve `employees`, which is the identity
+   the admin console's PIN login actually runs on.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Turns a pending token back into the employee it was issued for, or null. */
+function _staffPending(req) {
+  const { pending2FAToken } = req.body;
+  if (!pending2FAToken) return null;
+  let payload;
+  try { payload = jwt.verify(pending2FAToken, JWT_SECRET, { algorithms: ['HS256'] }); }
+  catch { return null; }
+  if (payload.purpose !== 'staff_2fa_pending' || !payload.empId) return null;
+  return payload.empId;
+}
+
+/* Loads the employee and issues the real staff session. Shared by the code path
+   and the recovery-code path so there is one place a staff JWT is born after
+   2FA, and the account's active status is re-checked at that moment rather than
+   trusted from when the pending token was minted five minutes earlier. */
+async function _finishStaffLogin(empId, res) {
+  const { rows } = await pool.query(
+    `SELECT id, first_name, last_name, email, role, level, department, status,
+            app_access
+       FROM employees WHERE id = $1 AND status = 'active' LIMIT 1`,
+    [empId]
+  );
+  if (!rows[0]) { res.status(404).json({ error: 'Employee not found.' }); return false; }
+  const { token, role } = await issueStaffJwt(rows[0], res);
+  res.json({ token, role, email: rows[0].email });
+  return true;
+}
+
+/* ─── POST /api/auth/staff-2fa/verify-login ─── */
+router.post('/staff-2fa/verify-login', twoFaLimiter, async (req, res) => {
+  try {
+    const empId = _staffPending(req);
+    if (!empId) return res.status(401).json({ error: 'Session expired. Please log in again.' });
+    const r = await staffTotp.verifyLoginCode(pool, empId, req.body.token);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+    await _finishStaffLogin(empId, res);
+  } catch (err) {
+    console.error('/staff-2fa/verify-login error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+/* ─── POST /api/auth/staff-2fa/recover ─── */
+router.post('/staff-2fa/recover', twoFaLimiter, async (req, res) => {
+  try {
+    const empId = _staffPending(req);
+    if (!empId) return res.status(401).json({ error: 'Session expired. Please log in again.' });
+    const r = await staffTotp.consumeRecoveryCode(pool, empId, req.body.recoveryCode);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+    await _finishStaffLogin(empId, res);
+  } catch (err) {
+    console.error('/staff-2fa/recover error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+/* The enrolment routes below act on the signed-in employee only — req.user.empId,
+   never an id from the body — so one member of staff cannot enrol, disable or
+   inspect another's second factor. Clearing somebody else's is a separate,
+   audited admin act. */
+const _empIdOf = req => req.user && req.user.empId;
+
+/* ─── GET /api/auth/staff-2fa/status ─── */
+router.get('/staff-2fa/status', requireAuth, async (req, res) => {
+  try {
+    const empId = _empIdOf(req);
+    if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
+    const r = await staffTotp.status(pool, empId);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+    res.json({ enabled: r.enabled, recoveryCodesLeft: r.recoveryCodesLeft });
+  } catch (err) {
+    console.error('/staff-2fa/status error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+/* ─── POST /api/auth/staff-2fa/setup ─── */
+router.post('/staff-2fa/setup', requireAuth, async (req, res) => {
+  try {
+    const empId = _empIdOf(req);
+    if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
+    const r = await staffTotp.beginEnrol(pool, empId);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+    res.json({ secret: r.secret, uri: r.uri });
+  } catch (err) {
+    console.error('/staff-2fa/setup error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+/* ─── POST /api/auth/staff-2fa/enable ─── */
+router.post('/staff-2fa/enable', requireAuth, async (req, res) => {
+  try {
+    const empId = _empIdOf(req);
+    if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
+    const r = await staffTotp.completeEnrol(pool, empId, req.body.secret, req.body.token);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+    res.json({ success: true, recoveryCodes: r.recoveryCodes }); // shown once, never again
+  } catch (err) {
+    console.error('/staff-2fa/enable error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
+  }
+});
+
+/* ─── POST /api/auth/staff-2fa/disable ─── */
+router.post('/staff-2fa/disable', requireAuth, async (req, res) => {
+  try {
+    const empId = _empIdOf(req);
+    if (!empId) return res.status(400).json({ error: 'Not a staff session.' });
+    const r = await staffTotp.disable(pool, empId, req.body.token);
+    if (!r.ok) return res.status(r.status).json({ error: r.error });
+    res.json({ success: true });
+  } catch (err) {
+    console.error('/staff-2fa/disable error:', err.message);
+    res.status(500).json({ error: 'Internal server error.' });
   }
 });
 
@@ -1123,6 +1264,14 @@ router.post('/2fa/enable', requireAuth, async (req, res) => {
   try {
     const { secret, token } = req.body;
     if (!secret || !token) return res.status(400).json({ error: 'secret and token are required.' });
+    /* Refuse to overwrite a secret that is already in use. Enrolling again would
+       replace the authenticator guarding this account with a different one, so
+       moving to a new phone goes through /2fa/disable, which demands a code from
+       the old one. */
+    const { rows: cur } = await pool.query('SELECT totp_enabled FROM users WHERE id = $1', [req.user.id]);
+    if (cur[0]?.totp_enabled) {
+      return res.status(400).json({ error: 'Two-factor authentication is already on. Turn it off first to move to a new phone.' });
+    }
     const { verify } = require('../services/totp');
     if (!verify(secret, token)) return res.status(400).json({ error: 'Invalid code — please try again.' });
     await pool.query('UPDATE users SET totp_secret = $1, totp_enabled = true WHERE id = $2', [secret, req.user.id]);

@@ -1,0 +1,184 @@
+'use strict';
+/* ─── Google Authenticator for the staff PIN login ──────────────────────────
+   The admin console is reached through /team/login.html, which trades a staff
+   email and 6-digit PIN for a staff JWT at /api/auth/staff-token. A PIN is one
+   factor and it is six digits, so this adds a second: a 30-second code from an
+   authenticator app, held against employees.totp_secret.
+
+   This is deliberately separate from the 2FA on the `users` table. That one
+   keys off users(id), a UUID, and an employee id is TEXT — the two identities
+   are not interchangeable, so a staff member's second factor and recovery
+   codes live on their own rows. A member of staff who logs in both ways
+   therefore enrols twice; that is the honest consequence of two account
+   tables, not an oversight.
+
+   Everything here takes `pool` as its first argument so the checks can drive it
+   against a scratch database.
+   ──────────────────────────────────────────────────────────────────────── */
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
+const { generateSecret, verifyAt, otpauthUri } = require('./totp');
+
+const RECOVERY_CODE_COUNT = 8;
+
+/* A refusal the route can turn straight into a response. Separate from a thrown
+   Error so an expected "wrong code" never looks like a server fault in the log. */
+const no = (status, error) => ({ ok: false, status, error });
+const yes = (extra = {}) => ({ ok: true, ...extra });
+
+function makeRecoveryCodes() {
+  const codes = [];
+  for (let i = 0; i < RECOVERY_CODE_COUNT; i++) {
+    const raw = crypto.randomBytes(5).toString('hex').toUpperCase();
+    codes.push(`${raw.slice(0, 5)}-${raw.slice(5)}`);
+  }
+  return codes;
+}
+
+async function replaceRecoveryCodes(pool, empId) {
+  const codes = makeRecoveryCodes();
+  await pool.query('DELETE FROM employee_recovery_codes WHERE employee_id = $1', [empId]);
+  for (const code of codes) {
+    await pool.query(
+      'INSERT INTO employee_recovery_codes (employee_id, code_hash) VALUES ($1, $2)',
+      [empId, await bcrypt.hash(code, 10)]
+    );
+  }
+  return codes;
+}
+
+async function status(pool, empId) {
+  const { rows } = await pool.query(
+    'SELECT totp_enabled FROM employees WHERE id = $1', [empId]
+  );
+  if (!rows[0]) return no(404, 'Employee not found.');
+  const { rows: codes } = await pool.query(
+    'SELECT COUNT(*)::int AS n FROM employee_recovery_codes WHERE employee_id = $1 AND used = false',
+    [empId]
+  );
+  return yes({ enabled: !!rows[0].totp_enabled, recoveryCodesLeft: codes[0].n });
+}
+
+/* Hands back a fresh secret and the otpauth:// URI the QR code is drawn from.
+   Saves NOTHING: an enrolment that is started and abandoned must leave the
+   account exactly as it was, or a half-finished setup would lock somebody out. */
+async function beginEnrol(pool, empId) {
+  const { rows } = await pool.query(
+    'SELECT email, totp_enabled FROM employees WHERE id = $1', [empId]
+  );
+  if (!rows[0]) return no(404, 'Employee not found.');
+  if (rows[0].totp_enabled) {
+    return no(400, 'Two-factor authentication is already on. Turn it off first to move to a new phone.');
+  }
+  const secret = generateSecret();
+  return yes({ secret, uri: otpauthUri(secret, rows[0].email) });
+}
+
+/* Saves the secret only once a code proves the phone actually holds it. The
+   counter that code matched is stored as spent, so the code just typed cannot
+   then be used to log in. */
+async function completeEnrol(pool, empId, secret, token) {
+  if (!secret || !token) return no(400, 'Secret and authenticator code are required.');
+  const { rows } = await pool.query(
+    'SELECT totp_enabled FROM employees WHERE id = $1', [empId]
+  );
+  if (!rows[0]) return no(404, 'Employee not found.');
+  if (rows[0].totp_enabled) {
+    return no(400, 'Two-factor authentication is already on. Turn it off first to move to a new phone.');
+  }
+  const counter = verifyAt(secret, token);
+  if (counter === null) return no(400, 'That code is not right. Check the 6 digits and try again.');
+  await pool.query(
+    `UPDATE employees SET totp_secret = $1, totp_enabled = true, totp_last_counter = $2
+      WHERE id = $3`,
+    [secret, counter, empId]
+  );
+  return yes({ recoveryCodes: await replaceRecoveryCodes(pool, empId) });
+}
+
+/* Switching 2FA off needs a current code, so a stolen console session cannot
+   quietly remove the thing protecting it. */
+async function disable(pool, empId, token) {
+  if (!token) return no(400, 'Authenticator code required.');
+  const { rows } = await pool.query(
+    'SELECT totp_secret, totp_enabled, totp_last_counter FROM employees WHERE id = $1', [empId]
+  );
+  if (!rows[0]) return no(404, 'Employee not found.');
+  if (!rows[0].totp_enabled) return no(400, 'Two-factor authentication is not on.');
+  const last = rows[0].totp_last_counter === null ? -1 : Number(rows[0].totp_last_counter);
+  if (verifyAt(rows[0].totp_secret, token, last) === null) {
+    return no(401, 'That code is not right.');
+  }
+  await pool.query(
+    `UPDATE employees SET totp_secret = NULL, totp_enabled = false, totp_last_counter = NULL
+      WHERE id = $1`, [empId]
+  );
+  await pool.query('DELETE FROM employee_recovery_codes WHERE employee_id = $1', [empId]);
+  return yes();
+}
+
+/* The login check. Spending the counter is the same statement that checks it:
+   the WHERE clause refuses a counter that is not strictly newer than the one on
+   the row, so two requests arriving with the same code in the same window
+   cannot both win — the second updates no rows and is refused. Reading the
+   counter and then writing it would leave exactly that gap open. */
+async function verifyLoginCode(pool, empId, token) {
+  if (!token) return no(400, 'Authenticator code required.');
+  const { rows } = await pool.query(
+    'SELECT totp_secret, totp_enabled, totp_last_counter FROM employees WHERE id = $1', [empId]
+  );
+  if (!rows[0] || !rows[0].totp_enabled || !rows[0].totp_secret) {
+    return no(400, 'Two-factor authentication is not set up for this account.');
+  }
+  const last = rows[0].totp_last_counter === null ? -1 : Number(rows[0].totp_last_counter);
+  const counter = verifyAt(rows[0].totp_secret, token, last);
+  if (counter === null) return no(401, 'That code is not right or has already been used.');
+  const spent = await pool.query(
+    `UPDATE employees SET totp_last_counter = $1
+      WHERE id = $2 AND (totp_last_counter IS NULL OR totp_last_counter < $1)`,
+    [counter, empId]
+  );
+  if (spent.rowCount !== 1) return no(401, 'That code has already been used.');
+  return yes();
+}
+
+/* The way back in when the phone is gone. Each code works once; marking it used
+   is again a conditional UPDATE so the same code cannot be spent twice. */
+async function consumeRecoveryCode(pool, empId, code) {
+  if (!code) return no(400, 'Recovery code required.');
+  const { rows } = await pool.query(
+    'SELECT id, code_hash FROM employee_recovery_codes WHERE employee_id = $1 AND used = false',
+    [empId]
+  );
+  const offered = String(code).trim().toUpperCase();
+  let matched = null;
+  for (const row of rows) {
+    if (await bcrypt.compare(offered, row.code_hash)) { matched = row.id; break; }
+  }
+  if (!matched) return no(401, 'That recovery code is not valid, or has already been used.');
+  const spent = await pool.query(
+    'UPDATE employee_recovery_codes SET used = true, used_at = NOW() WHERE id = $1 AND used = false',
+    [matched]
+  );
+  if (spent.rowCount !== 1) return no(401, 'That recovery code has already been used.');
+  return yes({ recoveryCodesLeft: rows.length - 1 });
+}
+
+/* An admin clearing somebody's 2FA — the last resort when the phone and the
+   recovery codes are both gone. It leaves the account on PIN only, so it is an
+   act that weakens security and the route that calls it audits it. */
+async function adminReset(pool, empId) {
+  const { rowCount } = await pool.query(
+    `UPDATE employees SET totp_secret = NULL, totp_enabled = false, totp_last_counter = NULL
+      WHERE id = $1`, [empId]
+  );
+  if (!rowCount) return no(404, 'Employee not found.');
+  await pool.query('DELETE FROM employee_recovery_codes WHERE employee_id = $1', [empId]);
+  return yes();
+}
+
+module.exports = {
+  status, beginEnrol, completeEnrol, disable,
+  verifyLoginCode, consumeRecoveryCode, adminReset,
+  makeRecoveryCodes, RECOVERY_CODE_COUNT,
+};

@@ -13411,10 +13411,35 @@ async function loadSettings() {
   }
 }
 
+/* Which table holds THIS session's second factor.
+   The console is reachable through two doors and they run on different identity
+   tables: /team/login.html is email + PIN against `employees`, /login.html is
+   email + password against `users`. A second factor is only any use on the door
+   you actually come through, so this reuses the same test that decides which
+   login page you are sent back to — the door you would return to is the door
+   whose authenticator you enrol here. */
+function _tfaBase() {
+  return _staffSession() ? '/api/auth/staff-2fa' : '/api/auth/2fa';
+}
+
 async function tfa_loadStatus() {
   try {
-    const res = await fetch('/api/auth/2fa/status', { credentials: 'include' });
-    const { enabled } = await res.json();
+    const res = await fetch(`${_tfaBase()}/status`, { credentials: 'include' });
+    const { enabled, recoveryCodesLeft } = await res.json();
+    const door = document.getElementById('tfa-which-door');
+    if (door) {
+      door.innerHTML = _staffSession()
+        ? '<i class="fa-solid fa-circle-info"></i> This protects the <strong>staff PIN login</strong> — the email and 6-digit PIN at <code>/team/login.html</code>, which is how you signed in.'
+        : '<i class="fa-solid fa-circle-info"></i> This protects the <strong>email and password login</strong> at <code>/login.html</code>, which is how you signed in.';
+    }
+    const codes = document.getElementById('tfa-codes-left');
+    if (codes) {
+      /* Recovery codes are the only way back in without the phone, so the count
+         is worth showing: at zero, losing the phone means asking another admin. */
+      codes.textContent = (enabled && typeof recoveryCodesLeft === 'number')
+        ? `${recoveryCodesLeft} unused recovery code${recoveryCodesLeft === 1 ? '' : 's'} left`
+        : '';
+    }
     const badge = document.getElementById('tfa-status-badge');
     const enableBtn = document.getElementById('tfa-enable-btn');
     const disableBtn = document.getElementById('tfa-disable-btn');
@@ -13432,7 +13457,7 @@ async function tfa_loadStatus() {
 
 async function tfaStartSetup() {
   try {
-    const res = await fetch('/api/auth/2fa/setup', { method: 'POST', credentials: 'include' });
+    const res = await fetch(`${_tfaBase()}/setup`, { method: 'POST', credentials: 'include' });
     if (!res.ok) throw new Error((await res.json()).error || 'Setup failed');
     const { secret, uri } = await res.json();
     _tfa2FASecret = secret;
@@ -13471,7 +13496,7 @@ async function tfaVerifyEnable() {
   if (code.length !== 6) { Toast.error('Enter the 6-digit code from your authenticator app'); return; }
   if (!_tfa2FASecret) { Toast.error('Setup session expired — please start again'); tfaCancelSetup(); return; }
   try {
-    const res = await fetch('/api/auth/2fa/enable', {
+    const res = await fetch(`${_tfaBase()}/enable`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ secret: _tfa2FASecret, token: code }),
@@ -13518,7 +13543,7 @@ async function tfaConfirmDisable() {
   const code = (document.getElementById('tfa-disable-code')?.value || '').replace(/\s/g, '');
   if (code.length !== 6) { Toast.error('Enter the 6-digit code from your authenticator app'); return; }
   try {
-    const res = await fetch('/api/auth/2fa/disable', {
+    const res = await fetch(`${_tfaBase()}/disable`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: code }),
@@ -22408,13 +22433,68 @@ async function loadFailedLogins() {
 /* ═══════════════════════════════════════════════
    STAFF PERMISSIONS (RBAC)
    ═══════════════════════════════════════════════ */
+/* The PIN-login 2FA cell. Three states worth telling apart: on, off, and "this
+   person has no employee record at all", which is not the same as off — there
+   is no PIN login to protect, so nothing is missing. */
+function _staffTfaCell(emp) {
+  if (!emp) return '<span class="td-muted" style="font-size:0.72rem" title="No staff record — this account has no PIN login">n/a</span>';
+  if (!emp.totp_enabled) return '<span class="badge badge--grey" style="font-size:0.68rem">Off</span>';
+  /* Takes the record, not a display name, so the only place a person's own
+     words reach markup is here, escaped as they go in. Handing this function a
+     pre-built name put a tainted value at the call site instead, which is both
+     what check-markup-interpolation flags and the weaker arrangement. */
+  const who = [emp.first_name, emp.last_name].filter(Boolean).join(' ') || emp.email || 'this person';
+  return `<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> On</span>`
+    + ` <button class="btn btn--sm" style="margin-left:6px;background:rgba(249,115,22,.15);color:#f97316;border:1px solid rgba(249,115,22,.3)"`
+    + ` onclick='adminResetStaff2FA(${_esc(JSON.stringify(emp.id))}, ${_esc(JSON.stringify(who))}, this)'>`
+    + `<i class="fa-solid fa-shield-xmark"></i> Reset</button>`;
+}
+
+/* Clearing somebody's staff 2FA — the last resort when the phone and all eight
+   recovery codes are gone. The server refuses this on your own account. */
+async function adminResetStaff2FA(employeeId, name, btn) {
+  if (!await Confirm.ask(`Clear the PIN-login 2FA for ${name}?`, {
+    body: 'Only do this if they have lost their phone AND their recovery codes. '
+        + 'Until they enrol again, their 6-digit PIN is the only thing standing between anyone and the admin console. This is recorded in the audit log.',
+    confirmLabel: 'Clear 2FA',
+  })) return;
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/admin/reset-staff-2fa', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ employeeId }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Request failed');
+    Toast.success(`2FA cleared for ${name} — ask them to set it up again`);
+    await loadStaffPermissions();
+  } catch (e) {
+    Toast.error('Could not clear 2FA: ' + e.message);
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loadStaffPermissions() {
   const el = document.getElementById('staffPermissionsBody');
   if (!el) return;
   el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i></div>';
   try {
-    const res = await API.list('users', { limit: 200 });
+    /* Two doors, two second factors, and this table has to say which is which.
+       The 2FA column used to read `users.totp_enabled` alone — the password
+       login. Staff reach the console through /team/login.html, the PIN login,
+       whose second factor lives on `employees`. One column covering only the
+       password door reported "On" for people whose actual way in had nothing
+       on it, which is worse than reporting nothing. */
+    const [res, empRes] = await Promise.all([
+      API.list('users', { limit: 200 }),
+      API.list('employees', { limit: 500 }).catch(() => ({ data: [] })),
+    ]);
     const staff = (res.data || []).filter(u => ['admin','director','fund_manager','ifa','staff'].includes(u.role));
+    const byEmail = new Map();
+    (empRes.data || []).forEach(e => {
+      if (e && e.email) byEmail.set(String(e.email).toLowerCase().trim(), e);
+    });
     if (!staff.length) {
       el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted);font-size:0.85rem">No staff accounts found</div>';
       return;
@@ -22422,10 +22502,11 @@ async function loadStaffPermissions() {
     const roleColor = { admin:'#eda5ff', director:'#ef4444', fund_manager:'#fec24f', ifa:'#22c55e', staff:'#60a5fa', investor:'#7a92a8' };
     el.innerHTML = `<div style="overflow-x:auto">
       <table class="data-table">
-        <thead><tr><th>Name / Email</th><th>Role</th><th>Status</th><th>2FA</th><th>Last Login</th></tr></thead>
+        <thead><tr><th>Name / Email</th><th>Role</th><th>Status</th><th title="Second factor on the email + password login at /login.html">2FA · password</th><th title="Second factor on the staff email + PIN login at /team/login.html — the door the console is normally reached through">2FA · PIN login</th><th>Last Login</th></tr></thead>
         <tbody>${staff.map(u => {
           const color = roleColor[u.role] || '#7a92a8';
           const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email;
+          const emp = byEmail.get(String(u.email || '').toLowerCase().trim());
           return `<tr>
             <td>
               <div class="td-strong">${_esc(name)}</div>
@@ -22434,6 +22515,7 @@ async function loadStaffPermissions() {
             <td><span class="badge" style="background:${color}22;color:${color};border:1px solid ${color}44">${_esc(u.role)}</span></td>
             <td>${Utils.statusBadge(u.status || 'active')}</td>
             <td>${u.totp_enabled ? '<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> On</span>' : '<span class="badge badge--grey" style="font-size:0.68rem">Off</span>'}</td>
+            <td>${_staffTfaCell(emp)}</td>
             <td class="td-muted" style="font-size:0.78rem">${u.last_login ? Utils.date(u.last_login) : '—'}</td>
           </tr>`;
         }).join('')}</tbody>

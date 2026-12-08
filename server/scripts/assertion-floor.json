@@ -1,6 +1,6 @@
 {
   "note": "What each check asserted when this was last written. run-checks refuses a check that asserts fewer. Raise it with node server/scripts/run-checks.cjs --update-floor",
-  "total": 12695,
+  "total": 12747,
   "checks": {
     "check-apply-android.cjs": 20,
     "check-shared-api.cjs": 22,
@@ -238,6 +238,7 @@
     "check-signup-completion.cjs": 42,
     "check-signup-step-order.cjs": 108,
     "check-smme-retirement.cjs": 27,
+    "check-staff-2fa.cjs": 52,
     "check-staff-policies.cjs": 87,
     "check-staging-console-access.cjs": 19,
     "check-staging-director-seed.cjs": 39,

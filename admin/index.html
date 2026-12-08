@@ -2440,9 +2440,14 @@
             <div class="panel mb-20">
               <div class="panel__header"><span class="panel__title"><i class="fa-solid fa-shield-halved" style="color:#eda5ff;margin-right:6px"></i>Account Security</span></div>
               <div class="panel__body" id="security2FAPanel">
-                <div style="font-size:0.8rem;color:var(--text-dim);margin-bottom:14px">Two-factor authentication adds a second layer of protection to your admin account.</div>
-                <div id="tfa-status-row" style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
+                <div style="font-size:0.8rem;color:var(--text-dim);margin-bottom:8px">Two-factor authentication adds a second layer of protection to your admin account. Use Google Authenticator, or any authenticator app.</div>
+                <!-- Which login this protects. The console has two doors on two
+                     different account tables, so a panel that did not say which
+                     one it was arming would be guesswork. Filled by tfa_loadStatus. -->
+                <div id="tfa-which-door" style="font-size:0.74rem;color:var(--text-muted);margin-bottom:14px"></div>
+                <div id="tfa-status-row" style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
                   <span id="tfa-status-badge" style="font-size:0.75rem;font-weight:700;border-radius:6px;padding:3px 10px">—</span>
+                  <span id="tfa-codes-left" style="font-size:0.72rem;color:var(--text-muted)"></span>
                 </div>
                 <!-- Step 0: action buttons -->
                 <div id="tfa-step-0">
@@ -5683,7 +5688,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.3/jspdf.plugin.autotable.min.js"></script>
 <script src="../js/api.js?v=33"></script>
 <script src="../js/investor-documents.js?v=9"></script>
-<script src="js/admin.js?v=251"></script>
+<script src="js/admin.js?v=252"></script>
 <!-- sv-intelligence.js hidden -->
 </body>
 </html>
