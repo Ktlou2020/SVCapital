@@ -28,6 +28,8 @@ async function main() {
   const url = L.need('DATABASE_URL');
   L.need('BACKUP_PASSPHRASE');
   const st = L.store();
+  /* Before anything is read from the database: can the result be stored? */
+  st.check();
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'svc-backup-'));
   const started = new Date();
   const name = L.stamp(started);

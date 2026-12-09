@@ -326,6 +326,45 @@ const SRC_LIB    = read('ops/backup/lib.cjs');
        r.status !== 0 && /no tables/.test(out(r)) && filesIn(emptyStore).length === 0, out(r));
   } finally { await db.query(`DROP DATABASE IF EXISTS ${emptyName} WITH (FORCE)`); }
 
+  /* THE FIRST REAL RUN FAILED HERE. The endpoint had been saved as the bare
+     hostname the provider's console shows, the AWS CLI refused it for want of
+     a scheme — and by then the job had already read a whole dump out of
+     production. Two things follow, and both are held: the bare hostname is
+     accepted, and whether the result can be stored is asked before anything is
+     read. */
+  console.log('\n  It finds out it cannot store a backup BEFORE it takes one');
+  ok('a bare hostname is taken to mean https',
+     L.normaliseEndpoint('s3.us-east-005.backblazeb2.com') === 'https://s3.us-east-005.backblazeb2.com');
+  ok('  an address with its own scheme is left alone',
+     L.normaliseEndpoint('https://s3.example.com') === 'https://s3.example.com'
+     && L.normaliseEndpoint('http://127.0.0.1:9000') === 'http://127.0.0.1:9000');
+  ok('  and no endpoint at all stays none, which means AWS itself',
+     L.normaliseEndpoint('') === '' && L.normaliseEndpoint(undefined) === '');
+  ok('the store is checked before the database is touched',
+     SRC_BACKUP.indexOf('st.check()') > 0
+     && SRC_BACKUP.indexOf('st.check()') < SRC_BACKUP.indexOf('await db.connect()'));
+
+  r = backup('/dev/null/not-a-folder');
+  ok('a folder that cannot be written to stops it before the dump',
+     r.status !== 0 && /no dump was taken/.test(out(r)) && !/backing up /.test(out(r)), out(r));
+  /* A stand-in `aws` that refuses exactly as the real one did on that run. On
+     a machine with no AWS CLI at all the script fails earlier, for want of the
+     program — which passed this test without ever reaching the code that
+     reads the CLI's answer. With the stand-in first on PATH, the refusal is
+     the CLI's, and it is the script's handling of it that is under test. */
+  const fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'svc-bkchk-bin-')); stores.push(fakeBin);
+  fs.writeFileSync(path.join(fakeBin, 'aws'),
+    '#!/bin/sh\necho "aws: [ERROR]: An error occurred (ParamValidation): Bad value for --endpoint-url" >&2\nexit 252\n',
+    { mode: 0o755 });
+  r = backup('', { BACKUP_S3_BUCKET: 'no-such-bucket', BACKUP_S3_ENDPOINT: 'https://s3.invalid',
+                   AWS_ACCESS_KEY_ID: 'x', AWS_SECRET_ACCESS_KEY: 'x', AWS_DEFAULT_REGION: 'us-east-1',
+                   PATH: fakeBin + path.delimiter + process.env.PATH });
+  ok('so does a bucket the storage tool refuses',
+     r.status !== 0 && /cannot reach the backup bucket, so no dump was taken/.test(out(r))
+     && !/backing up /.test(out(r)), out(r));
+  ok('  and it passes on what the tool said, so the cause can be read off the log',
+     /Bad value for --endpoint-url/.test(out(r)), out(r));
+
   console.log('\n  Nothing is left lying around');
   const strays = fs.readdirSync(os.tmpdir()).filter(n => !tmpBefore.has(n) && /^svc-(backup|restore|bk)-/.test(n));
   ok('no unencrypted dump, manifest or passphrase file survives a run — passed or failed',

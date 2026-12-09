@@ -186,6 +186,17 @@ function sha256(file) {
 
 /* ─── Where backups live ─────────────────────────────────────────────────── */
 
+/* A provider's console shows its endpoint as a bare hostname —
+   s3.us-east-005.backblazeb2.com — and that is what gets pasted into the
+   secret. The AWS CLI wants a scheme on it and refuses without one. There is
+   only one scheme this could sensibly mean, so it is added rather than
+   demanded; an address that names http:// or https:// itself is left alone. */
+function normaliseEndpoint(raw) {
+  const v = String(raw || '').trim().replace(/\/+$/, '');
+  if (!v) return '';
+  return /^https?:\/\//i.test(v) ? v : `https://${v}`;
+}
+
 /* One of two places. BACKUP_DIR — a folder, for testing the scripts and for a
    copy on a disk. Otherwise an S3-compatible bucket, which is every provider
    worth using for this: AWS S3, Backblaze B2, Cloudflare R2, Wasabi. The
@@ -195,6 +206,10 @@ function store() {
     const base = process.env.BACKUP_DIR;
     return {
       where: `folder ${base}`,
+      check() {
+        try { fs.mkdirSync(base, { recursive: true }); fs.accessSync(base, fs.constants.W_OK); }
+        catch (e) { die(`cannot write to the backup folder ${base}, so no dump was taken — ${e.message}`); }
+      },
       put(file, key) { const d = path.join(base, key); fs.mkdirSync(path.dirname(d), { recursive: true }); fs.copyFileSync(file, d); },
       get(key, file) { fs.copyFileSync(path.join(base, key), file); },
       list(prefix) {
@@ -210,9 +225,24 @@ function store() {
     };
   }
   const bucket = need('BACKUP_S3_BUCKET');
-  const ep = process.env.BACKUP_S3_ENDPOINT ? ['--endpoint-url', process.env.BACKUP_S3_ENDPOINT] : [];
+  const endpoint = normaliseEndpoint(process.env.BACKUP_S3_ENDPOINT);
+  const ep = endpoint ? ['--endpoint-url', endpoint] : [];
   return {
-    where: `bucket ${bucket}${process.env.BACKUP_S3_ENDPOINT ? ' at ' + process.env.BACKUP_S3_ENDPOINT : ''}`,
+    where: `bucket ${bucket}${endpoint ? ' at ' + endpoint : ''}`,
+    /* Asked BEFORE the dump is taken. The first real run pulled a whole
+       production dump onto the runner, encrypted it, and only then found the
+       bucket's address was unusable — forty seconds of reading the live
+       database for a backup that could never have been stored. Listing the
+       prefix costs nothing and proves the address, the key and the bucket
+       name in one go. */
+    check() {
+      const r = run('aws', [...ep, 's3api', 'list-objects-v2', '--bucket', bucket, '--prefix', PREFIX() + '/',
+                            '--max-items', '1', '--output', 'json'], {}, { allowFail: true });
+      if (r.status !== 0) {
+        const why = String(r.stderr || r.stdout || '').trim().split('\n').slice(-2).join(' ');
+        die(`cannot reach the backup bucket, so no dump was taken — check BACKUP_S3_BUCKET, BACKUP_S3_ENDPOINT, BACKUP_S3_REGION and the access key\n    ${why}`);
+      }
+    },
     put(file, key) { run('aws', [...ep, 's3', 'cp', '--only-show-errors', file, `s3://${bucket}/${key}`]); },
     get(key, file) { run('aws', [...ep, 's3', 'cp', '--only-show-errors', `s3://${bucket}/${key}`, file]); },
     list(prefix) {
@@ -230,4 +260,4 @@ const stampToDate = s => { const m = /(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/.e
   return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])) : null; };
 
 module.exports = { ROOT, die, report, Fail, say, need, pgEnv, client, run, manifestOf, manifestDiff,
-                   encrypt, decrypt, sha256, store, PREFIX, stamp, stampToDate };
+                   encrypt, decrypt, sha256, store, normaliseEndpoint, PREFIX, stamp, stampToDate };
