@@ -49,7 +49,8 @@ const CONSOLES = ['fund/index.html', 'fund/cattle.html',
 /* Pages a prospective client should be able to find. */
 const PUBLIC = ['index.html', 'private-clients.html', 'institutional.html',
                 'stokvels.html', 'fund/gridfarmer.html', 'get-app.html',
-                'terms.html', 'popia.html', 'paia.html', 'complaints.html'];
+                'terms.html', 'popia.html', 'paia.html', 'complaints.html',
+                'fraud-alerts.html'];
 
 const SITEMAP = read('sitemap.xml');
 const ROBOTS  = read('robots.txt');

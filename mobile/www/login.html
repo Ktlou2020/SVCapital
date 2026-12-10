@@ -453,6 +453,22 @@
 
     .form-error.show { display: flex; align-items: center; gap: 8px; }
 
+    /* Official-channels reminder, above the footer → fraud-alerts.html */
+    .fraud-reminder {
+      margin-top: 28px;
+      font-size: 0.74rem;
+      line-height: 1.55;
+      color: var(--text-muted);
+      text-align: center;
+    }
+    .fraud-reminder a {
+      color: var(--orange);
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .fraud-reminder a:hover { text-decoration: underline; }
+
     /* Footer */
     .login-footer {
       margin-top: 36px;
@@ -713,6 +729,9 @@
           </button>
         </div>
       </div>
+
+      <!-- Official-channels reminder -->
+      <p class="fraud-reminder">Only deal with SV Capital through our official channels, and never share your password or OTP with anyone. <a href="fraud-alerts.html" target="_blank" rel="noopener">Fraud Alerts</a></p>
 
       <!-- Footer -->
       <div class="login-footer">

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <link rel="icon" type="image/x-icon" href="assets/favicon.ico" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Fraud Alerts — SV Capital</title>
+  <meta name="description" content="SV Capital's official channels, the warning signs of an investment scam, and what to do if something looks suspicious. When in doubt, verify with us.">
+  <link rel="canonical" href="https://platform.svcapital.co.za/fraud-alerts.html">
+  <meta name="robots" content="index, follow">
+  <meta property="og:title" content="Fraud Alerts — SV Capital">
+  <meta property="og:description" content="SV Capital's official channels, the warning signs of an investment scam, and what to do if something looks suspicious. When in doubt, verify with us.">
+  <meta property="og:url" content="https://platform.svcapital.co.za/fraud-alerts.html">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SV Capital">
+  <meta property="og:locale" content="en_ZA">
+  <meta property="og:image" content="https://platform.svcapital.co.za/assets/svcapital-og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@sv_capital">
+  <meta name="twitter:title" content="Fraud Alerts — SV Capital">
+  <meta name="twitter:description" content="SV Capital's official channels, the warning signs of an investment scam, and what to do if something looks suspicious. When in doubt, verify with us.">
+  <meta name="twitter:image" content="https://platform.svcapital.co.za/assets/svcapital-og.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* Brand colours only. Every colour on this page is one of these, so a
+       change of palette is a change here and nowhere else. */
+    :root{
+      --fa-dark:#303030;          /* the dark top and closing sections      */
+      --fa-dark-deep:#1a1a1a;     /* the header bar above the dark top      */
+      --fa-amber:#fec24f;         /* buttons, eyebrow, step numbers         */
+      --fa-amber-light:#ffd57a;   /* amber under the pointer                */
+      --fa-amber-wash:rgba(254,194,79,0.16); /* the Telegram notice: a tint of the amber, not a new colour */
+      --fa-ink:#303030;           /* text on white                          */
+      --fa-muted:#656565;         /* secondary text on white                */
+      --fa-stone:#f7f8fa;         /* the alternate section background       */
+      --fa-line:#e5e7eb;          /* card borders on white                  */
+      --fa-red:#ef4444;           /* the dot on a warning sign              */
+      --fa-white:#ffffff;
+      --fa-on-dark:rgba(255,255,255,0.78);
+      --fa-line-on-dark:rgba(255,255,255,0.14);
+      --fa-gutter:24px;
+    }
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+    html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+    body{font-family:'Poppins',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:var(--fa-white);color:var(--fa-ink);line-height:1.7;font-size:16px}
+    a{color:inherit}
+    a:focus-visible,.fa-btn:focus-visible{outline:3px solid var(--fa-amber);outline-offset:3px;border-radius:6px}
+
+    .fa-wrap{max-width:1040px;margin:0 auto;padding-left:var(--fa-gutter);padding-right:var(--fa-gutter)}
+
+    /* ── Header ── */
+    .fa-header{background:var(--fa-dark-deep);position:sticky;top:0;z-index:100;padding:16px 0;padding-top:calc(16px + env(safe-area-inset-top,0px))}
+    .fa-header .fa-wrap{display:flex;align-items:center;justify-content:space-between;gap:16px}
+    .fa-logo{display:block;line-height:0}
+    .fa-logo img{height:30px;width:auto}
+    .fa-back{font-size:0.85rem;color:rgba(255,255,255,0.7);text-decoration:none;white-space:nowrap}
+    .fa-back:hover{color:var(--fa-amber)}
+
+    /* ── Sections ── */
+    .fa-section{padding:72px 0}
+    .fa-section--dark{background:var(--fa-dark);color:var(--fa-white)}
+    .fa-section--stone{background:var(--fa-stone)}
+    .fa-eyebrow{font-size:0.8rem;font-weight:600;letter-spacing:0.18em;text-transform:uppercase;color:var(--fa-amber);margin-bottom:16px}
+    h1{font-size:clamp(2rem,6vw,3.25rem);font-weight:700;line-height:1.15;letter-spacing:-0.01em;margin-bottom:28px;text-wrap:balance}
+    h2{font-size:clamp(1.45rem,4vw,2rem);font-weight:700;line-height:1.25;margin-bottom:12px;text-wrap:balance}
+    .fa-lede{font-size:1.02rem;color:var(--fa-muted);margin-bottom:32px;max-width:62ch}
+    .fa-section--dark .fa-lede{color:var(--fa-on-dark)}
+
+    /* ── Dark top ── */
+    .fa-hero{padding:64px 0 76px}
+    .fa-hero p{color:var(--fa-on-dark);max-width:66ch;margin-bottom:16px}
+    .fa-hero p:first-of-type{color:var(--fa-white);font-size:1.1rem}
+    .fa-hero p:last-child{margin-bottom:0}
+
+    /* ── Official channels ── */
+    .fa-channels{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+    .fa-channel{display:block;border:1.5px solid var(--fa-line);border-radius:14px;padding:22px 22px 24px;text-decoration:none;background:var(--fa-white);transition:border-color 0.15s,box-shadow 0.15s}
+    a.fa-channel:hover{border-color:var(--fa-amber);box-shadow:0 6px 22px rgba(0,0,0,0.07)}
+    .fa-channel__label{display:block;font-size:0.74rem;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:var(--fa-muted);margin-bottom:8px}
+    .fa-channel__value{display:block;font-size:1.06rem;font-weight:600;color:var(--fa-ink);overflow-wrap:anywhere;line-height:1.4}
+    .fa-platform{margin-top:18px;font-size:0.95rem;color:var(--fa-muted)}
+    .fa-platform strong{color:var(--fa-ink);font-weight:600}
+    .fa-notice{margin-top:28px;background:var(--fa-amber-wash);border:1.5px solid var(--fa-amber);border-radius:14px;padding:20px 22px;font-size:0.98rem;color:var(--fa-ink)}
+    .fa-notice strong{font-weight:700}
+
+    /* ── Warning signs ── */
+    .fa-signs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;list-style:none}
+    .fa-sign{background:var(--fa-white);border:1.5px solid var(--fa-line);border-radius:14px;padding:20px 20px 22px;display:flex;gap:12px;align-items:flex-start;font-size:0.97rem;line-height:1.55}
+    .fa-sign::before{content:"";flex:0 0 10px;width:10px;height:10px;border-radius:50%;background:var(--fa-red);margin-top:0.48em}
+
+    /* ── Steps ── */
+    .fa-steps{list-style:none;counter-reset:fa-step;display:grid;gap:14px;max-width:760px}
+    .fa-step{counter-increment:fa-step;display:flex;gap:16px;align-items:flex-start;font-size:1rem;line-height:1.6}
+    .fa-step::before{content:counter(fa-step);flex:0 0 36px;width:36px;height:36px;border-radius:50%;background:var(--fa-amber);color:var(--fa-ink);font-weight:700;font-size:0.95rem;display:flex;align-items:center;justify-content:center}
+    .fa-step span{padding-top:4px}
+
+    /* ── Closing dark section ── */
+    .fa-report{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;max-width:680px;margin-bottom:32px}
+    .fa-section--dark .fa-channel{background:transparent;border-color:var(--fa-line-on-dark)}
+    .fa-section--dark a.fa-channel:hover{border-color:var(--fa-amber);box-shadow:none}
+    .fa-section--dark .fa-channel__label{color:rgba(255,255,255,0.6)}
+    .fa-section--dark .fa-channel__value{color:var(--fa-white)}
+    .fa-closing p{color:var(--fa-on-dark);max-width:66ch;margin-bottom:16px}
+    .fa-verify{font-size:clamp(1.15rem,3.4vw,1.5rem);font-weight:700;color:var(--fa-amber) !important;margin:28px 0 28px !important;line-height:1.3}
+    .fa-btn{display:inline-block;background:var(--fa-amber);color:var(--fa-ink);font-family:inherit;font-weight:600;font-size:1rem;text-decoration:none;padding:15px 30px;border-radius:10px;transition:background 0.15s,transform 0.15s}
+    .fa-btn:hover{background:var(--fa-amber-light);transform:translateY(-1px)}
+
+    /* ── Footer ── */
+    .fa-footer{background:var(--fa-dark-deep);color:rgba(255,255,255,0.55);text-align:center;font-size:0.8rem;padding:26px 0;padding-bottom:calc(26px + env(safe-area-inset-bottom,0px));line-height:2}
+    .fa-footer a{color:rgba(255,255,255,0.75);text-decoration:none}
+    .fa-footer a:hover{color:var(--fa-amber)}
+    .fa-footer__brand{color:var(--fa-white);font-weight:600}
+
+    /* ── Tablet ── */
+    @media(max-width:900px){
+      .fa-signs{grid-template-columns:repeat(2,1fr)}
+    }
+    /* ── Phone ──
+       One column throughout, a narrower gutter, and tap targets that are the
+       full width of the screen: on a phone the email and WhatsApp cards are
+       the buttons somebody will actually press. */
+    @media(max-width:640px){
+      :root{--fa-gutter:20px}
+      body{font-size:15.5px}
+      .fa-section{padding:48px 0}
+      .fa-hero{padding:40px 0 52px}
+      .fa-logo img{height:26px}
+      .fa-channels,.fa-signs,.fa-report{grid-template-columns:1fr;gap:12px}
+      .fa-channel{padding:18px 18px 20px}
+      .fa-sign{padding:16px 16px 18px}
+      .fa-lede{margin-bottom:24px}
+      .fa-btn{display:block;text-align:center;padding:16px 20px}
+    }
+    @media(prefers-reduced-motion:reduce){
+      html{scroll-behavior:auto}
+      .fa-btn,.fa-channel{transition:none}
+      .fa-btn:hover{transform:none}
+    }
+  </style>
+</head>
+<body>
+  <header class="fa-header">
+    <div class="fa-wrap">
+      <a href="index.html" class="fa-logo"><img src="assets/sv-capital-logo-horizontal-white-text.png" alt="SV Capital"></a>
+      <a href="index.html" class="fa-back">&#8592; Back to Home</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Welcome -->
+    <section class="fa-section fa-section--dark fa-hero">
+      <div class="fa-wrap">
+        <div class="fa-eyebrow">Fraud Alerts</div>
+        <h1>Your security matters to us.</h1>
+        <p>At SV Capital, the trust you place in us is something we value deeply. We want every investor to feel informed, confident and secure when engaging with us.</p>
+        <p>Unfortunately, financial scams are becoming increasingly sophisticated. Fraudsters may impersonate SV Capital, our employees or representatives to promote fraudulent investment opportunities or obtain personal and financial information.</p>
+        <p>We encourage you to stay informed, remain vigilant and always verify communications claiming to come from SV Capital.</p>
+      </div>
+    </section>
+
+    <!-- Official channels -->
+    <section class="fa-section" id="official-channels">
+      <div class="fa-wrap">
+        <h2>Stay connected through our official channels</h2>
+        <p class="fa-lede">To help protect yourself, always communicate with us through our verified channels:</p>
+        <div class="fa-channels">
+          <a class="fa-channel" href="https://www.svcapital.co.za" target="_blank" rel="noopener">
+            <span class="fa-channel__label">Website</span>
+            <span class="fa-channel__value">www.svcapital.co.za</span>
+          </a>
+          <a class="fa-channel" href="mailto:enquiry@svcapital.co.za">
+            <span class="fa-channel__label">Email</span>
+            <span class="fa-channel__value">enquiry@svcapital.co.za</span>
+          </a>
+          <a class="fa-channel" href="https://api.whatsapp.com/send?phone=27722269415" target="_blank" rel="noopener">
+            <span class="fa-channel__label">WhatsApp</span>
+            <span class="fa-channel__value">072 226 9415</span>
+          </a>
+        </div>
+        <p class="fa-platform">Our investor platform, where you sign in and invest, is at <strong>platform.svcapital.co.za</strong>.</p>
+        <div class="fa-notice" role="note">
+          <strong>Please take note:</strong> SV Capital does not operate an official Telegram channel. Any Telegram account or group claiming to represent SV Capital is unauthorised.
+        </div>
+      </div>
+    </section>
+
+    <!-- Six warning signs -->
+    <section class="fa-section fa-section--stone" id="warning-signs">
+      <div class="fa-wrap">
+        <h2>Know what to look out for</h2>
+        <p class="fa-lede">Fraudsters may use different tactics to gain your trust. Please be cautious of:</p>
+        <ul class="fa-signs">
+          <li class="fa-sign">Unsolicited investment offers using the SV Capital name or branding.</li>
+          <li class="fa-sign">Individuals impersonating our directors, employees or representatives.</li>
+          <li class="fa-sign">Unofficial WhatsApp or Telegram groups promoting investment opportunities.</li>
+          <li class="fa-sign">Promises of guaranteed or unusually high returns.</li>
+          <li class="fa-sign">Requests for passwords, OTPs or payments into unauthorised accounts.</li>
+          <li class="fa-sign">Suspicious links or websites claiming to be affiliated with SV Capital.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Five steps -->
+    <section class="fa-section" id="protect-yourself">
+      <div class="fa-wrap">
+        <h2>How you can protect yourself</h2>
+        <p class="fa-lede">Your safety starts with a few simple precautions:</p>
+        <ol class="fa-steps">
+          <li class="fa-step"><span>Always verify that you are communicating with SV Capital through our official channels.</span></li>
+          <li class="fa-step"><span>Never share your passwords, OTPs or platform login details.</span></li>
+          <li class="fa-step"><span>Avoid clicking on suspicious links or sharing personal information with unknown individuals.</span></li>
+          <li class="fa-step"><span>Verify payment instructions directly with us if anything seems unusual.</span></li>
+          <li class="fa-step"><span>Be cautious of unsolicited investment offers or requests for urgent payments.</span></li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Something suspicious -->
+    <section class="fa-section fa-section--dark fa-closing" id="report">
+      <div class="fa-wrap">
+        <h2>Have you encountered something suspicious?</h2>
+        <p class="fa-lede">We are here to help. If you receive a suspicious message, encounter an account impersonating SV Capital or believe you may have been targeted by a scam, please get in touch with us.</p>
+        <div class="fa-report">
+          <a class="fa-channel" href="mailto:enquiry@svcapital.co.za?subject=Reporting%20something%20suspicious">
+            <span class="fa-channel__label">Email</span>
+            <span class="fa-channel__value">enquiry@svcapital.co.za</span>
+          </a>
+          <a class="fa-channel" href="https://api.whatsapp.com/send?phone=27722269415" target="_blank" rel="noopener">
+            <span class="fa-channel__label">WhatsApp</span>
+            <span class="fa-channel__value">072 226 9415</span>
+          </a>
+        </div>
+        <p>If you believe you have been a victim of fraud, please contact your bank immediately and report the incident to the relevant authorities.</p>
+        <p>Your trust is important to us. We remain committed to open communication, transparency and helping our investors make informed decisions. If something doesn't feel right, please reach out to us. We would much rather you check with us first.</p>
+        <p class="fa-verify">When in doubt, verify with SV Capital.</p>
+        <a class="fa-btn" href="mailto:enquiry@svcapital.co.za?subject=Reporting%20something%20suspicious">Report something suspicious</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="fa-footer">
+    <div class="fa-wrap">
+      <span class="fa-footer__brand">SV Capital</span> &nbsp;·&nbsp; <a href="https://www.svcapital.co.za" target="_blank" rel="noopener">www.svcapital.co.za</a><br>
+      &copy; <span class="yr"></span> SV Capital (Pty) Ltd. All rights reserved. &nbsp;·&nbsp; FSP #52449 &nbsp;·&nbsp;
+      <a href="terms.html">Terms of Use</a> &nbsp;·&nbsp;
+      <a href="popia.html">Privacy Policy</a> &nbsp;·&nbsp;
+      <a href="paia.html">PAIA Manual</a> &nbsp;·&nbsp;
+      <a href="complaints.html">Complaints Policy</a> &nbsp;·&nbsp;
+      <a href="fraud-alerts.html">Fraud Alerts</a>
+    </div>
+  </footer>
+  <script>document.querySelectorAll('.yr').forEach(function(el){el.textContent=new Date().getFullYear();});</script>
+</body>
+</html>

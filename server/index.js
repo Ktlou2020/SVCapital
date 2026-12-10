@@ -395,7 +395,7 @@ app.get('/.well-known/assetlinks.json', (_req, res) =>
 
 /* ─── Legal Pages — served directly at both /page and /page.html ─── */
 // These must come BEFORE the .html redirect so they are never intercepted.
-['terms', 'popia', 'paia', 'complaints'].forEach(page => {
+['terms', 'popia', 'paia', 'complaints', 'fraud-alerts'].forEach(page => {
   const file = path.join(__dirname, '..', `${page}.html`);
   const handler = (_req, res) => res.sendFile(file, {
     headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0' },

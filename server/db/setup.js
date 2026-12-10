@@ -6670,6 +6670,36 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("72. Announce the Fraud Alerts page", async () => {
+      /* A public page rather than a console or portal screen, and announced
+         anyway: it is the link staff will be asked for the first time a
+         client forwards a message that claims to be from SV Capital, and the
+         only way they know it exists is to be told. */
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'portal','staff','fa-shield-halved', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['fraud-alerts-page-2026-12',
+         'There is now a Fraud Alerts page to send clients to',
+         'A PUBLIC PAGE FOR ANYBODY UNSURE WHETHER A MESSAGE IS REALLY FROM US.\u000A\u000A'
+         + 'It lists our official channels — the website, enquiry@svcapital.co.za and the '
+         + 'WhatsApp line 072 226 9415 — and says in as many words that SV Capital has NO '
+         + 'official Telegram channel. It then gives six warning signs of a scam, five things '
+         + 'an investor can do to protect themselves, and what to do if something looks wrong: '
+         + 'tell us by email or WhatsApp, and if money has moved, call their bank at once.\u000A\u000A'
+         + 'WHEN TO USE IT. A client forwards a message, a WhatsApp or Telegram group, or a '
+         + 'payment request in our name and asks whether it is real. Send them the link, and '
+         + 'ask them to send what they received to the enquiry address so it is on record.\u000A\u000A'
+         + 'It is linked from the Legal column of the website footer, from the "Your money is '
+         + 'in safe hands" section, and from a short reminder under the Sign In and Get Started '
+         + 'forms. The yellow strip across the top of the home page is temporary and will come '
+         + 'down after the first few weeks; the other links stay.',
+         'platform.svcapital.co.za/fraud-alerts.html — or from the home page: scroll to the '
+         + 'footer → Legal → Fraud Alerts, directly under Complaints Policy.']);
+      if (rowCount) console.log('✅ Announced the Fraud Alerts page.');
+    });
+
     await step("71. Announce setup codes, real sign-out, and where staff are managed", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

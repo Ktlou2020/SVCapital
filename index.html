@@ -254,6 +254,56 @@
 <body>
 
   <!-- ═══════════════════════════════════════════════
+       FRAUD ALERTS BANNER — TEMPORARY
+       Put up with the launch of fraud-alerts.html and meant to come down
+       after the first few weeks. Everything it needs is between this
+       comment and the END marker — its styles, its markup and its script —
+       so taking it down is deleting this one block and nothing else.
+       The footer link and the line in "Your money is in safe hands" are
+       the permanent placements and stay.
+
+       The banner sits in the page, above everything, and scrolls away with
+       it. The navigation is position:fixed at the top of the window, so
+       left alone it would lie over the banner; the script holds it just
+       below the banner until the banner has scrolled off, then lets it go
+       back to the top.
+  ═══════════════════════════════════════════════ -->
+  <style>
+    .fraud-banner{display:block;background:#fec24f;color:#303030;text-align:center;text-decoration:none;font-size:0.82rem;font-weight:500;line-height:1.45;padding:9px 16px}
+    .fraud-banner strong{font-weight:700}
+    .fraud-banner__go{font-weight:700;text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+    .fraud-banner:hover .fraud-banner__go{text-decoration-thickness:2px}
+    .fraud-banner:focus-visible{outline:3px solid #303030;outline-offset:-3px}
+    @media(max-width:520px){.fraud-banner{font-size:0.76rem;padding:8px 14px}}
+    /* The phone menu is a drawer inside the navigation, a full window tall.
+       Held below the banner it would run that far off the bottom of the
+       screen and take its last button with it, so while the menu is open the
+       navigation goes back to the top. !important because the script below
+       sets the offset inline. */
+    body.no-scroll #navbar{top:0 !important}
+  </style>
+  <a class="fraud-banner" id="fraudBanner" href="fraud-alerts.html">
+    <strong>Stay safe.</strong> Only deal with SV Capital through our official channels. <span class="fraud-banner__go">Read our Fraud Alerts &rarr;</span>
+  </a>
+  <script>
+    (function () {
+      var banner = document.getElementById('fraudBanner');
+      if (!banner) return;
+      function place() {
+        var nav = document.getElementById('navbar');
+        if (!nav) return;
+        var gap = banner.offsetHeight - (window.pageYOffset || document.documentElement.scrollTop || 0);
+        nav.style.top = (gap > 0 ? gap : 0) + 'px';
+      }
+      window.addEventListener('scroll', place, { passive: true });
+      window.addEventListener('resize', place);
+      window.addEventListener('load', place);
+      document.addEventListener('DOMContentLoaded', place);
+    })();
+  </script>
+  <!-- ═══ END FRAUD ALERTS BANNER ═══ -->
+
+  <!-- ═══════════════════════════════════════════════
        NAVIGATION
   ═══════════════════════════════════════════════ -->
   <nav id="navbar" class="navbar">
@@ -1375,6 +1425,7 @@
           <div class="section-eyebrow">Regulatory Compliance</div>
           <h2 class="section-title">Your money is in safe hands.</h2>
           <p style="color:var(--text-muted); margin-bottom:1.5rem; line-height:1.7;">All fund collections and disbursements are managed by <strong style="color:#fff">SmartVest Financial Services</strong>, a licensed Financial Services Provider authorised by the <strong>Financial Sector Conduct Authority (FSCA)</strong>.</p>
+          <p class="trust-fraud-line" style="color:var(--text-muted); margin:-0.5rem 0 1.5rem; line-height:1.7;">Only ever deal with SV Capital through our official channels. If a message or offer in our name does not look right, see our <a href="fraud-alerts.html" style="color:var(--gold); font-weight:600;">Fraud Alerts</a> page.</p>
           <div class="compliance-items">
             <div class="compliance-item">
               <div class="compliance-item__icon"><i class="fa-solid fa-certificate"></i></div>
@@ -1559,6 +1610,7 @@
             <li><a href="popia.html" target="_blank" rel="noopener">Privacy Policy</a></li>
             <li><a href="paia.html" target="_blank" rel="noopener">PAIA Manual</a></li>
             <li><a href="complaints.html" target="_blank" rel="noopener">Complaints Policy</a></li>
+            <li><a href="fraud-alerts.html" target="_blank" rel="noopener">Fraud Alerts</a></li>
           </ul>
         </div>
 
