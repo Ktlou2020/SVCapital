@@ -1352,6 +1352,121 @@ function sendWithdrawalAlert(admin, { count, total, requests }) {
   });
 }
 
+/* ── Solar distributions credited — to every admin user ───────────
+   Sent after a run that paid yearly distributions into clients' wallets, so
+   that nobody has to open each client's account to see whether the money
+   arrived. Built by services/solarDistributionNotice, which decides whether
+   there is anything to say; this only says it.
+
+   It reports what did NOT happen as plainly as what did. A report that lists
+   twelve credits and is silent about the three that failed reads as fifteen
+   clients paid.
+
+   Every name here is something a person typed into a form, so every one goes
+   through escHtml. */
+function sendSolarDistributionReport(admin, report) {
+  const { email, first_name } = admin;
+  const R = v => `R${Number(v || 0).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const pct = r => r == null ? '—' : `${(Number(r) * 100).toLocaleString('en-ZA', { maximumFractionDigits: 2 })}%`;
+  const day = v => v ? new Date(v).toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : (many || one + 's')}`;
+
+  const credited = report.credited || [], failed = report.failed || [], unpaid = report.unpaid || [];
+  const problems = failed.length + unpaid.length;
+  const SHOWN = 100;
+
+  const th = (t, right) => `<th style="padding:9px 10px;text-align:${right ? 'right' : 'left'};font-size:0.74rem;color:#888;font-weight:600;white-space:nowrap">${t}</th>`;
+  const td = (t, extra) => `<td style="padding:8px 10px;border-bottom:1px solid #eee;font-size:0.82rem;vertical-align:top;overflow-wrap:anywhere;${extra || ''}">${t}</td>`;
+  const who = x => `<strong>${escHtml(x.clientName || '—')}</strong><br><span style="color:#888;font-size:0.76rem">${escHtml(x.investorId)}${
+    x.subAccountName ? ' · ' + escHtml(x.subAccountName) : ''}</span>`;
+  const what = x => `${escHtml(x.poolName || x.productType || 'Solar')}<br><span style="color:#888;font-size:0.76rem">Year ${Number(x.yearIndex)} · due ${day(x.dueOn)}</span>`;
+  const table = (head, rows) => `
+      <table style="width:100%;border-collapse:collapse;margin:10px 0 6px;background:#f7f9fc;border-radius:10px;overflow:hidden">
+        <thead><tr style="background:#f0f2f5">${head}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+  const more = (n, label) => n > SHOWN
+    ? `<p style="font-size:0.8rem;color:#888">Showing the first ${SHOWN} of ${n} ${label}. The rest are in the admin console.</p>` : '';
+
+  const creditedHtml = credited.length ? `
+      <h3 style="font-size:0.95rem;color:#303030;margin:22px 0 4px">Credited to wallets</h3>
+      ${/* Three columns, not four. The balance sits under the amount in one
+            cell: as a fourth column it was the one that ran off the edge of
+            a phone, and it is the figure this email exists to show. */
+        table(th('Client') + th('Investment') + th('Credited', true),
+        credited.slice(0, SHOWN).map(x => `<tr>
+          ${td(who(x))}${td(what(x) + `<br><span style="color:#888;font-size:0.76rem">${pct(x.rate)} on ${R(x.capital)}</span>`)}
+          ${td(`<strong style="color:#16a34a">${R(x.amount)}</strong><br><span style="color:#555;font-size:0.76rem">wallet now ${x.walletNow == null ? '—' : R(x.walletNow)}</span>`, 'text-align:right;white-space:nowrap')}
+        </tr>`).join(''))}
+      ${more(credited.length, 'credits')}` : '';
+
+  const failedHtml = failed.length ? `
+      <h3 style="font-size:0.95rem;color:#dc2626;margin:22px 0 4px">Not credited — the payment failed</h3>
+      <p style="font-size:0.84rem">These were due and had a rate posted, and the credit did not go through. Nothing reached the wallet. The next daily run will try them again.</p>
+      ${table(th('Client') + th('Investment') + th('What went wrong'),
+        failed.slice(0, SHOWN).map(x => `<tr>
+          ${td(who(x))}
+          ${td(what(x) + `<br><span style="color:#888;font-size:0.76rem">should have paid ${x.wouldPay == null ? '—' : R(x.wouldPay)}</span>`)}
+          ${td(escHtml(x.error || 'Unknown error'), 'color:#dc2626')}
+        </tr>`).join(''))}
+      ${more(failed.length, 'failures')}` : '';
+
+  const unpaidHtml = unpaid.length ? `
+      <h3 style="font-size:0.95rem;color:#b45309;margin:22px 0 4px">Fell due and not paid — no rate posted</h3>
+      <p style="font-size:0.84rem">These anniversaries arrived and nothing was paid, because the year's rate has not been posted for the pool. They will be paid by the first daily run after a director posts it.</p>
+      ${table(th('Client') + th('Investment') + th('Capital', true),
+        unpaid.slice(0, SHOWN).map(x => `<tr>
+          ${td(who(x))}${td(what(x))}
+          ${td(R(x.capital), 'text-align:right;white-space:nowrap')}
+        </tr>`).join(''))}
+      ${more(unpaid.length, 'anniversaries')}` : '';
+
+  const backlog = report.stillWaiting > unpaid.length
+    ? `<p style="font-size:0.84rem;color:#b45309"><strong>${plural(report.stillWaiting, 'anniversary', 'anniversaries')} in all ${report.stillWaiting === 1 ? 'is' : 'are'} waiting on a posted rate</strong>, counting earlier ones. Admin console → Investment Pools → the solar pool → Returns.</p>` : '';
+
+  const subject = credited.length && !problems
+    ? `Solar distributions credited: ${plural(credited.length, 'wallet')}, ${R(report.total)}`
+    : credited.length
+      ? `Solar distributions: ${credited.length} credited, ${problems} NOT paid — please check`
+      : `Solar distributions NOT paid: ${problems} due — please check`;
+
+  const lead = credited.length
+    ? `<strong>${plural(credited.length, 'yearly solar distribution')}</strong> ${credited.length === 1 ? 'has' : 'have'} been paid into ${credited.length === 1 ? "a client's wallet" : "clients' wallets"}, <strong>${R(report.total)}</strong> in all.`
+    : `No solar distribution was credited in this run.`;
+
+  const textLines = [
+    `Hi ${first_name || 'there'},`, '',
+    credited.length ? `${plural(credited.length, 'yearly solar distribution')} credited, ${R(report.total)} in all (${report.ranBy}).`
+                    : `No solar distribution was credited in this run (${report.ranBy}).`,
+    ...credited.slice(0, SHOWN).map(x => `  ${x.clientName} (${x.investorId}) — ${x.poolName || 'Solar'} year ${x.yearIndex}: ${R(x.amount)}, wallet now ${x.walletNow == null ? 'unknown' : R(x.walletNow)}`),
+    ...(failed.length ? ['', `NOT credited — the payment failed (${failed.length}):`,
+        ...failed.slice(0, SHOWN).map(x => `  ${x.clientName} (${x.investorId}) — ${x.poolName || 'Solar'} year ${x.yearIndex}: ${x.error || 'unknown error'}`)] : []),
+    ...(unpaid.length ? ['', `Fell due and NOT paid — no rate posted (${unpaid.length}):`,
+        ...unpaid.slice(0, SHOWN).map(x => `  ${x.clientName} (${x.investorId}) — ${x.poolName || 'Solar'} year ${x.yearIndex}, due ${day(x.dueOn)}`)] : []),
+    '', `Admin console: ${BASE_URL}/admin/`,
+  ];
+
+  return _send({
+    to: email,
+    type: 'solar_distribution',
+    subject,
+    html: _wrap(`
+      <h2>${credited.length && !problems ? 'Solar distributions credited' : 'Solar distributions'}</h2>
+      <p>Hi ${escHtml(first_name || 'there')}, ${lead}</p>
+      <div class="box">
+        <div class="row"><span class="lbl">Wallets credited</span><span class="val" style="color:#16a34a">${credited.length}</span></div>
+        <div class="row"><span class="lbl">Total credited</span><span class="val gold">${R(report.total)}</span></div>
+        ${problems ? `<div class="row"><span class="lbl">Not paid</span><span class="val" style="color:#dc2626">${problems}</span></div>` : ''}
+        <div class="row"><span class="lbl">Run</span><span class="val">${escHtml(report.ranBy)} · ${day(report.asOf)}</span></div>
+      </div>
+      ${creditedHtml}${failedHtml}${unpaidHtml}${backlog}
+      <p style="font-size:0.82rem;color:#888;margin-top:18px">Each credit is a completed payout on the client's transaction list, reference ANN-&lt;investment&gt;-Y&lt;year&gt;. "Wallet now" is the balance of the wallet the money went to, when this was sent.</p>
+      <a href="${BASE_URL}/admin/" class="btn">Open the admin console →</a>
+    `),
+    text: textLines.join('\n'),
+  });
+}
+
 /* ── Change Request Daily Summary ────────────────────────── */
 function sendChangeRequestSummary(to, { date, stats, requests }) {
   const statusColor = s => ({ pending:'#f59e0b', reviewing:'#eda5ff', approved:'#22c55e', rejected:'#ef4444', implemented:'#3b82f6' }[s] || '#888');
@@ -1683,4 +1798,5 @@ module.exports = {
   sendWithdrawalAlert,
   sendMaturityInstructionConfirmed,
   sendChangeRequestSummary,
+  sendSolarDistributionReport,
 };

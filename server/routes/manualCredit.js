@@ -292,18 +292,23 @@ router.post('/anniversary-returns/run', requireRole('director'), async (req, res
 
     let paid = 0, total = 0;
     const failures = [];
+    const credited = [], failed = [];   // whole, for the email to the admins
     for (const item of payable) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
         const r = await annual.payOne(client, item, { actor: actorFromRequest(req) });
         await client.query('COMMIT');
-        if (r.paid) { paid++; total = annual.round2(total + r.amount); }
+        if (r.paid) {
+          paid++; total = annual.round2(total + r.amount);
+          credited.push({ item, amount: r.amount, reference: r.reference });
+        }
       } catch (err) {
         /* One client's distribution failing must not take the rest of the
            pool with it — the next row is somebody else's money. */
         await client.query('ROLLBACK').catch(() => {});
         failures.push({ investor: item.investorId, year: item.yearIndex, error: err.message });
+        failed.push({ item, error: err.message });
       } finally { client.release(); }
     }
 
@@ -318,7 +323,17 @@ router.post('/anniversary-returns/run', requireRole('director'), async (req, res
       ip: req.ip || null, platform: 'admin',
     });
 
-    res.json({ ...plan, applied: true, paid, total, failures });
+    /* The other admins are told, as they are after the daily run — the
+       director who pressed the button saw the total, and nobody else did.
+       This run looked at one pool, so it does not speak for anniversaries
+       that fell due elsewhere: the daily run reports those. */
+    const who = [req.user?.firstName, req.user?.lastName].filter(Boolean).join(' ') || req.user?.email || 'a director';
+    const notified = await require('../services/solarDistributionNotice').notifyAdmins(pool, {
+      credited, failed, items: mine, ranBy: `${who}, from the admin console`, reportUnpaid: false,
+    });
+
+    res.json({ ...plan, applied: true, paid, total, failures,
+               admins_notified: notified.sent });
   } catch (err) {
     console.error('[anniversary-returns/run]', err);
     res.status(500).json({ error: err.message });

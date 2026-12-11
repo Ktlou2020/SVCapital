@@ -23977,7 +23977,14 @@ async function _poolReturnApply(year) {
       ${r.paid} distribution(s) paid — ${Utils.rand(r.total)}</span>` +
       (r.failures && r.failures.length
         ? `<div style="color:#ef4444;margin-top:6px">${r.failures.length} failed and were left for the daily job:
-           ${_esc(r.failures.map(f => f.investor).join(', '))}</div>` : '');
+           ${_esc(r.failures.map(f => f.investor).join(', '))}</div>` : '') +
+      /* Every admin is emailed the list of who was credited. Said here so the
+         director knows the others have been told — and, when the mail could
+         not be sent, that they have not. */
+      ((r.paid || (r.failures && r.failures.length))
+        ? `<div id="poolReturnsNotified" style="color:var(--text-muted);margin-top:6px">${Number(r.admins_notified) > 0
+            ? `The list of clients credited has been emailed to ${Number(r.admins_notified)} admin user${Number(r.admins_notified) === 1 ? '' : 's'}.`
+            : 'The email to the admin users could not be sent — the credits themselves are not affected.'}</div>` : '');
     Toast.success(`${r.paid} distribution(s) paid`);
     await _renderPoolReturns();
     if (STATE.transactions && STATE.transactions.length) await loadTransactions();

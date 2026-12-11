@@ -29,6 +29,7 @@
 'use strict';
 
 const pool = require('../db/pool');
+const staffRole = require('./staffRole');
 
 /* Every role the rest of the codebase treats as staff. fund_manager is in
    STAFF_ROLES in routes/agreements.js and ADMIN_ROLES in routes/tables.js and
@@ -38,6 +39,8 @@ const STAFF_USER_ROLES = ['admin', 'director', 'fund_manager'];
 /* Seniority in `employees`. Levels below this are staff, not the people who
    action a withdrawal or a FICA review. */
 const SENIOR_LEVELS = ['executive', 'lead'];
+
+const normalise = e => String(e || '').trim().toLowerCase();
 
 const FALLBACK = () => process.env.OPS_ALERT_EMAIL || 'kagiso@svcapital.co.za';
 
@@ -79,6 +82,66 @@ async function staffRecipients() {
   };
 }
 
+/**
+ * Every admin user on the platform — everybody who can use the Admin Console.
+ *
+ * A different question from staffRecipients(), and deliberately a different
+ * answer. That one finds SOMEBODY senior to action a thing, and stops at the
+ * first source that has anyone. This one is asked for a notification that
+ * "all the admin users" are to receive, so it is the UNION of both places an
+ * administrator can be:
+ *
+ *   - `employees` who are active and whose sign-in role works out as admin or
+ *     director. That is title and level, raised by granted apps — so a
+ *     Marketing Coordinator who has been given the Admin Console app is an
+ *     admin user and is on this list, and a Compliance Officer who has been
+ *     deactivated is not. The same function the sign-in path uses decides,
+ *     so the list and the door agree.
+ *   - `users` with role admin or director, for anybody who signs in to the
+ *     console through the main login.
+ *
+ * One entry per address, whichever table it came from and however it was
+ * capitalised. Never empty: with nobody to tell, it tells the operations
+ * address and says that it fell back, because a notification that reaches
+ * nobody looks exactly like one that was delivered.
+ *
+ * @returns {Promise<{to: Array<{id, email, first_name, last_name, role}>, source: string}>}
+ */
+async function adminRecipients() {
+  const { rows: staff } = await pool.query(
+    `SELECT id, email, first_name, last_name, role, level, app_access
+       FROM employees
+      WHERE COALESCE(status, '') = 'active'
+        AND email IS NOT NULL AND btrim(email) <> ''
+      ORDER BY first_name, last_name, id`);
+  const { rows: users } = await pool.query(
+    `SELECT id, email, first_name, last_name, role
+       FROM users
+      WHERE role = ANY($1::text[])
+        AND email IS NOT NULL AND btrim(email) <> ''
+        AND COALESCE(is_active, true) = true
+      ORDER BY first_name, last_name, id`, [staffRole.ADMIN_ROLES]);
+
+  const out = [], seen = new Set();
+  const add = (r, role) => {
+    const key = normalise(r.email);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push({ id: r.id, email: String(r.email).trim(), first_name: r.first_name || null,
+               last_name: r.last_name || null, role });
+  };
+  for (const e of staff) if (staffRole.isAdmin(e)) add(e, staffRole.effectiveRole(e));
+  for (const u of users) add(u, u.role);
+
+  if (out.length) return { to: out, source: 'admins' };
+  console.error('[adminRecipients] No active admin user was found in employees or users — ' +
+                `falling back to ${FALLBACK()}. Check who holds the Admin Console app.`);
+  return {
+    to: [{ id: null, email: FALLBACK(), first_name: null, last_name: null, role: null }],
+    source: 'fallback',
+  };
+}
+
 /* ─── Standing copies ─────────────────────────────────────────────────
    People who must receive a particular notification whether or not they
    hold a staff account.
@@ -98,7 +161,6 @@ const ALWAYS_COPY = {
     : 'Odireleng@svcapital.co.za, Balepi@svcapital.co.za',
 };
 
-const normalise = e => String(e || '').trim().toLowerCase();
 
 /* "Odireleng@svcapital.co.za" greets as Odireleng rather than "there".
 
@@ -145,6 +207,6 @@ function warnIfNotUsers(source, label) {
 }
 
 module.exports = {
-  staffRecipients, warnIfNotUsers, withStandingCopies, nameFromEmail,
+  staffRecipients, adminRecipients, warnIfNotUsers, withStandingCopies, nameFromEmail,
   STAFF_USER_ROLES, SENIOR_LEVELS, ALWAYS_COPY,
 };

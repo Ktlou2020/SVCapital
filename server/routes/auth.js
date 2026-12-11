@@ -937,30 +937,12 @@ router.post('/reset-password', async (req, res) => {
 });
 
 /* ─── Shared helpers ─── */
-/* Elevate a base (title-derived) role using the apps granted to the person, so
-   per-individual app access also grants the role-gated API privileges. */
-function elevateRoleByApps(baseRole, appAccess) {
-  const apps = Array.isArray(appAccess) ? appAccess : [];
-  const RANK = { staff: 0, ifa: 1, fund_manager: 1, admin: 2, director: 3 };
-  let appRole = null;
-  if (apps.includes('director'))   appRole = 'director';
-  else if (apps.includes('admin')) appRole = 'admin';
-  else if (apps.includes('fund'))  appRole = 'fund_manager';
-  else if (apps.includes('ifa'))   appRole = 'ifa';
-  if (appRole && (RANK[appRole] || 0) > (RANK[baseRole] || 0)) return appRole;
-  return baseRole;
-}
-
-function empToJwtRole(role, level) {
-  if (level === 'executive') return 'director';
-  if (!role) return 'staff';
-  const r = role.toLowerCase();
-  if (r.includes('ceo') || r.includes('director') || r.includes('coo') || r.includes('cto')) return 'director';
-  if (r.includes('admin') || r.includes('compliance') || r.includes('finance') ||
-      r.includes('operations') || r.includes('tech lead')) return 'admin';
-  if (r.includes('ifa') || r.includes('adviser') || r.includes('advisor')) return 'ifa';
-  return 'staff';
-}
+/* The role a member of staff signs in with — derived from their job title and
+   level, then raised by the apps they have been granted. Lives in
+   services/staffRole so that "who is an admin" has one answer: the sign-in
+   path and anything that needs to list the admins (who to email, for one)
+   both ask it there. */
+const { elevateRoleByApps, empToJwtRole } = require('../services/staffRole');
 
 async function issueStaffJwt(emp, res) {
   const { rows: userRows } = await pool.query(

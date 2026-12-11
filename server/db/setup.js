@@ -6670,6 +6670,37 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("74. Announce the email when solar distributions are credited", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-solar-panel', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['solar-distribution-email-2026-12',
+         'You are now emailed when solar clients’ yearly distributions are paid',
+         'NOBODY HAS TO OPEN EACH CLIENT TO SEE WHETHER THEY WERE PAID. Whenever a yearly solar '
+         + 'distribution is credited to a wallet, every admin user is emailed the list.\u000A\u000A'
+         + 'WHAT IS IN IT. Each client credited, with their client number; the pool and which '
+         + 'year it was; the rate and the capital it was paid on; the amount; and the balance of '
+         + 'the wallet it went to, after the credit. A sub-account’s distribution names the '
+         + 'sub-account and shows that wallet.\u000A\u000A'
+         + 'IT ALSO SAYS WHAT WAS NOT PAID. A payment that failed is listed with the reason. An '
+         + 'anniversary that fell due that day with no rate posted for the pool’s year is '
+         + 'listed too, on the day it arrives, with a count of everything still waiting on a '
+         + 'rate. If the subject says "NOT paid", something needs a person.\u000A\u000A'
+         + 'WHEN IT IS SENT. After the daily 06:10 run, and after a director distributes a pool '
+         + 'from the console — and only when there is something to say. On a day with no solar '
+         + 'anniversary there is no email.\u000A\u000A'
+         + 'WHO GETS IT. Every active member of staff who can use the Admin Console, and anybody '
+         + 'with an admin or director login. To add somebody, grant them the Admin Console app; '
+         + 'to stop it, remove the app or deactivate them.\u000A\u000A'
+         + 'Clients are not emailed by this. It is a notice to staff.',
+         'Nothing to open: it arrives by email, subject "Solar distributions credited". To see '
+         + 'or post a pool’s yearly rate: Admin console → Investment Pools → the solar pool → '
+         + 'Returns. To change who receives it: Director app → Employees → the person → app access.']);
+      if (rowCount) console.log('✅ Announced the solar distribution email.');
+    });
+
     await step("73. Announce the referral list behind the Referred Investors card", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
