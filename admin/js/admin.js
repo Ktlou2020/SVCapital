@@ -11816,9 +11816,18 @@ async function loadAnalytics(force) {
     const now = Date.now();
     const thirtyDays = 30 * 86400000;
     const newInvestors = STATE.investors.filter(i => now - new Date(i.date_joined) < thirtyDays).length;
-    const referred = STATE.investors.filter(i => i.referred_by).length;
     document.getElementById('an-monthlynew').textContent = newInvestors;
-    document.getElementById('an-referrals').textContent = referred;
+    /* The count comes from the server. It was counted here, from STATE.investors
+       — which holds however many clients this session has loaded, so on a book
+       larger than one page the card understated the referrals it was reporting.
+       The cached figure is shown at once and corrected when the answer arrives;
+       if it never does, the card says so rather than keep a number it cannot
+       stand behind. */
+    const refEl = document.getElementById('an-referrals');
+    refEl.textContent = STATE.investors.filter(i => i.referred_by).length;
+    API._fetch('GET', 'referrals/admin', null, { summary: 1 })
+      .then(r => { refEl.textContent = Number(r.totals.referred); refEl.title = ''; })
+      .catch(() => { refEl.title = 'Counted from the clients loaded in this session — the full count could not be fetched.'; });
 
     /* Achieved, not contracted. This averaged annual_rate — the benchmark —
        and presented it as the cattle return, which is the projected figure the
@@ -16657,6 +16666,257 @@ async function loadPushAnalytics() {
     if (logEl) logEl.textContent = 'Error loading analytics: ' + err.message;
     console.error('[push analytics]', err);
   }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   REFERRED INVESTORS — who was referred, and by whom
+
+   Opened from the Referred Investors card on Analytics, which used to show a
+   number and, pressed, open the whole client list. Two views of one answer
+   from GET /api/referrals/admin:
+
+     Referred clients   one row per client who signed up with a code, and the
+                        investor that code belongs to
+     By referrer        one row per investor whose code was used, most
+                        referrals first — who is actually bringing people in
+
+   Everything a person typed goes through _esc, and nothing typed is put in an
+   inline handler: rows carry data-ref-* attributes and one listener on the
+   panel reads them. A surname with an apostrophe in it broke five buttons in
+   this console once.
+   ═══════════════════════════════════════════════════════════ */
+const REFERRALS = { data: null, tab: 'clients', q: '', referrerId: null };
+
+function _refName(p) {
+  return [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || '—';
+}
+
+/* The rows each tab shows for the current search and filter — one function,
+   so that the table and the CSV cannot disagree about what "these" are. */
+function _refRows(tab) {
+  const d = REFERRALS.data;
+  if (!d) return [];
+  const q = REFERRALS.q.trim().toLowerCase();
+  const has = (...parts) => !q || parts.some(p => String(p || '').toLowerCase().includes(q));
+  if (tab === 'referrers') {
+    return d.referrers.filter(r => has(_refName(r), r.id, r.email, r.code));
+  }
+  return d.referrals.filter(x =>
+    (!REFERRALS.referrerId || (x.referrer && x.referrer.id === REFERRALS.referrerId))
+    && has(_refName(x), x.id, x.email, x.codeUsed,
+           x.referrer && _refName(x.referrer), x.referrer && x.referrer.id, x.referrer && x.referrer.email));
+}
+
+function _refPct(n, of) {
+  return of > 0 ? Math.round((n / of) * 100) + '%' : '—';
+}
+
+async function openReferralsPanel() {
+  Modal.open('referralsModal');
+  const body = document.getElementById('referralsBody');
+  if (!body) return;
+  REFERRALS.tab = 'clients'; REFERRALS.q = ''; REFERRALS.referrerId = null;
+  body.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)"><i class="fa-solid fa-spinner fa-spin"></i> Loading referrals…</div>';
+  try {
+    REFERRALS.data = await API._fetch('GET', 'referrals/admin');
+  } catch (err) {
+    REFERRALS.data = null;
+    body.innerHTML = `<div style="text-align:center;padding:32px;color:var(--text-muted)">
+      <div style="font-weight:700;margin-bottom:6px">The referral list could not be loaded.</div>
+      <div style="font-size:0.82rem;margin-bottom:14px">${_esc((err && err.message) || 'Unknown error')}</div>
+      <button class="btn btn--outline btn--sm" data-ref-act="reload">Try again</button></div>`;
+    _refBind(body);
+    return;
+  }
+  /* The card may have been drawn from a partial cache; this is the real count. */
+  const card = document.getElementById('an-referrals');
+  if (card) card.textContent = Number(REFERRALS.data.totals.referred);
+  _refRender();
+}
+
+function _refBind(body) {
+  if (body._refBound) return;
+  body._refBound = true;
+  body.addEventListener('click', e => {
+    const t = e.target.closest('[data-ref-act]');
+    if (!t) return;
+    const act = t.dataset.refAct;
+    if (act === 'reload')      openReferralsPanel();
+    else if (act === 'tab')    { REFERRALS.tab = t.dataset.refTab; if (REFERRALS.tab === 'referrers') REFERRALS.referrerId = null; _refRender(); }
+    else if (act === 'csv')    _refExportCSV();
+    else if (act === 'clear')  { REFERRALS.referrerId = null; _refRender(); }
+    else if (act === 'theirs') { REFERRALS.referrerId = t.dataset.refId; REFERRALS.tab = 'clients'; REFERRALS.q = ''; _refRender(); }
+    else if (act === 'open')   _refOpenInvestor(t.dataset.refId);
+  });
+  body.addEventListener('input', e => {
+    if (e.target.id !== 'referralsSearch') return;
+    REFERRALS.q = e.target.value;
+    _refRenderTable();
+  });
+}
+
+/* A client's record opens from the list the console already holds. One that
+   is not loaded — the list is paged — is not silently ignored: the operator
+   is told where to find it. */
+function _refOpenInvestor(id) {
+  if (STATE.investors.some(i => i.id === id)) {
+    Modal.close('referralsModal');
+    viewInvestor(id);
+  } else {
+    Toast.info(`${id} is not among the clients loaded in this session. Search for it under Clients.`);
+  }
+}
+
+function _refRender() {
+  const body = document.getElementById('referralsBody');
+  const d = REFERRALS.data;
+  if (!body || !d) return;
+  _refBind(body);
+  const t = d.totals;
+  const tile = (label, value, sub) => `
+    <div style="flex:1 1 160px;border:1px solid var(--border);border-radius:10px;padding:12px 14px">
+      <div style="font-size:0.66rem;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--text-muted)">${label}</div>
+      <div style="font-size:1.35rem;font-weight:800;margin-top:2px">${value}</div>
+      <div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px">${sub}</div>
+    </div>`;
+  const tabBtn = (key, label, n) => `
+    <button type="button" class="btn btn--sm ${REFERRALS.tab === key ? 'btn--primary' : 'btn--outline'}"
+            data-ref-act="tab" data-ref-tab="${key}" aria-pressed="${REFERRALS.tab === key}">${label} (${n})</button>`;
+
+  if (!t.referred) {
+    body.innerHTML = `<div style="text-align:center;padding:40px;color:var(--text-muted)">
+      <div style="font-weight:700;margin-bottom:6px">Nobody has signed up with a referral code yet.</div>
+      <div style="font-size:0.82rem">When a client joins using an investor's code or link, they will be listed here with the investor who referred them.</div></div>`;
+    return;
+  }
+
+  body.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+      ${tile('Referred clients', Number(t.referred), `signed up with a referral code`)}
+      ${tile('Have invested', Number(t.invested), `${_refPct(t.invested, t.referred)} of those referred`)}
+      ${tile('Capital they invested', Utils.rand(t.capitalInvested), `new capital, reinvestments excluded`)}
+      ${tile('Investors who referred', Number(t.referrers), `at least one client each`)}
+    </div>
+    ${t.unmatched ? `
+    <div id="referralsOrphans" style="border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.8rem;color:var(--text-muted)">
+      <strong style="color:var(--text)">${Number(t.unmatched)} of these used a code that matches no other investor</strong>
+      — a mistyped code, or one from a campaign. They are in the list, marked as unmatched.
+      <span style="display:block;margin-top:4px">${d.unmatchedCodes.slice(0, 8).map(c =>
+        `<span class="badge badge--orange" style="margin:2px 4px 2px 0">${_esc(c.code)} × ${Number(c.count)}</span>`).join('')}${
+        d.unmatchedCodes.length > 8 ? ` and ${d.unmatchedCodes.length - 8} more` : ''}</span>
+    </div>` : ''}
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+      ${tabBtn('clients', 'Referred clients', Number(t.referred))}
+      ${tabBtn('referrers', 'By referrer', Number(t.referrers))}
+      <div class="tbl-search" style="flex:1 1 220px;min-width:180px"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="referralsSearch" placeholder="Search a name, email, client number or code…" autocomplete="off" /></div>
+      <button type="button" class="btn btn--outline btn--sm" data-ref-act="csv"><i class="fa-solid fa-file-csv" style="margin-right:6px"></i>Export CSV</button>
+    </div>
+    <div id="referralsTable"></div>`;
+  const search = document.getElementById('referralsSearch');
+  if (search) search.value = REFERRALS.q;
+  _refRenderTable();
+}
+
+function _refRenderTable() {
+  const host = document.getElementById('referralsTable');
+  const d = REFERRALS.data;
+  if (!host || !d) return;
+  const rows = _refRows(REFERRALS.tab);
+  const th = (label, right) => `<th style="text-align:${right ? 'right' : 'left'};padding:8px 10px;font-size:0.68rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);white-space:nowrap">${label}</th>`;
+  const td = (inner, right) => `<td style="padding:9px 10px;vertical-align:top;${right ? 'text-align:right;white-space:nowrap' : ''}">${inner}</td>`;
+  const person = p => `
+    <button type="button" data-ref-act="open" data-ref-id="${_esc(p.id)}" title="Open this client's record"
+            style="background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--text);cursor:pointer;text-align:left">${_esc(_refName(p))}</button>
+    <div style="font-size:0.72rem;color:var(--text-muted)">${_esc(p.id)}${p.email ? ' · ' + _esc(p.email) : ''}</div>`;
+  const empty = `<div style="text-align:center;padding:28px;color:var(--text-dim);font-size:0.85rem">Nothing matches that search.</div>`;
+
+  let filterNote = '';
+  if (REFERRALS.tab === 'clients' && REFERRALS.referrerId) {
+    const r = d.referrers.find(x => x.id === REFERRALS.referrerId);
+    filterNote = `<div id="referralsFilterNote" style="font-size:0.8rem;color:var(--text-muted);margin-bottom:8px">
+      Showing the ${rows.length} client${rows.length === 1 ? '' : 's'} referred by <strong style="color:var(--text)">${_esc(r ? _refName(r) : REFERRALS.referrerId)}</strong>.
+      <button type="button" class="btn btn--outline btn--sm" data-ref-act="clear" style="margin-left:8px">Show everyone</button></div>`;
+  }
+
+  if (REFERRALS.tab === 'referrers') {
+    host.innerHTML = !rows.length ? empty : `
+      <div style="overflow-x:auto;max-height:52vh;overflow-y:auto;border:1px solid var(--border);border-radius:10px">
+      <table id="referralsReferrersTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:720px">
+        <thead style="position:sticky;top:0;background:var(--dark-2)"><tr style="border-bottom:1px solid var(--border)">
+          ${th('Investor')}${th('Their code')}${th('Referred', true)}${th('Invested', true)}${th('Conversion', true)}${th('Capital from referrals', true)}${th('Latest referral')}${th('')}
+        </tr></thead>
+        <tbody>${rows.map(r => `
+          <tr data-referrer-id="${_esc(r.id)}" style="border-bottom:1px solid var(--border)">
+            ${td(person(r))}
+            ${td(`<code>${_esc(r.code)}</code>`)}
+            ${td(`<strong>${Number(r.referred)}</strong>`, true)}
+            ${td(Number(r.invested), true)}
+            ${td(_refPct(r.invested, r.referred), true)}
+            ${td(Utils.rand(r.capitalInvested), true)}
+            ${td(Utils.date(r.lastReferralAt))}
+            ${td(`<button type="button" class="btn btn--outline btn--sm" data-ref-act="theirs" data-ref-id="${_esc(r.id)}">See who</button>`, true)}
+          </tr>`).join('')}
+        </tbody>
+      </table></div>`;
+    return;
+  }
+
+  host.innerHTML = filterNote + (!rows.length ? empty : `
+    <div style="overflow-x:auto;max-height:52vh;overflow-y:auto;border:1px solid var(--border);border-radius:10px">
+    <table id="referralsClientsTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:760px">
+      <thead style="position:sticky;top:0;background:var(--dark-2)"><tr style="border-bottom:1px solid var(--border)">
+        ${th('Referred client')}${th('Joined')}${th('Status')}${th('Invested', true)}${th('Referred by')}
+      </tr></thead>
+      <tbody>${rows.map(x => `
+        <tr data-referred-id="${_esc(x.id)}" style="border-bottom:1px solid var(--border)">
+          ${td(person(x))}
+          ${td(Utils.date(x.joinedAt))}
+          ${td(Utils.statusBadge(x.status) + (x.archived ? ' <span class="badge badge--gray">Archived</span>' : ''))}
+          ${td(x.invested ? `<strong>${Utils.rand(x.capitalInvested)}</strong><div style="font-size:0.72rem;color:var(--text-muted)">${Number(x.investments)} investment${x.investments === 1 ? '' : 's'}</div>`
+                          : '<span style="color:var(--text-muted)">Not yet</span>', true)}
+          ${td(x.referrer
+            ? person(x.referrer) + `<div style="font-size:0.72rem;color:var(--text-muted)">code <code>${_esc(x.codeUsed)}</code></div>`
+            : `<span class="badge badge--orange">Unmatched</span><div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px">typed <code>${_esc(x.codeUsed)}</code>, which matches no other investor's code</div>`)}
+        </tr>`).join('')}
+      </tbody>
+    </table></div>`);
+}
+
+/* What is on screen, as a file — the current tab, with the current search and
+   filter applied. A cell that begins with = + - or @ is prefixed so that a
+   spreadsheet reads it as text: these are names and codes people typed. */
+function _refCSV(tab) {
+  const cell = v => {
+    let s = v == null ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const day = v => (v ? new Date(v).toISOString().slice(0, 10) : '');
+  const rows = _refRows(tab);
+  const lines = tab === 'referrers'
+    ? [['Referrer', 'Client number', 'Email', 'Referral code', 'Clients referred', 'Of whom invested', 'Capital from referrals', 'Latest referral'],
+       ...rows.map(r => [_refName(r), r.id, r.email, r.code, r.referred, r.invested, Number(r.capitalInvested).toFixed(2), day(r.lastReferralAt)])]
+    : [['Referred client', 'Client number', 'Email', 'Joined', 'Status', 'Archived', 'Has invested', 'Investments', 'Capital invested', 'First invested',
+        'Code used', 'Referred by', 'Referrer client number', 'Referrer email'],
+       ...rows.map(x => [_refName(x), x.id, x.email, day(x.joinedAt), x.status || '', x.archived ? 'yes' : 'no', x.invested ? 'yes' : 'no',
+                         x.investments, Number(x.capitalInvested).toFixed(2), day(x.firstInvestedAt), x.codeUsed,
+                         x.referrer ? _refName(x.referrer) : 'UNMATCHED', x.referrer ? x.referrer.id : '', x.referrer ? x.referrer.email : ''])];
+  return { text: lines.map(l => l.map(cell).join(',')).join('\n'), count: rows.length };
+}
+
+function _refExportCSV() {
+  const tab = REFERRALS.tab;
+  const { text, count } = _refCSV(tab);
+  if (!count) { Toast.info('There is nothing in this view to export.'); return; }
+  /* The BOM is what makes Excel read the file as UTF-8, so that a name with
+     an accent in it survives being opened. */
+  const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8;' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url;
+  a.download = `${tab === 'referrers' ? 'referrers' : 'referred-clients'}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click(); URL.revokeObjectURL(url);
+  Toast.success(`${count} row${count === 1 ? '' : 's'} exported`);
 }
 
 async function openPushSubscribersModal() {

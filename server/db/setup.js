@@ -6670,6 +6670,38 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("73. Announce the referral list behind the Referred Investors card", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-handshake', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['referrals-list-2026-12',
+         'The Referred Investors card now opens the list: who was referred, and by whom',
+         'THE CARD USED TO SHOW A NUMBER AND, PRESSED, OPEN THE WHOLE CLIENT LIST. It now opens '
+         + 'the referrals themselves.\u000A\u000A'
+         + 'REFERRED CLIENTS. One row for each client who signed up with a referral code: their '
+         + 'name, client number and email, the date they joined, their FICA status, what they have '
+         + 'invested — and beside them the investor who referred them, with the code that was '
+         + 'used.\u000A\u000A'
+         + 'BY REFERRER. The same thing turned round: every investor whose code has been used, '
+         + 'most referrals first, with how many of their referrals went on to invest, the '
+         + 'conversion rate, and the capital those clients brought. "See who" on any row shows '
+         + 'that investor’s referrals.\u000A\u000A'
+         + 'SEARCH AND EXPORT. Search by a name, an email, a client number or a code, on either '
+         + 'side of the referral. Export CSV saves exactly what is on screen, search and filter '
+         + 'included.\u000A\u000A'
+         + 'THREE THINGS WORTH KNOWING. (1) "Invested" is new capital, counted from the '
+         + 'investments themselves; reinvested money is not counted twice and a cancelled '
+         + 'investment is not counted at all. (2) Some clients typed a code that matches no '
+         + 'investor — a typing mistake, or a campaign code. They are listed and marked '
+         + 'Unmatched, with what they typed, rather than left out. (3) The number on the card is '
+         + 'now the full count. It was counted from the clients loaded on your screen, so on a '
+         + 'long client list it could read low.',
+         'Admin console → Analytics → Investor Segments → press the Referred Investors card.']);
+      if (rowCount) console.log('✅ Announced the referral list.');
+    });
+
     await step("72. Announce the Fraud Alerts page", async () => {
       /* A public page rather than a console or portal screen, and announced
          anyway: it is the link staff will be asked for the first time a

@@ -2082,7 +2082,7 @@
           <div class="stat-card stat-card--gold" style="cursor:pointer" onclick="navigate('investments',document.querySelector('[data-view=investments]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-percent"></i></div></div><div class="stat-card__value" id="an-cattle-return">—</div><div class="stat-card__label">Avg Cattle Return</div></div>
           <div class="stat-card stat-card--green" style="cursor:pointer" onclick="navigate('products',document.querySelector('[data-view=products]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-bolt"></i></div></div><div class="stat-card__value" id="an-min-investment">—</div><div class="stat-card__label">Lowest Min. Investment</div></div>
           <div class="stat-card stat-card--blue" style="cursor:pointer" onclick="navigate('investors',document.querySelector('[data-view=investors]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-user-plus"></i></div></div><div class="stat-card__value" id="an-monthlynew">—</div><div class="stat-card__label">New Investors (30d)</div></div>
-          <div class="stat-card stat-card--purple" style="cursor:pointer" onclick="navigate('investors',document.querySelector('[data-view=investors]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-handshake"></i></div></div><div class="stat-card__value" id="an-referrals">—</div><div class="stat-card__label">Referred Investors</div></div>
+          <div class="stat-card stat-card--purple" style="cursor:pointer" role="button" tabindex="0" title="See who was referred, and by whom" onclick="openReferralsPanel()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openReferralsPanel()}"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-handshake"></i></div></div><div class="stat-card__value" id="an-referrals">—</div><div class="stat-card__label">Referred Investors</div></div>
         </div>
 
         <div class="grid-2">
@@ -4242,6 +4242,20 @@
 </div>
 
 <!-- Push Subscribers Modal -->
+<!-- Referrals: who was referred, and by whom. Opened from the Referred
+     Investors card on Analytics. -->
+<div class="modal-overlay" id="referralsModal" onclick="if(event.target===this)Modal.close('referralsModal')">
+  <div class="modal" style="max-width:1080px;width:96vw">
+    <div class="modal__header">
+      <h3 class="modal__title"><i class="fa-solid fa-handshake" style="color:var(--purple);margin-right:8px"></i>Referred Investors</h3>
+      <button class="modal__close" onclick="Modal.close('referralsModal')" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal__body">
+      <div id="referralsBody"></div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="pushSubscribersModal" onclick="if(event.target===this)Modal.close('pushSubscribersModal')">
   <div class="modal" style="max-width:560px">
     <div class="modal__header">
@@ -5699,7 +5713,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.3/jspdf.plugin.autotable.min.js"></script>
 <script src="../js/api.js?v=33"></script>
 <script src="../js/investor-documents.js?v=9"></script>
-<script src="js/admin.js?v=254"></script>
+<script src="js/admin.js?v=255"></script>
 <!-- sv-intelligence.js hidden -->
 </body>
 </html>
