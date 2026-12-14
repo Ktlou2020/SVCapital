@@ -20,6 +20,9 @@ const audit        = require('../services/audit');
 const { validateStoredFile } = require('../services/uploadedFile');
 const { staffRecipients, warnIfNotUsers } = require('../services/staffRecipients');
 const { recordTransaction, actorFromRequest } = require('../services/ledger');
+/* What a client may read and write here. Default-deny for the client role:
+   see the file for the attack that made it necessary. */
+const clientRules   = require('../services/clientWriteRules');
 
 /* ─── Lazy-load push service (graceful if web-push not installed yet) ─── */
 let _pushSvc = null;
@@ -498,6 +501,13 @@ router.get('/:table', requireAuth, validateTable, async (req, res) => {
     // ─── Role-based access control ───
     const isAdminOrDirector = ['admin', 'director', 'fund_manager'].includes(req.user.role);
     limit = Math.min(isAdminOrDirector ? 10000 : 500, limit);
+
+    /* A client reads their own rows and the product catalogue. Every other
+       table was readable by any signed-in client unless somebody had thought
+       to list it — which is how one of them read the users table. */
+    if (!clientRules.clientMayRead(req.user.role, table)) {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
 
     // employee tables: admins get all; staff with empId are filtered to their own rows
     const isLeadOrExec = ['lead', 'executive'].includes(req.user.level);
@@ -1129,6 +1139,9 @@ router.get('/:table/:id', requireAuth, validateTable, async (req, res) => {
     if (!isAdminOrDirector && ADMIN_ONLY_TABLES && ADMIN_ONLY_TABLES.has(table)) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
+    if (!clientRules.clientMayRead(req.user.role, table)) {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
 
 
     let rows;
@@ -1298,6 +1311,22 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
 
     const _mandateRefusal = mandateRefusal(table, body, req.user && req.user.role);
     if (_mandateRefusal) return res.status(403).json({ error: _mandateRefusal });
+
+    /* Before anything ACTS on the body: whether this caller may create this
+       at all, and with what. For a client it pins the row to their own
+       account, drops every column they have no business sending, and forces
+       the ones that are a decision — a deposit is pending, a document is
+       unreviewed — whatever the request claimed.
+
+       After the two refusals above, on purpose. They only read, and each
+       says something specific: a group's mandate sent here is refused with
+       where it CAN be changed, and a create that tried to carry one is
+       refused whole. Dropping those columns first would turn both into a
+       save that quietly did less than it was asked. */
+    {
+      const _refusal = await clientRules.guardCreate(pool, req.user, table, body);
+      if (_refusal) return res.status(_refusal.status).json({ error: _refusal.error });
+    }
 
     const isPrivileged = ['admin', 'director', 'fund_manager'].includes(req.user.role);
     ALWAYS_PROTECTED_COLS.forEach(c => delete body[c]);
@@ -1728,8 +1757,13 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
        amount is already signed, so a relative move handles credit and debit
        alike, and doing it here makes it atomic with the row. */
     const _moneyTypes = ['deposit', 'payout', 'referral_bonus', 'return', 'adjustment'];
+    /* isPrivileged is the second lock on the same door. guardCreate above
+       already refuses these types to a client and forces a client's deposit
+       to pending; this says it again at the line that moves the money, so
+       that no future change to the guard can make a wallet credit reachable
+       by somebody who is not staff. */
     const _isMoneyInsert = table === 'transactions' && body.status === 'completed' &&
-      body.investor_id && _moneyTypes.includes(body.type);
+      body.investor_id && _moneyTypes.includes(body.type) && isPrivileged;
 
     let rows;
     if (_isMoneyInsert) {
@@ -2158,6 +2192,10 @@ router.put('/:table/:id', requireAuth, validateTable, async (req, res) => {
       return res.status(403).json({ error: `Use /api/users for table: ${table}` });
     if (ADMIN_WRITE_TABLES.has(table) && !['admin','director','fund_manager'].includes(req.user.role))
       return res.status(403).json({ error: 'Forbidden.' });
+    {
+      const _refusal = clientRules.guardReplace(req.user, table);
+      if (_refusal) return res.status(_refusal.status).json({ error: _refusal.error });
+    }
 
     // Investor data isolation: verify record ownership before UPDATE
     if (req.user.role === 'investor' && INVESTOR_COLS[table]) {
@@ -2280,6 +2318,17 @@ router.patch('/:table/:id', requireAuth, validateTable, async (req, res) => {
     const _mandateRefusal = mandateRefusal(table, body, req.user && req.user.role);
     if (_mandateRefusal) return res.status(403).json({ error: _mandateRefusal });
 
+    /* What this caller may change on this row. A client cannot PATCH a
+       transaction or a KYC document at all — that was the whole attack: its
+       own deposit to 'completed', its own documents to 'approved' — and on
+       its own record may touch the profile, the recurring order and the bank
+       details, which go back to 'pending' when they change. After the two
+       refusals above for the same reason as on create: they say why. */
+    {
+      const _refusal = await clientRules.guardUpdate(pool, req.user, table, body);
+      if (_refusal) return res.status(_refusal.status).json({ error: _refusal.error });
+    }
+
     const isPrivileged = ['admin', 'director', 'fund_manager'].includes(req.user.role);
     ALWAYS_PROTECTED_COLS.forEach(c => delete body[c]);
     if (!isPrivileged) {
@@ -2353,6 +2402,13 @@ router.patch('/:table/:id', requireAuth, validateTable, async (req, res) => {
        wallet; the credit moved into the transaction and the guard was left
        behind.) */
     let rows, _didCompleteNow = false, _withdrawalRefundDone = false;
+    /* Completing or rejecting a transaction credits or refunds a wallet. The
+       second lock, behind guardUpdate: nobody who is not staff reaches either
+       branch, whatever the guard is later changed to allow. */
+    if (table === 'transactions' && !isPrivileged
+        && (body.status === 'completed' || body.status === 'rejected')) {
+      return res.status(403).json({ error: 'Forbidden.' });
+    }
     if (table === 'transactions' && body.status === 'completed') {
       const dbClient = await pool.connect();
       try {
@@ -2909,6 +2965,14 @@ router.delete('/:table/:id', requireAuth, validateTable, async (req, res) => {
        ['investors','investment_pools'].includes(table)) &&
       !['admin','director','fund_manager'].includes(req.user.role)
     ) return res.status(403).json({ error: 'Forbidden — admin only.' });
+
+    /* This handler had no ownership test for a client at all: any signed-in
+       client could delete any row of anybody's transactions, investments or
+       documents. A client now deletes one thing — their own waitlist entry. */
+    {
+      const _refusal = await clientRules.guardDelete(pool, req.user, table, key, req.params.id);
+      if (_refusal) return res.status(_refusal.status).json({ error: _refusal.error });
+    }
 
     // Employee data isolation: staff can only delete their own rows
     if (req.user.empId && !['admin','director','fund_manager'].includes(req.user.role)) {

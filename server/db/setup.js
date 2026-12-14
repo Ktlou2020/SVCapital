@@ -6670,6 +6670,20 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("75. Quarantine the accounts created in the attack of 13 December 2026", async () => {
+      /* Six client accounts, registered by one script, that approved their
+         own FICA and credited their own wallets through the table API. The
+         hole is closed in services/clientWriteRules.js; this freezes what
+         came through it. Nothing is deleted, the before-state goes to the
+         audit log, and a second run does nothing. See the service. */
+      const out = await require('../services/incident20261213').quarantine(pool);
+      if (out.already) return;
+      if (out.quarantined.length) {
+        console.log(`✅ Quarantined ${out.quarantined.length} attack account(s): ${out.quarantined.join(', ')} — `
+                  + `${out.transactions} transaction(s) voided.`);
+      }
+    });
+
     await step("74. Announce the email when solar distributions are credited", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
