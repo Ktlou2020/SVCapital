@@ -401,7 +401,7 @@ const EMPLOYEE_OWNED_COLS = {
 /* ─── Columns to strip from responses ─── */
 const STRIP_COLS = {
   investors: ['totp_secret', 'totp_temp_secret'],
-  users: ['password_hash', 'staff_pin', 'totp_secret', 'totp_temp_secret'],
+  users: ['password_hash', 'staff_pin', 'totp_secret', 'totp_temp_secret', 'email_confirm_hash'],
   /* totp_secret is as good as the password: anybody holding it can generate
      valid codes for that account forever, so it is stripped unconditionally,
      from the employee themselves as much as from an admin — nothing outside the

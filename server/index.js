@@ -269,6 +269,7 @@ app.post('/api/investors/push-token', require('./middleware/auth').requireAuth, 
   require('./routes/push')(req, res, next);
 });
 app.use('/api/privacy',     require('./routes/privacy'));
+app.use('/api/email-confirmation', require('./routes/emailConfirm'));
 app.use('/api/withdrawals', require('./routes/withdrawals'));
 app.use('/api/analytics',  require('./routes/friction'));
 app.use('/api/analytics',  require('./routes/analytics-extra'));
@@ -415,6 +416,20 @@ app.get('/.well-known/assetlinks.json', (_req, res) =>
   });
   app.get('/reset-password', resetHandler);
   app.get('/reset-password.html', resetHandler);
+}
+
+/* ─── Confirm-your-email page — before the .html redirect, for the same
+   reason: the emailed link is /confirm-email.html?token=… and the redirect
+   would otherwise strip it to a path the catch-all answers with the landing
+   page, token and all. Never cached: it is a page about one account. ─── */
+{
+  const confirmFile = path.join(__dirname, '..', 'portal', 'confirm-email.html');
+  const confirmHandler = (_req, res) => res.sendFile(confirmFile, {
+    headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate', Pragma: 'no-cache', Expires: '0',
+               'Referrer-Policy': 'no-referrer' },
+  });
+  app.get('/confirm-email', confirmHandler);
+  app.get('/confirm-email.html', confirmHandler);
 }
 
 /* ─── /register → the signup form ─────────────────────────────────────

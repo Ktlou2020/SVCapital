@@ -464,11 +464,23 @@ router.post('/register', registerLimiter, async (req, res) => {
     const hash = await bcrypt.hash(password, 12);
 
     // Create user
+    /* email_confirm_pending: this is the one door through which an address
+       arrives that nobody has shown to be theirs. See services/emailConfirm. */
     const { rows: [newUser] } = await pool.query(`
-      INSERT INTO users (email, password_hash, role, first_name, last_name)
-      VALUES ($1, $2, $3, $4, $5)
+      INSERT INTO users (email, password_hash, role, first_name, last_name, email_confirm_pending)
+      VALUES ($1, $2, $3, $4, $5, true)
       RETURNING id, email, role, first_name, last_name
     `, [email.toLowerCase().trim(), hash, userRole, firstName.trim(), lastName.trim()]);
+
+    /* The link, sent after the response and never in its way: a sign-up
+       must not fail because an email could not be sent. The dashboard
+       offers "Send it again". */
+    setImmediate(async () => {
+      try {
+        const out = await emailConfirm.issue(pool, newUser.id);
+        if (out.token) await emailService.sendEmailConfirmation(out.email, { firstName: out.firstName, token: out.token });
+      } catch (err) { console.error('[email] confirmation link failed:', err.message); }
+    });
 
     // Auto-create investor profile
     if (userRole === 'investor') {
@@ -657,6 +669,10 @@ router.post('/register', registerLimiter, async (req, res) => {
         lastName:   newUser.last_name,
         investorId: newUser.investor_id || null,
       },
+      /* Nothing a client has to act on now reads this; the dashboard asks
+         /api/email-confirmation. Here so a sign-up screen can say "check
+         your inbox". */
+      emailConfirmPending: true,
       redirect: '/portal/',
     });
   } catch (err) {
@@ -933,8 +949,10 @@ router.post('/reset-password', async (req, res) => {
     if (!tokenRows[0]) return res.status(400).json({ error: 'This reset link has already been used or has expired. Please request a new one.' });
 
     const hash = await bcrypt.hash(password, 12);
+    /* Whoever completes a reset has read mail sent to this address, which
+       is the same proof the confirmation link asks for. */
     const { rows } = await pool.query(
-      'UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2 RETURNING email',
+      `UPDATE users SET password_hash = $1, updated_at = NOW(), ${emailConfirm.confirmedByResetSQL()} WHERE id = $2 RETURNING email`,
       [hash, payload.sub]
     );
     if (!rows[0]) return res.status(404).json({ error: 'User not found.' });
@@ -961,6 +979,7 @@ router.post('/reset-password', async (req, res) => {
    path and anything that needs to list the admins (who to email, for one)
    both ask it there. */
 const { elevateRoleByApps, empToJwtRole } = require('../services/staffRole');
+const emailConfirm = require('../services/emailConfirm');
 
 async function issueStaffJwt(emp, res) {
   const { rows: userRows } = await pool.query(

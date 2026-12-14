@@ -87,6 +87,16 @@ fs.mkdirSync(WWW, { recursive: true });
 // Layer 1: Copy portal files to www root
 copyDir(PORTAL, WWW);
 
+/* PAGES THE WEBSITE SERVES THAT THE APP HAS NO USE FOR.
+   portal/confirm-email.html is opened from a link in an email, which goes to
+   the website whatever device it is read on. Bundled, it would be a page
+   nothing in the app links to, with no API base injected, that
+   check-app-external-links would rightly ask to be listed. Left out. */
+for (const webOnly of ['confirm-email.html']) {
+  const p = path.join(WWW, webOnly);
+  if (fs.existsSync(p)) fs.unlinkSync(p);
+}
+
 // Layer 2: Copy shared js/, css/, and assets/
 copyDir(JS_DIR, path.join(WWW, 'js'));
 copyDir(CSS_DIR, path.join(WWW, 'css'));

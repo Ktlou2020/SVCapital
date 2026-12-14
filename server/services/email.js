@@ -523,6 +523,36 @@ function sendPasswordReset(email, firstName, resetLink) {
   });
 }
 
+/* ── Confirm your email address ───────────────────────────────
+   Sent by the sign-up form, and again whenever the client asks. The link
+   opens a page with one button; it is the button that confirms, so a mail
+   scanner following the link confirms nothing. Says plainly what to do if
+   the reader never opened an account, because that reader exists: it is
+   whoever's address somebody else typed. */
+function sendEmailConfirmation(email, { firstName, token }) {
+  const link = `${BASE_URL}/confirm-email.html?token=${encodeURIComponent(token)}`;
+  return _send({
+    to: email,
+    type: 'email_confirmation',
+    subject: 'Confirm your email address for SV Capital',
+    html: _wrap(`
+      <h2>Confirm your email address</h2>
+      <p>Hi ${escHtml(firstName || 'there')}, thank you for opening an SV Capital account.
+         Please confirm that this address is yours.</p>
+      <a href="${link}" class="btn">Confirm my email address →</a>
+      <p style="margin-top:20px">The link opens a page with one button. It works for 3 days.</p>
+      <p>You can use your account in the meantime. Withdrawals and gifts unlock once you have confirmed.</p>
+      <p style="margin-top:24px;font-size:0.82rem;color:#999">
+        If you did not open an SV Capital account, ignore this email and do not press the button.
+        Somebody has typed your address by mistake, and without your confirmation nothing can be paid out of that account.
+      </p>
+    `),
+    text: `Hi ${firstName || 'there'}, please confirm your email address for SV Capital: ${link} `
+        + '(the link opens a page with one button, and works for 3 days). '
+        + 'If you did not open an SV Capital account, ignore this email.',
+  });
+}
+
 /* ── Staff setup code ─────────────────────────────────────────
    The six digits a new member of staff types to begin setting up their
    authenticator. The code is the whole message: no link, because the screen
@@ -1778,6 +1808,7 @@ function sendStokvelInviteCode(to, { code, stokvelName, minutes }) {
 }
 
 module.exports = {
+  sendEmailConfirmation,
   sendStokvelInviteCode,
   sendStaffSetupCode,
   sendOpsAlert,

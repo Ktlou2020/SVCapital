@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SV Capital — Confirm your email address</title>
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --orange:      #FF9B0C;
+      --orange-dark: #E56200;
+      --green:       #22C55E;
+      --red:         #EF4444;
+      --text-h:      #1a1a1a;
+      --text-body:   #303030;
+      --text-muted:  #6b7280;
+      --bg:          #F7F8FA;
+      --bg-white:    #FFFFFF;
+      --border:      rgba(0,0,0,0.09);
+      --shadow-lg:   0 20px 60px rgba(0,0,0,0.14);
+      --font:        'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    }
+    html, body {
+      min-height: 100vh;
+      background: var(--bg);
+      font-family: var(--font);
+      color: var(--text-body);
+      -webkit-font-smoothing: antialiased;
+    }
+    body { display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+    .card { width: 100%; max-width: 440px; background: var(--bg-white); border-radius: 20px; box-shadow: var(--shadow-lg); overflow: hidden; }
+    .card-header { background: #303030; padding: 28px 36px 24px; text-align: center; }
+    .brand { font-size: 1.35rem; font-weight: 900; letter-spacing: -0.3px; }
+    .brand-sv  { color: #ff9b0c; }
+    .brand-cap { color: #fff; }
+    .card-body { padding: 36px 36px 32px; }
+    .eyebrow { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.12em; font-weight: 700; color: var(--orange-dark); margin-bottom: 8px; }
+    h1 { font-size: 1.5rem; font-weight: 900; color: var(--text-h); letter-spacing: -0.03em; line-height: 1.15; margin-bottom: 8px; }
+    p.sub { font-size: 0.9rem; color: var(--text-muted); line-height: 1.6; margin-bottom: 24px; }
+    .btn {
+      display: block; width: 100%; padding: 14px 18px; border: 0; border-radius: 12px; cursor: pointer;
+      background: var(--orange); color: #1a1a1a; font: inherit; font-size: 0.95rem; font-weight: 800;
+      text-align: center; text-decoration: none;
+    }
+    .btn:hover { background: var(--orange-dark); color: #fff; }
+    .btn:focus-visible { outline: 3px solid #1a1a1a; outline-offset: 2px; }
+    .btn[disabled] { opacity: 0.6; cursor: default; }
+    .btn--quiet { background: transparent; border: 1px solid var(--border); color: var(--text-body); font-weight: 600; margin-top: 12px; }
+    .btn--quiet:hover { background: var(--bg); color: var(--text-h); }
+    .note { font-size: 0.8rem; color: var(--text-muted); line-height: 1.55; margin-top: 18px; }
+    .state { display: none; }
+    .state.on { display: block; }
+    .mark { width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 1.6rem; font-weight: 900; margin-bottom: 16px; color: #fff; }
+    .mark--ok  { background: var(--green); }
+    .mark--bad { background: var(--red); }
+    @media (max-width: 420px) { .card-header, .card-body { padding-left: 24px; padding-right: 24px; } }
+  </style>
+</head>
+<body>
+
+<main class="card">
+  <div class="card-header">
+    <div class="brand"><span class="brand-sv">SV</span> <span class="brand-cap">Capital</span></div>
+  </div>
+  <div class="card-body">
+
+    <!-- The link has been opened. Nothing is confirmed until the button is pressed:
+         mail scanners open every link in a message, and must not be able to
+         confirm an address on its owner's behalf. -->
+    <div class="state on" id="askState">
+      <div class="eyebrow">One step</div>
+      <h1>Confirm your email address</h1>
+      <p class="sub">Press the button to confirm that this address is yours and that you opened an SV Capital account with it.</p>
+      <button class="btn" id="confirmBtn" type="button">Confirm my email address</button>
+      <p class="note">If you did not open an SV Capital account, do not press the button — close this page and nothing will happen. Somebody may have typed your address by mistake.</p>
+    </div>
+
+    <div class="state" id="doneState" role="status">
+      <div class="mark mark--ok" aria-hidden="true">&#10003;</div>
+      <h1>Your email address is confirmed</h1>
+      <p class="sub" id="doneText">Thank you. You can close this page, or sign in to your account.</p>
+      <a class="btn" href="/login.html">Sign in</a>
+    </div>
+
+    <div class="state" id="failState" role="alert">
+      <div class="mark mark--bad" aria-hidden="true">!</div>
+      <h1>That link did not work</h1>
+      <p class="sub" id="failText">This link is not complete. Open it again from the email we sent you.</p>
+      <a class="btn" href="/login.html">Sign in</a>
+      <p class="note">Once you are signed in, the banner at the top of your dashboard has a “Send it again” button.</p>
+    </div>
+
+  </div>
+</main>
+
+<script>
+(function () {
+  var token = new URLSearchParams(window.location.search).get('token') || '';
+  var show = function (id) {
+    ['askState', 'doneState', 'failState'].forEach(function (s) {
+      document.getElementById(s).classList.toggle('on', s === id);
+    });
+  };
+  var fail = function (msg) {
+    if (msg) document.getElementById('failText').textContent = msg;
+    show('failState');
+  };
+
+  /* Out of the address bar and the history, so the link is not left lying
+     in either once the page is open. */
+  try { window.history.replaceState({}, document.title, window.location.pathname); } catch (_) {}
+
+  if (!/^[a-f0-9]{64}$/.test(token)) { fail(); return; }
+
+  var btn = document.getElementById('confirmBtn');
+  btn.addEventListener('click', function () {
+    btn.disabled = true;
+    btn.textContent = 'Confirming…';
+    fetch((window.__SVC_API_BASE__ || '/api/') + 'email-confirmation/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: token })
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) { return { ok: res.ok, data: data }; });
+    }).then(function (out) {
+      if (out.ok && out.data.confirmed) {
+        if (out.data.email) {
+          document.getElementById('doneText').textContent =
+            out.data.email + ' is confirmed. You can close this page, or sign in to your account.';
+        }
+        show('doneState');
+      } else {
+        fail(out.data.error || 'We could not confirm that just now. Please try the link again.');
+      }
+    }).catch(function () {
+      btn.disabled = false;
+      btn.textContent = 'Confirm my email address';
+      fail('We could not reach SV Capital. Check your connection and open the link again.');
+    });
+  });
+})();
+</script>
+</body>
+</html>

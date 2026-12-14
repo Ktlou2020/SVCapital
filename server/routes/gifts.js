@@ -22,6 +22,11 @@ router.post('/send', requireAuth, async (req, res) => {
   if (!recipientEmail || !amount) {
     return res.status(400).json({ error: 'recipientEmail and amount are required' });
   }
+  /* Money leaving the account: the same rule as a withdrawal. */
+  {
+    const _unconfirmed = await require('../services/emailConfirm').refusal(pool, req.user.id);
+    if (_unconfirmed) return res.status(_unconfirmed.status).json({ error: _unconfirmed.error, code: _unconfirmed.code });
+  }
   /* Whole cents, and a number: Infinity is not NaN. */
   const amt = Math.round(parseFloat(amount) * 100) / 100;
   if (!Number.isFinite(amt) || amt < MIN_GIFT) {

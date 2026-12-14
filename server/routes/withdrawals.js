@@ -38,6 +38,12 @@ router.post('/request', requireAuth, async (req, res) => {
 
     const { amount, bank_account_number, bank_name, notes, sub_account_id,
             payout_currency } = req.body;
+    /* An account whose email address nobody has confirmed pays nothing
+       out. Everything about a withdrawal is told to that address. */
+    {
+      const _unconfirmed = await require('../services/emailConfirm').refusal(pool, req.user.id);
+      if (_unconfirmed) return res.status(_unconfirmed.status).json({ error: _unconfirmed.error, code: _unconfirmed.code });
+    }
     /* Whole cents, and a number: Infinity is not NaN. */
     const numAmount = Math.round(parseFloat(amount) * 100) / 100;
     if (!amount || !Number.isFinite(numAmount) || numAmount <= 0) {

@@ -1844,6 +1844,9 @@ function renderOverview(skipCharts) {
     if (welcomeBanner) welcomeBanner.after(ficaBanner);
   }
 
+  // ── Email address not yet confirmed ──────────────────────────
+  svcEmailConfirmBanner();
+
   // ── Performance panel ────────────────────────────────────────
   const perfInvested = document.getElementById('perf-invested');
   const perfReturns  = document.getElementById('perf-returns');
@@ -13308,6 +13311,57 @@ function _svInviteCard(v) {
    merely lists the contact was never proof of holding it. The first tap
    asks for the code (HTTP 428, which is "one more step", not a failure);
    the form below sends it. */
+/* ─── "Confirm your email address" ───────────────────────────────────
+   A new account is sent a link when it is opened. Until it has been used,
+   the dashboard says so and offers to send it again — and withdrawals and
+   gifts wait for it (the server refuses them; this only explains why).
+   Asked of the server once per page: the answer is about the sign-in, not
+   about the investor record the rest of the dashboard is drawn from. */
+async function svcEmailConfirmBanner() {
+  if (document.body.dataset.emailConfirmAsked) return;
+  document.body.dataset.emailConfirmAsked = '1';
+  let state;
+  try { state = await API._fetch('GET', 'email-confirmation'); } catch (_) { return; }
+  if (!state || state.pending !== true || document.getElementById('emailConfirmBanner')) return;
+  const banner = document.createElement('div');
+  banner.id = 'emailConfirmBanner';
+  banner.className = 'fica-alert-banner';
+  banner.setAttribute('role', 'status');
+  banner.innerHTML = `
+    <div class="fica-alert-banner__icon"><i class="fa-solid fa-envelope-circle-check"></i></div>
+    <div class="fica-alert-banner__body">
+      <div class="fica-alert-banner__title">Confirm your email address</div>
+      <div class="fica-alert-banner__sub">We sent a link to <strong>${_esc(state.email || 'your email address')}</strong>.
+        Open it and press Confirm. You can use your account in the meantime — withdrawals and gifts unlock once you have.</div>
+    </div>
+    <div class="fica-alert-banner__action">
+      <button class="btn btn--primary btn--sm" id="emailConfirmResend" onclick="resendEmailConfirmation(this)">
+        <i class="fa-solid fa-paper-plane"></i> Send it again
+      </button>
+    </div>`;
+  const welcome = document.getElementById('welcomeBanner');
+  if (welcome) welcome.after(banner);
+}
+
+async function resendEmailConfirmation(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const out = await API._fetch('POST', 'email-confirmation/resend', {});
+    if (out && out.sent) {
+      Toast.success(`Sent to ${out.to}. Check your inbox, and your spam folder.`);
+    } else {
+      /* Confirmed in another tab or on another device since this was drawn. */
+      const banner = document.getElementById('emailConfirmBanner');
+      if (banner) banner.remove();
+      Toast.success('Your email address is already confirmed.');
+    }
+  } catch (err) {
+    Toast.error((err && err.message) || 'Could not send that just now.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function acceptStokvelInvite(inviteId, opts) {
   const o = opts || {};
   const body = {};

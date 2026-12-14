@@ -1665,6 +1665,30 @@ ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proof_sent_at      TIMESTAM
 ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proved_by_investor TEXT;
 ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proved_at          TIMESTAMPTZ;
 
+/* AN EMAIL ADDRESS, CONFIRMED BY WHOEVER HOLDS IT.
+   Anybody could register under any address: nothing was ever sent to it
+   that had to come back. So an account could carry a stranger's email, the
+   stranger could not register (the address was "taken"), and everything the
+   platform sent about that account went to somebody who had never asked.
+
+   Registration now sends a link, and the account says so until it is used.
+
+   THE FLAG IS "PENDING", AND IT DEFAULTS TO FALSE, on purpose. Every account
+   that existed before this, and every account made any other way — by staff,
+   by an invitation, by the set-your-password link, all of which reach the
+   address or are typed by somebody accountable — is not asked for anything.
+   Only the public sign-up form sets it, and only the link (or a password
+   reset, which is also proof of holding the address) clears it. A column
+   that meant "verified" and defaulted to null would have asked four
+   thousand existing clients to prove an address they have used for years. */
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirm_pending BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirmed_at    TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirm_hash    TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirm_expires TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirm_sent_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirm_sends   INT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS users_email_confirm_hash_idx ON users(email_confirm_hash) WHERE email_confirm_hash IS NOT NULL;
+
 
 /* WHAT EACH MEMBER'S SHARE OF THE POT IS.
    
@@ -6688,6 +6712,39 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("79. Announce email confirmation for new accounts", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','staff','fa-envelope-circle-check', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['email-confirmation-2026-12',
+         'New clients are asked to confirm their email address',
+         'WHY. Anybody could open an account under any email address — nothing was ever sent '
+         + 'to it that had to come back. So an account could carry a stranger’s address, and '
+         + 'everything we sent about it went to them.\u000A\u000A'
+         + 'WHAT A NEW CLIENT SEES. When they sign up they are emailed a link, "Confirm your '
+         + 'email address for SV Capital". It opens a page with one button; pressing it confirms. '
+         + 'The link works for 3 days. Until then a banner at the top of their dashboard says the '
+         + 'address is not confirmed and offers "Send it again".\u000A\u000A'
+         + 'WHAT WAITS FOR IT. Only money leaving the account: a withdrawal and a gift are refused '
+         + 'with "Please confirm your email address first". Everything else works — documents, '
+         + 'top-ups, investing.\u000A\u000A'
+         + 'WHO IS NOT ASKED. Every client who already had an account, and anybody whose account '
+         + 'was created by staff or by an invitation. Only the public sign-up form asks.\u000A\u000A'
+         + 'IF A CLIENT SAYS THE EMAIL NEVER CAME. Ask them to check spam, then press "Send it '
+         + 'again" on their dashboard (one a minute, five a day). A password reset also confirms '
+         + 'the address, because it too is a link only the holder of the address can open.\u000A\u000A'
+         + 'IF SOMEBODY SAYS THEY NEVER OPENED AN ACCOUNT. They should ignore the email. Without '
+         + 'the button being pressed, nothing can be paid out of that account. They can take the '
+         + 'account over with "Forgot password" if they want it, or ask us to close it.\u000A\u000A'
+         + 'An app that has not been updated shows no banner; the email and the refusal message '
+         + 'both tell the client what to do.',
+         'Client portal and app → the banner at the top of the dashboard → "Send it again". '
+         + 'The client confirms from the email itself: the link opens platform.svcapital.co.za/confirm-email.']);
+      if (rowCount) console.log('✅ Announced email confirmation.');
     });
 
     await step("78. Announce who may read the console's reports and change a person's tools", async () => {
