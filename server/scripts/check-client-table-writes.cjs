@@ -372,6 +372,76 @@ const ATK = 'CW-ATK', VIC = 'CW-VIC';
     r = await call('POST', 'support_tickets', T.ifa, { id: 'CW-TKT-IFA', investor_id: VIC, subject: 'On behalf of my client', message: 'Please call' });
     ok('an adviser can still raise a ticket for a client', r.status === 201, `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 140)}`);
 
+    /* ═══ An adviser, and staff without the Admin Console ══════════ */
+    loud(); console.log('\nan adviser reads their own clients and nobody else'); hush();
+    {
+      await db.query(`DELETE FROM users WHERE email = 'adviser@cw.example.test'`);
+      await db.query(`DELETE FROM ifas WHERE id LIKE 'CW-IFA%'`);
+      await db.query(`DELETE FROM investors WHERE id = 'CW-OTH'`);
+      /* One client assigned on the adviser's record; one whose own record
+         names the adviser; the attacker and a second adviser are neither. */
+      await db.query(`INSERT INTO ifas (id, first_name, last_name, email, assigned_clients) VALUES
+        ('CW-IFA', 'Ada', 'Adviser', 'adviser@cw.example.test', $1::jsonb),
+        ('CW-IFA2', 'Other', 'Adviser', 'other-adviser@cw.example.test', '[]'::jsonb)`, [JSON.stringify([VIC])]);
+      await db.query(`INSERT INTO investors (id, first_name, last_name, email, status, wallet_balance, ifa_id)
+                      VALUES ('CW-OTH', 'Named', 'Client', 'cw-oth@cw.example.test', 'active', 0, 'CW-IFA')`);
+      const advUser = (await db.query(
+        `INSERT INTO users (email, password_hash, role, first_name, last_name, is_active, ifa_id)
+         VALUES ('adviser@cw.example.test','x','ifa','Ada','Adviser',true,'CW-IFA') RETURNING id`)).rows[0].id;
+      const ADV = sign({ id: advUser, role: 'ifa', email: 'adviser@cw.example.test', ifaId: 'CW-IFA' });
+
+      r = await call('GET', 'investors?limit=500', ADV);
+      const seen = (r.body.data || []).map(x => x.id).sort();
+      ok('the investors list is their two clients — it used to be every client on the platform', r.status === 200 && same(seen, ['CW-OTH', VIC].sort()), `HTTP ${r.status} ${JSON.stringify(seen)}`);
+      r = await call('GET', 'investors/' + ATK, ADV);
+      ok('a client who is not theirs cannot be fetched by number', r.status === 404, `HTTP ${r.status}`);
+      r = await call('GET', 'investors/' + VIC, ADV);
+      ok('one who is, can', r.status === 200 && r.body.id === VIC, `HTTP ${r.status}`);
+      r = await call('GET', 'transactions?limit=500', ADV);
+      ok('transactions are their clients\' only', r.status === 200 && (r.body.data || []).length > 0 && (r.body.data || []).every(x => [VIC, 'CW-OTH'].includes(x.investor_id)),
+         JSON.stringify([...new Set((r.body.data || []).map(x => x.investor_id))]));
+      r = await call('GET', 'transactions/CW-DEP1', ADV);
+      ok('nor can another client\'s transaction be fetched by id', r.status === 404, `HTTP ${r.status}`);
+      const shut = [];
+      for (const t of ['kyc_documents', 'sub_accounts', 'users', 'maturity_instructions', 'investment_waitlist', 'international_waitlist', 'employees', 'pe_companies', 'platform_settings']) {
+        const x = await call('GET', t, ADV);
+        if (x.status !== 403) shut.push(`${t} → ${x.status}`);
+      }
+      ok('identity documents, sub-accounts, the users table and the rest are not an adviser\'s to read', shut.length === 0, shut.join(', '));
+      r = await call('GET', 'ifas', ADV);
+      ok('of the adviser records they see their own', r.status === 200 && same((r.body.data || []).map(x => x.id), ['CW-IFA']), JSON.stringify((r.body.data || []).map(x => x.id)));
+      r = await call('GET', 'ifas/CW-IFA2', ADV);
+      ok('and cannot fetch another adviser\'s', r.status === 404, `HTTP ${r.status}`);
+      r = await call('GET', 'investment_pools', ADV);
+      ok('the catalogue is still theirs to read', r.status === 200, `HTTP ${r.status}`);
+      /* A token that says "adviser" with no adviser record behind it: a
+         member of staff whose title maps to that role. It used to skip the
+         scoping altogether and read everything. */
+      r = await call('GET', 'investors?limit=500', T.ifa);
+      const r3 = await call('GET', 'transactions?limit=500', T.ifa);
+      ok('an adviser login with no adviser record sees no clients at all',
+         r.status === 200 && (r.body.data || []).length === 0 && r3.status === 200 && (r3.body.data || []).length === 0,
+         `${(r.body.data || []).length} investors, ${(r3.body.data || []).length} transactions`);
+    }
+
+    loud(); console.log('\nand staff without the Admin Console do not read client records here'); hush();
+    {
+      const shut = [];
+      for (const t of ['investors', 'transactions', 'kyc_documents', 'investments', 'sub_accounts', 'support_tickets', 'users', 'ifas', 'international_waitlist']) {
+        const x = await call('GET', t, T.staff);
+        if (x.status !== 403) shut.push(`${t} → ${x.status}`);
+      }
+      ok('every client table, the users table and the adviser list are refused', shut.length === 0, shut.join(', '));
+      r = await call('GET', 'investors/' + VIC, T.staff);
+      ok('and a client cannot be fetched by number', r.status === 403, `HTTP ${r.status}`);
+      r = await call('GET', 'employees', T.staff);
+      ok('their own staff record is still theirs', r.status === 200 && same((r.body.data || []).map(x => x.id), ['EMP-CW-STF']), `HTTP ${r.status} ${JSON.stringify((r.body.data || []).map(x => x.id))}`);
+      r = await call('GET', 'leave_requests', T.staff);
+      ok('and so are the staff tables the employee app uses', r.status === 200, `HTTP ${r.status}`);
+      r = await call('GET', 'investors?limit=5', T.admin);
+      ok('an administrator still reads clients', r.status === 200 && (r.body.data || []).length > 0, `HTTP ${r.status}`);
+    }
+
     /* ═══ The accounts that came through while it was open ═════════ */
     loud(); console.log('\nthe attack\'s own accounts are frozen, their writes voided, and nothing is lost'); hush();
     {
@@ -465,7 +535,7 @@ const ATK = 'CW-ATK', VIC = 'CW-VIC';
        /if \(table === 'transactions' && !isPrivileged\s*&& \(body\.status === 'completed' \|\| body\.status === 'rejected'\)\) \{\s*return res\.status\(403\)/.test(SRC));
     ok('every handler asks the rules before it reads the request',
        ['guardCreate', 'guardUpdate', 'guardReplace', 'guardDelete'].every(f => new RegExp('clientRules\\.' + f + '\\(').test(SRC))
-       && (SRC.match(/clientRules\.clientMayRead\(req\.user\.role, table\)/g) || []).length === 2);
+       && (SRC.match(/clientRules\.mayRead\(req\.user, table\)/g) || []).length === 2);
   } catch (e) {
     loud();
     ok('the check ran to the end', false, (e && e.stack) || String(e));

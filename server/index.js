@@ -440,6 +440,13 @@ app.get('/.well-known/assetlinks.json', (_req, res) =>
    would answer /insights with index.html long before this router saw it. */
 app.use('/insights', require('./routes/insights'));
 
+/* ─── What is in the image and is NOT the website ───────────────────────
+   express.static below serves the directory above this file, which contains
+   this file's own directory: the platform's whole source was on the public
+   web at /server/…. Refused here, before the .html redirect and the static
+   handler. The reasoning, and the two lists, are in the middleware. */
+app.use(require('./middleware/notTheWebsite').notTheWebsite);
+
 /* ─── Redirect legacy .html URLs to clean equivalents ─── */
 // /login.html → /login  |  /fund/index.html → /fund  |  /team/director.html → /team/director
 app.use((req, res, next) => {

@@ -505,7 +505,7 @@ router.get('/:table', requireAuth, validateTable, async (req, res) => {
     /* A client reads their own rows and the product catalogue. Every other
        table was readable by any signed-in client unless somebody had thought
        to list it — which is how one of them read the users table. */
-    if (!clientRules.clientMayRead(req.user.role, table)) {
+    if (!clientRules.mayRead(req.user, table)) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
 
@@ -577,22 +577,23 @@ router.get('/:table', requireAuth, validateTable, async (req, res) => {
       }
     }
 
-    // IFAs only see their assigned clients' data
-    if (req.user.role === 'ifa' && req.user.ifaId) {
-      const ifaCols = {
-        investments:  'investor_id',
-        transactions: 'investor_id',
-        support_tickets: 'investor_id',
-      };
-      if (ifaCols[table]) {
-        // Get assigned clients
-        const ifaData = await pool.query('SELECT assigned_clients FROM ifas WHERE id = $1', [req.user.ifaId]);
-        const clients = ifaData.rows[0]?.assigned_clients || [];
+    /* An adviser sees their own clients' rows — in EVERY client table they
+       may read, the investors table first among them. That one was not
+       scoped at all: the console filtered it in the browser. And the whole
+       block was skipped for an adviser token with no adviser record, which
+       then read everything. Which tables an adviser may read at all is
+       mayRead above. */
+    if (req.user.role === 'ifa') {
+      if (table === 'ifas') {
+        params.push(String(req.user.ifaId || ''));
+        conditions.push(`id = $${params.length}`);
+      } else if (INVESTOR_COLS[table]) {
+        const clients = await clientRules.adviserClients(pool, req.user);
         if (clients.length > 0) {
           params.push(clients);
-          conditions.push(`${ifaCols[table]} = ANY($${params.length})`);
+          conditions.push(`${INVESTOR_COLS[table]} = ANY($${params.length})`);
         } else {
-          conditions.push('1=0'); // IFA has no clients — return empty
+          conditions.push('1=0'); // no adviser record, or no clients — nothing
         }
       }
     }
@@ -1139,7 +1140,7 @@ router.get('/:table/:id', requireAuth, validateTable, async (req, res) => {
     if (!isAdminOrDirector && ADMIN_ONLY_TABLES && ADMIN_ONLY_TABLES.has(table)) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
-    if (!clientRules.clientMayRead(req.user.role, table)) {
+    if (!clientRules.mayRead(req.user, table)) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
 
@@ -1163,6 +1164,21 @@ router.get('/:table/:id', requireAuth, validateTable, async (req, res) => {
       rows = r.rows;
     }
     if (!rows[0]) return res.status(404).json({ error: 'Record not found.' });
+
+    /* An adviser: their own record, or a row belonging to one of their
+       clients. This handler had no adviser test at all. */
+    if (req.user.role === 'ifa') {
+      if (table === 'ifas') {
+        if (!req.user.ifaId || String(rows[0].id) !== String(req.user.ifaId)) {
+          return res.status(404).json({ error: 'Record not found.' });
+        }
+      } else if (INVESTOR_COLS[table]) {
+        const clients = await clientRules.adviserClients(pool, req.user);
+        if (!clients.includes(String(rows[0][INVESTOR_COLS[table]]))) {
+          return res.status(404).json({ error: 'Record not found.' });
+        }
+      }
+    }
 
     // Investor data isolation: verify the row belongs to this investor
     if (req.user.role === 'investor' && INVESTOR_COLS[table]) {

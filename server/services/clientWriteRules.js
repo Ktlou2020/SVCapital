@@ -164,8 +164,43 @@ function keepOnly(table, method, body) {
   return dropped;
 }
 
-function clientMayRead(role, table) {
-  return role !== 'investor' || CLIENT_READABLE.has(table);
+/* ── An adviser, and staff without the Admin Console ─────────────────
+   Found in the review that followed the attack. An adviser's console asked
+   for the whole investors table and filtered it in the browser to "my
+   clients"; the server sent every client to any adviser who asked. Three
+   tables were scoped to the adviser's clients and the rest were not — and
+   an adviser token with no adviser record attached was scoped on none.
+
+   An adviser reads their own clients, those clients' investments,
+   transactions and tickets, the catalogue, and their own adviser record.
+   Not identity documents, not sub-accounts, not anybody else's anything.
+
+   A member of staff whose role is plain 'staff' has not been given the
+   Admin Console — that grant is what makes somebody an admin — and nothing
+   they use reads client tables through here. */
+const ADVISER_READABLE = new Set([
+  'investors', 'investments', 'transactions', 'support_tickets',
+  'investment_pools', 'products', 'product_faqs', 'ifas',
+]);
+const NOT_FOR_PLAIN_STAFF = new Set([...CLIENT_TABLES, 'users', 'ifas', 'international_waitlist']);
+
+function mayRead(user, table) {
+  const role = user && user.role;
+  if (isPrivileged(role)) return true;
+  if (role === 'investor') return CLIENT_READABLE.has(table);
+  if (role === 'ifa') return ADVISER_READABLE.has(table);
+  return !NOT_FOR_PLAIN_STAFF.has(table);
+}
+
+/* Whose clients an adviser's are: those assigned on the adviser's record,
+   and those whose own record names the adviser. No adviser record, no
+   clients. */
+async function adviserClients(db, user) {
+  if (!user || !user.ifaId) return [];
+  const { rows } = await db.query('SELECT assigned_clients FROM ifas WHERE id = $1', [user.ifaId]);
+  const assigned = (rows[0] && Array.isArray(rows[0].assigned_clients)) ? rows[0].assigned_clients : [];
+  const { rows: named } = await db.query('SELECT id FROM investors WHERE ifa_id = $1', [user.ifaId]);
+  return [...new Set([...assigned, ...named.map(r => r.id)].filter(Boolean).map(String))];
 }
 
 /* Is this table/method open to this caller at all? */
@@ -309,6 +344,6 @@ async function guardDelete(db, user, table, key, id) {
 }
 
 module.exports = {
-  isPrivileged, clientMayRead, guardCreate, guardUpdate, guardReplace, guardDelete,
-  CLIENT_READABLE, CLIENT_TABLES, WRITABLE, CLIENT_TXN_TYPES,
+  isPrivileged, mayRead, adviserClients, guardCreate, guardUpdate, guardReplace, guardDelete,
+  CLIENT_READABLE, ADVISER_READABLE, CLIENT_TABLES, WRITABLE, CLIENT_TXN_TYPES,
 };

@@ -25,7 +25,6 @@ COPY admin/     ./admin/
 COPY ifa/       ./ifa/
 COPY fund/      ./fund/
 COPY team/      ./team/
-COPY _data/     ./_data/
 # Every page here must also be in package.json's pages:build list, and the
 # other way round: the two are the Railway image and the Cloudflare build,
 # and a page in one and not the other is live on one host and a 404 on the
