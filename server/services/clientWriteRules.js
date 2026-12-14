@@ -203,6 +203,34 @@ async function adviserClients(db, user) {
   return [...new Set([...assigned, ...named.map(r => r.id)].filter(Boolean).map(String))];
 }
 
+/* ── A person's job, level, status, sign-in address and tools ──────────────
+   The staff table could be written by an admin, a director or a fund
+   manager, every column of it. So somebody granted the fund console could
+   grant themselves the Director Panel, and an admin could make themselves a
+   director: the list of tools a person holds IS their privilege, and it sat
+   in a row they were allowed to edit.
+
+   Those five columns, and creating or deleting a person, are a director's.
+   Everything else on the row — the profile, the points, the documents —
+   is written as before. A save that sends one of the five UNCHANGED is not
+   a change and is let through, because whole-row saves do that. */
+const STAFF_PRIVILEGE_COLS = ['role', 'level', 'status', 'email', 'app_access'];
+const sameValue = (a, b) => JSON.stringify(a == null ? null : a) === JSON.stringify(b == null ? null : b);
+
+async function staffRecordRefusal(db, user, table, method, body, id) {
+  if (table !== 'employees') return null;
+  if (user && user.role === 'director') return null;
+  const no = refuse(403, 'Only a director can add or remove staff, or change a person\'s job, level, status, sign-in address or tools.');
+  if (method === 'POST' || method === 'DELETE') return no;
+  const touched = STAFF_PRIVILEGE_COLS.filter(c => body && Object.prototype.hasOwnProperty.call(body, c));
+  if (!touched.length) return null;
+  const { rows } = await db.query(`SELECT ${STAFF_PRIVILEGE_COLS.join(', ')} FROM employees WHERE id = $1`, [id]);
+  if (!rows[0]) return null;                       // nothing to change; the route answers 404
+  /* PUT here writes the columns it is sent and leaves the rest, exactly as
+     PATCH does, so the same question answers both. */
+  return touched.some(c => !sameValue(body[c], rows[0][c])) ? no : null;
+}
+
 /* Is this table/method open to this caller at all? */
 function methodRefusal(user, table, method) {
   if (isPrivileged(user.role)) return null;
@@ -346,4 +374,5 @@ async function guardDelete(db, user, table, key, id) {
 module.exports = {
   isPrivileged, mayRead, adviserClients, guardCreate, guardUpdate, guardReplace, guardDelete,
   CLIENT_READABLE, ADVISER_READABLE, CLIENT_TABLES, WRITABLE, CLIENT_TXN_TYPES,
+  STAFF_PRIVILEGE_COLS, staffRecordRefusal,
 };

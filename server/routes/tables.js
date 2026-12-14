@@ -23,6 +23,17 @@ const { recordTransaction, actorFromRequest } = require('../services/ledger');
 /* What a client may read and write here. Default-deny for the client role:
    see the file for the attack that made it necessary. */
 const clientRules   = require('../services/clientWriteRules');
+/* The role 'staff' is every employee, and it does not read client tables
+   here. But a person can hold the Admin Console through their job title's
+   row in the Director Panel's matrix while their token still says 'staff' —
+   the token's role comes from the title's wording, the console from the
+   matrix — and the console lists clients. Those people read; nobody else
+   with that role does. Decided from the staff record, never the token. */
+const _staffOnly = require('../middleware/staffOnly');
+async function holdsConsole(user) {
+  if (!user || user.role !== 'staff') return false;
+  try { return await _staffOnly.hasApp(user, 'admin'); } catch (_) { return false; }
+}
 
 /* ─── Lazy-load push service (graceful if web-push not installed yet) ─── */
 let _pushSvc = null;
@@ -397,6 +408,8 @@ const STRIP_COLS = {
      server has any use for it. totp_enabled is deliberately NOT stripped; who
      has a second factor is exactly what the console needs to report.
      totp_last_counter goes too, having no use off the server. */
+  /* Six digits: the hash is as good as the code to anybody with a loop. */
+  stokvel_invites: ['proof_code_hash'],
   employees: ['pin_hash', 'id_number', 'login_attempts', 'login_locked_until',
               'totp_secret', 'totp_last_counter',
               /* The hash of a one-time setup code. Six digits is a small
@@ -505,7 +518,7 @@ router.get('/:table', requireAuth, validateTable, async (req, res) => {
     /* A client reads their own rows and the product catalogue. Every other
        table was readable by any signed-in client unless somebody had thought
        to list it — which is how one of them read the users table. */
-    if (!clientRules.mayRead(req.user, table)) {
+    if (!clientRules.mayRead(req.user, table) && !(await holdsConsole(req.user))) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
 
@@ -1140,7 +1153,7 @@ router.get('/:table/:id', requireAuth, validateTable, async (req, res) => {
     if (!isAdminOrDirector && ADMIN_ONLY_TABLES && ADMIN_ONLY_TABLES.has(table)) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
-    if (!clientRules.mayRead(req.user, table)) {
+    if (!clientRules.mayRead(req.user, table) && !(await holdsConsole(req.user))) {
       return res.status(403).json({ error: 'Forbidden.' });
     }
 
@@ -1319,6 +1332,12 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
       return res.status(403).json({ error: `Use /api/auth or /api/users for table: ${table}` });
     if (ADMIN_WRITE_TABLES.has(table) && !['admin','director','fund_manager'].includes(req.user.role))
       return res.status(403).json({ error: 'Forbidden.' });
+    {
+      /* A person's job, level, status, sign-in address and tools are a
+         director's to change — see staffRecordRefusal. */
+      const _staffRefusal = await clientRules.staffRecordRefusal(pool, req.user, table, 'POST', req.body, null);
+      if (_staffRefusal) return res.status(_staffRefusal.status).json({ error: _staffRefusal.error });
+    }
 
     const body = { ...req.body };
 
@@ -1524,7 +1543,7 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
            */
           const { rows: sa } = _asInvestor
             ? await _invClient.query(
-                `SELECT s.wallet_balance, s.account_type, s.stokvel_quorum
+                `SELECT s.wallet_balance, s.account_type, s.stokvel_quorum, s.status
                    FROM sub_accounts s
                   WHERE s.id = $1
                     AND ( s.parent_investor_id = $2
@@ -1536,12 +1555,19 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
                   FOR UPDATE`,
                 [body.sub_account_id, req.user.investorId])
             : await _invClient.query(
-                'SELECT wallet_balance, account_type, stokvel_quorum FROM sub_accounts WHERE id=$1 FOR UPDATE',
+                'SELECT wallet_balance, account_type, stokvel_quorum, status FROM sub_accounts WHERE id=$1 FOR UPDATE',
                 [body.sub_account_id]);
           if (!sa[0]) {
             await _invClient.query('ROLLBACK');
             return res.status(_asInvestor ? 403 : 404).json({
               error: _asInvestor ? 'Forbidden.' : 'Sub-account not found.' });
+          }
+          /* A closed or frozen account does not invest. A client's own
+             request only: staff unwinding one are the people who froze it. */
+          if (_asInvestor && ['closed', 'suspended'].includes(String(sa[0].status || ''))) {
+            await _invClient.query('ROLLBACK');
+            return res.status(409).json({ error: sa[0].status === 'closed'
+              ? 'That account has been closed.' : 'That account is suspended \u2014 please contact SV Capital.' });
           }
           walletBal = parseFloat(sa[0].wallet_balance) || 0;
 
@@ -2247,6 +2273,12 @@ router.put('/:table/:id', requireAuth, validateTable, async (req, res) => {
     if (ADMIN_WRITE_TABLES.has(table) && !['admin','director','fund_manager'].includes(req.user.role))
       return res.status(403).json({ error: 'Forbidden.' });
     {
+      /* A person's job, level, status, sign-in address and tools are a
+         director's to change — see staffRecordRefusal. */
+      const _staffRefusal = await clientRules.staffRecordRefusal(pool, req.user, table, 'PUT', req.body, req.params.id);
+      if (_staffRefusal) return res.status(_staffRefusal.status).json({ error: _staffRefusal.error });
+    }
+    {
       const _refusal = clientRules.guardReplace(req.user, table);
       if (_refusal) return res.status(_refusal.status).json({ error: _refusal.error });
     }
@@ -2335,6 +2367,12 @@ router.patch('/:table/:id', requireAuth, validateTable, async (req, res) => {
       return res.status(403).json({ error: `Use /api/users for table: ${table}` });
     if (ADMIN_WRITE_TABLES.has(table) && !['admin','director','fund_manager'].includes(req.user.role))
       return res.status(403).json({ error: 'Forbidden.' });
+    {
+      /* A person's job, level, status, sign-in address and tools are a
+         director's to change — see staffRecordRefusal. */
+      const _staffRefusal = await clientRules.staffRecordRefusal(pool, req.user, table, 'PATCH', req.body, req.params.id);
+      if (_staffRefusal) return res.status(_staffRefusal.status).json({ error: _staffRefusal.error });
+    }
 
     // Investor data isolation: verify record ownership before UPDATE
     if (req.user.role === 'investor' && INVESTOR_COLS[table]) {
@@ -3019,6 +3057,10 @@ router.delete('/:table/:id', requireAuth, validateTable, async (req, res) => {
        ['investors','investment_pools'].includes(table)) &&
       !['admin','director','fund_manager'].includes(req.user.role)
     ) return res.status(403).json({ error: 'Forbidden — admin only.' });
+    {
+      const _staffRefusal = await clientRules.staffRecordRefusal(pool, req.user, table, 'DELETE', null, req.params.id);
+      if (_staffRefusal) return res.status(_staffRefusal.status).json({ error: _staffRefusal.error });
+    }
 
     /* This handler had no ownership test for a client at all: any signed-in
        client could delete any row of anybody's transactions, investments or

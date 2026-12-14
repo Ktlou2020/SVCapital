@@ -65,6 +65,13 @@ router.post('/request', requireAuth, async (req, res) => {
           await client.query('ROLLBACK');
           return res.status(404).json({ error: 'Sub-account not found or does not belong to you.' });
         }
+        /* An account that has been closed or frozen pays nothing out. */
+        if (['closed', 'suspended'].includes(String(saRow.status || ''))) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({ error: saRow.status === 'closed'
+            ? `${saRow.name} has been closed.`
+            : `${saRow.name} is suspended \u2014 please contact SV Capital.` });
+        }
         /* The same question, asked of the account rather than of its
            owner: a sub-account's documents are its own. The message now
            names it, because "your FICA verification" sent the owner to
@@ -74,6 +81,19 @@ router.post('/request', requireAuth, async (req, res) => {
           await client.query('ROLLBACK');
           return res.status(403).json({ error: _saRefusal });
         }
+        /* WHERE IT GOES. A group's destination is the one its signatories
+           approved, and the mandate below holds it to that. Every other
+           account pays to its own verified bank account — the one on the
+           row — and to nowhere the request names. The portal has always
+           refused to open this screen without one; the route took the
+           request's word for both the account and its having been checked. */
+        const _isGroup = saRow.account_type === 'stokvel';
+        if (!_isGroup && (String(saRow.sa_bank_status || '') !== 'approved' || !saRow.sa_bank_number)) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({ error: `The bank account for ${saRow.name} has not been verified yet. Withdrawals open once it has been approved.` });
+        }
+        const _destName   = _isGroup ? bank_name           : saRow.sa_bank_name;
+        const _destNumber = _isGroup ? bank_account_number : saRow.sa_bank_number;
         if (parseFloat(saRow.wallet_balance) < numAmount) {
           await client.query('ROLLBACK');
           return res.status(400).json({ error: `Insufficient sub-account wallet balance. Available: R${parseFloat(saRow.wallet_balance).toFixed(2)}.` });
@@ -122,7 +142,7 @@ router.post('/request', requireAuth, async (req, res) => {
           _reconcileStokvel = sub_account_id;
         }
 
-        const description = `Sub-account withdrawal (${saRow.name})${bank_name ? ` to ${bank_name}` : ''}${bank_account_number ? ` (${bank_account_number})` : ''}`;
+        const description = `Sub-account withdrawal (${saRow.name})${_destName ? ` to ${_destName}` : ''}${_destNumber ? ` (${_destNumber})` : ''}`;
         /* Stamped now, honoured later. Wallets bear interest and notice is
            what pays for it; a set withdrawal date raises the floor further.
            Writing it on the row means a later change to the notice setting
@@ -173,7 +193,9 @@ router.post('/request', requireAuth, async (req, res) => {
     }
 
     // ── Investor wallet withdrawal ──────────────────────────────────────────
-    const description = `Withdrawal request${bank_name ? ` to ${bank_name}` : ''}${bank_account_number ? ` (${bank_account_number})` : ''}`;
+    /* Written once the client's own row has been read: the destination is
+       the verified account on file, not one the request names. */
+    let description;
 
     // Use a serializable transaction + FOR UPDATE to prevent double-spend race conditions
     const client = await pool.connect();
@@ -188,6 +210,7 @@ router.post('/request', requireAuth, async (req, res) => {
            ordinary 48 hours instead, because an absent column reads as no
            date rather than as a missing one. */
         'SELECT id, first_name, last_name, email, wallet_balance, fica_status, kyc_status, status, withdrawal_date, '
+        + 'bank_name, bank_account_number, bank_account_status, '
         + 'residency_status, country_of_residence, foreign_bank_name, foreign_bank_country, '
         + 'foreign_swift_bic, foreign_iban, foreign_account_number, foreign_payout_currency '
         + 'FROM investors WHERE id = $1 FOR UPDATE',
@@ -209,6 +232,22 @@ router.post('/request', requireAuth, async (req, res) => {
         await client.query('ROLLBACK');
         return res.status(403).json({ error: _ficaRefusal });
       }
+
+      /* A VERIFIED ACCOUNT, AND THAT ONE. The portal will not open the
+         withdrawal screen until the bank account has been approved; this
+         route asked only about FICA, and wrote down whatever bank name and
+         account number the request carried. Somebody holding a client's
+         session could ask for the wallet to be paid to an account of their
+         own, and the request in the approval queue would say so in the
+         same words as a genuine one. */
+      if (String(investor.bank_account_status || '') !== 'approved') {
+        await client.query('ROLLBACK');
+        return res.status(403).json({
+          error: 'Your bank account has not been verified yet. Withdrawals open once it has been approved.',
+          code: 'bank_not_verified' });
+      }
+      description = `Withdrawal request${investor.bank_name ? ` to ${investor.bank_name}` : ''}`
+        + `${investor.bank_account_number ? ` (${investor.bank_account_number})` : ''}`;
 
       if (parseFloat(investor.wallet_balance) < numAmount) {
         await client.query('ROLLBACK');

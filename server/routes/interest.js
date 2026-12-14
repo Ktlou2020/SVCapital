@@ -2,6 +2,8 @@ const express  = require('express');
 const router   = express.Router();
 const pool     = require('../db/pool');
 const { requireAuth, requireRole } = require('../middleware/auth');
+/* The Admin Console's people — see middleware/staffOnly. */
+const { requireConsole } = require('../middleware/staffOnly');
 const { recordTransaction, actorFromRequest } = require('../services/ledger');
 
 // Parse the 3PIM CSV export — handles simple comma-delimited format
@@ -365,7 +367,7 @@ router.post('/interest/apply', requireAuth, requireRole('admin', 'director'), as
 });
 
 // GET /api/admin/interest — list past distributions
-router.get('/interest', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/interest', requireAuth, requireConsole, async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT id, period, pim_file_name, total_interest, accounts_credited, accounts_skipped,
@@ -380,7 +382,7 @@ router.get('/interest', requireAuth, requireRole('admin', 'director', 'staff'), 
 });
 
 // GET /api/admin/interest/:id — items for a single distribution
-router.get('/interest/:id', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/interest/:id', requireAuth, requireConsole, async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT * FROM interest_distribution_items WHERE distribution_id = $1 ORDER BY interest_amount DESC NULLS LAST`,

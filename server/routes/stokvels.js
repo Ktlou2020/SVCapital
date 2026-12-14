@@ -265,9 +265,36 @@ router.post('/invites/:vid/accept', async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(404).json({ error: 'No such invitation.' });
     }
+    /* Addressed to them, still open — and then PROVED: a code sent to the
+       invitation's own contact, typed back in. See stokvelInvites.prove. */
+    const _no = invites.notAcceptable(invite, investor);
+    if (_no) {
+      await client.query('ROLLBACK');
+      return res.status(_no.status).json({ error: _no.error });
+    }
+    let _smsOn = false;
+    try { _smsOn = !!require('../services/sms').ENABLED; } catch (_) {}
+    const proof = await invites.prove(client, invite, investor, {
+      code: req.body && req.body.code, resend: !!(req.body && req.body.resend), smsEnabled: _smsOn });
+    if (!proof.ok) {
+      /* A counted wrong try and a newly issued code are both kept. */
+      await client.query(proof.keep ? 'COMMIT' : 'ROLLBACK');
+      if (proof.send) {
+        const n0 = notify();
+        if (n0 && n0.inviteCode) {
+          n0.inviteCode({ inviteId: invite.id, code: proof.send })
+            .catch(e => console.warn('[stokvels] invite code not sent:', e.message));
+        }
+      }
+      return res.status(proof.status || 400).json({
+        error: proof.error, code: proof.status === 428 ? 'proof_required' : undefined });
+    }
+
     const out = await invites.accept(client, invite, investor);
     if (out.error) {
-      await client.query('ROLLBACK');
+      /* What prove() wrote is kept: a code entered correctly does not have
+         to be entered again because the group had a payout waiting. */
+      await client.query('COMMIT');
       return res.status(out.status || 400).json({ error: out.error });
     }
     await client.query('COMMIT');
@@ -302,6 +329,34 @@ router.post('/invites/:vid/decline', async (req, res) => {
     console.error('[stokvels] decline failed:', err.message);
     return res.status(500).json({ error: 'Could not decline that invitation.' });
   }
+});
+
+/* ─── A CLOSED OR SUSPENDED GROUP DOES NOTHING ────────────────────────
+   Reading is untouched: members of a group that has ended can still see
+   what it was and where its money went. But nothing above this line asked
+   what state a group was in before changing it. A closed group could still
+   invite, and be paid into — money into a group with no signatories left to
+   let it out. A suspended one could still vote, pay out and settle exits,
+   which is the freeze not freezing anything.
+
+   Members only: to anybody else a group does not exist, closed or not, and
+   the route below says so in its own words. */
+router.use('/:id', async (req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.params.id === 'invites') return next();
+  try {
+    const group = await groupForCaller(callerInvestorId(req), req.params.id);
+    const state = group && String(group.status || '');
+    if (state === 'closed') {
+      return res.status(409).json({ error: 'This group has been closed.', code: 'group_closed' });
+    }
+    if (state === 'suspended') {
+      return res.status(409).json({ error: 'This group is suspended \u2014 please contact SV Capital.', code: 'group_suspended' });
+    }
+  } catch (err) {
+    console.error('[stokvels] could not read the group\u2019s state:', err.message);
+    return res.status(500).json({ error: 'Could not do that just now.' });
+  }
+  next();
 });
 
 /* ─── POST /api/stokvels/:id/invites ─────────────────────────────────
@@ -1188,7 +1243,14 @@ router.get('/:id/withdrawal-requests', async (req, res) => {
       const state = await mandate.evaluate(pool, r, group);
       out.push({
         id: r.id, amount: r.amount, kind: r.kind || 'withdrawal',
-        bank_name: r.bank_name, pool_id: r.pool_id, pool_name: r.pool_name, fund_name: r.fund_name,
+        bank_name: r.bank_name,
+        /* The account, and not only the bank. A signatory was shown "to
+           FNB" and asked to approve it — every member banks somewhere. And
+           the member carrying an approved withdrawal out reads the account
+           from this list to send it: without the number the mandate
+           refused every one as "approved for a different bank account". */
+        bank_account_number: r.bank_account_number,
+        pool_id: r.pool_id, pool_name: r.pool_name, fund_name: r.fund_name,
         exit_investor_id: r.exit_investor_id, exit_name: r.exit_name,
         payout_id: r.payout_id, payout_label: r.payout_label,
         change_summary: (mandateChange.changeOf(r) || {}).summary || null,
@@ -1354,6 +1416,24 @@ router.post('/:id/fines', async (req, res) => {
         WHERE sub_account_id = $1 AND investor_id = $2 AND status = 'active'`,
       [group.id, investorId]);
     if (!m.length) return res.status(400).json({ error: 'That person is not an active member of this group.' });
+
+    /* NOT WHILE THE SIGNATORIES' DECISION IS STILL TO BE CARRIED OUT.
+       What a member is owed is taken off their payout, and off what they
+       leave with. So one committee member, with no vote and no limit, could
+       levy a fine AFTER the signatories had approved a payout or this
+       member's exit and change what that approval paid — the signatories
+       had agreed to one distribution and a different one ran. A fine waits
+       until the payment it would alter has been made. */
+    const { rows: pendingPay } = await pool.query(
+      `SELECT kind FROM stokvel_withdrawal_requests
+        WHERE sub_account_id = $1 AND status IN ('pending', 'approved') AND expires_at > NOW()
+          AND ( kind = 'payout' OR (kind = 'exit' AND exit_investor_id = $2) )
+        LIMIT 1`, [group.id, investorId]);
+    if (pendingPay.length) {
+      return res.status(409).json({ error: pendingPay[0].kind === 'payout'
+        ? 'A payout is waiting to be made. A fine would change what the signatories approved — levy it once the payout has been paid.'
+        : 'This member\u2019s exit is waiting to be settled. A fine would change what the signatories approved — it cannot be added now.' });
+    }
 
     const id = 'SCF-' + crypto.randomUUID().replace(/-/g, '').slice(0, 14).toUpperCase();
     await pool.query(
@@ -1968,7 +2048,10 @@ router.get('/:id/contributions', async (req, res) => {
       Object.assign({}, a, { contributed: contributed[a.investor_id] || 0 }));
 
     return res.json({
-      data: rows,
+      /* Without the phone numbers. They are read above for the committee's
+         arrears list, which is the one place a number is for; this is the
+         list every member is sent, and it carried every other member's. */
+      data: rows.map(({ phone, ...row }) => row),
       arrears: arrearsOut,
       autopay: {
         enabled:  !!(state && state.autopay_enabled),

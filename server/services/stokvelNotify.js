@@ -136,7 +136,10 @@ function describe(authority) {
     if (typeof c === 'string') { try { c = JSON.parse(c); } catch (_) { c = null; } }
     return `a change to the mandate: ${(c && c.summary) || 'see the request'}`;
   }
-  return `${amount} to ${authority.bank_name || 'a bank account'}`;
+  /* The account as well as the bank: "to FNB" is not something a signatory
+     can check against anything. */
+  return `${amount} to ${authority.bank_name || 'a bank account'}`
+       + (authority.bank_account_number ? `, account ${authority.bank_account_number}` : '');
 }
 
 /* WHERE A NOTIFICATION POINTS.
@@ -520,6 +523,37 @@ async function invited({ inviteId, db } = {}) {
     console.error('[stokvelNotify] invited failed:', err.message);
     return { reached: [], error: err.message };
   }
+}
+
+/* ─── THE CODE THAT PROVES AN INVITATION REACHED YOU ───────────────────
+   Sent to the contact ON THE INVITATION — never to the contact on the
+   account that asked for it, which is the thing being proved. Every channel
+   the invitation has. */
+async function inviteCode({ inviteId, code, db } = {}) {
+  const pool = db || defaultPool;
+  const { rows: [v] } = await pool.query(
+    `SELECT v.id, v.email, v.cell, a.name AS stokvel_name
+       FROM stokvel_invites v JOIN sub_accounts a ON a.id = v.sub_account_id
+      WHERE v.id = $1`, [inviteId]);
+  if (!v) return { reached: [] };
+  const group = v.stokvel_name || 'a group';
+  const reached = [];
+  const { email } = services();
+  if (email && email.sendStokvelInviteCode && v.email) {
+    await Promise.resolve(email.sendStokvelInviteCode(v.email, { code, stokvelName: group, minutes: invites.PROOF_MINUTES }))
+      .then(() => reached.push('email'))
+      .catch(e => console.warn('[stokvelNotify] invite code email failed:', e.message));
+  }
+  if (v.cell) {
+    let sms = null;
+    try { sms = require('./sms'); } catch (_) {}
+    if (sms && sms.ENABLED && sms.sendStokvelInviteCode) {
+      await Promise.resolve(sms.sendStokvelInviteCode(invites.dialable(v.cell), { code, stokvelName: group, minutes: invites.PROOF_MINUTES }))
+        .then(() => reached.push('sms'))
+        .catch(e => console.warn('[stokvelNotify] invite code sms failed:', e.message));
+    }
+  }
+  return { reached };
 }
 
 /* ─── JOINED ───────────────────────────────────────────────────────
@@ -983,5 +1017,5 @@ async function chairHandedOver({ groupId, fromId, toId, db } = {}) {
   }
 }
 
-module.exports = { approvalNeeded, decided, spent, invited, inviteAccepted, exitSettled, paidOut, fined, describe,
+module.exports = { approvalNeeded, decided, spent, invited, inviteAccepted, inviteCode, exitSettled, paidOut, fined, describe,
                    scheduleChanged, roleChanged, chairOffered, chairDeclined, chairHandedOver };

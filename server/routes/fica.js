@@ -23,6 +23,44 @@ const POLICY = require('../services/ficaPolicy');
 const smile       = require('../services/smileIdentity');
 const datanamix   = require('../services/datanamix');
 const ficaReview  = require('../services/ficaReview');
+const audit       = require('../services/audit');
+const crypto      = require('crypto');
+
+/* ── What a Smile callback has to be, beyond signed ──────────────────────
+   Smile signs a callback with the time it was sent and our partner id —
+   nothing else. The signature says "Smile, at this moment"; it does not
+   cover the person, the job or the result. So one genuine callback, copied
+   from a log or a database row, could be sent back with any client's id and
+   any verdict in it, for ever: the handler below set kyc_status='verified'
+   on whoever it named.
+
+   Three things the signature cannot give, asked for here:
+     FRESH    sent within the last hour, and not from the future;
+     ONCE     this signature has not been acted on before;
+     EXPECTED the client it names has a check of ours from the last day
+              for it to be the answer to.
+   Returns the reason it is refused, or null. */
+const SMILE_MAX_AGE_MS = 60 * 60 * 1000;
+const SMILE_SKEW_MS    = 5 * 60 * 1000;
+const smileReceipt = sig => crypto.createHash('sha256').update(String(sig)).digest('hex');
+
+async function smileCallbackRefusal(payload, sig, investorId, now = Date.now()) {
+  const sent = Date.parse(payload && payload.timestamp);
+  if (!Number.isFinite(sent)) return 'no readable timestamp';
+  if (now - sent > SMILE_MAX_AGE_MS) return 'older than an hour';
+  if (sent - now > SMILE_SKEW_MS) return 'dated in the future';
+
+  const { rows: seen } = await pool.query(
+    `SELECT 1 FROM audit_events WHERE event_type = 'fica.smile_callback' AND entity_id = $1 LIMIT 1`,
+    [smileReceipt(sig)]);
+  if (seen.length) return 'this signature has been used before';
+
+  const { rows: waiting } = await pool.query(
+    `SELECT 1 FROM fica_checks
+      WHERE investor_id = $1 AND check_date > NOW() - INTERVAL '24 hours' LIMIT 1`, [investorId]);
+  if (!waiting.length) return 'no check of ours for it to answer';
+  return null;
+}
 
 /* ═══════════════════════════════════════════════════════
    GET /api/fica/status/:investorId
@@ -415,6 +453,18 @@ router.post('/webhook/smile', async (req, res) => {
       return;
     }
 
+    const _refusal = await smileCallbackRefusal(payload, sigHeader, investorId);
+    if (_refusal) {
+      console.warn(`[Smile Webhook] signed but not acted on for ${investorId} — ${_refusal}.`);
+      return;
+    }
+    /* Spent before it is used: a second copy arriving now finds this row. */
+    await audit.log({
+      actorEmail: 'system', action: 'fica.smile_callback',
+      entityType: 'fica_checks', entityId: smileReceipt(sigHeader),
+      description: `Smile callback for ${investorId}, sent ${payload.timestamp}`,
+    });
+
     const status = smile.mapResult(payload);
 
     /* Update the most recent fica_check for this investor */
@@ -465,3 +515,4 @@ router.post('/webhook/stitch', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.smileCallbackRefusal = smileCallbackRefusal;

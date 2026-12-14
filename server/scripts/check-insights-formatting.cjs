@@ -221,7 +221,7 @@ console.log('\nand the preview is rendered by the gate, not by the editor');
   ok('there is a preview endpoint', /router\.post\('\/preview'/.test(PREVIEW));
   ok('and it is mounted', /\/api\/admin\/insights'.*insightsAdmin/.test(INDEX)
      || /app\.use\('\/api\/admin\/insights'/.test(INDEX));
-  ok('IT IS STAFF ONLY', /requireAuth,\s*requireRole\(/.test(PREVIEW),
+  ok('IT IS STAFF ONLY', /requireAuth,\s*(requireRole\(|require\('\.\.\/middleware\/staffOnly'\)\.requireConsole)/.test(PREVIEW),
      'a draft article is not public until somebody publishes it');
 
   /* THE POINT OF PREVIEW. The console normalises for the author's benefit

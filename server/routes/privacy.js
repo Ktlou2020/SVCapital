@@ -61,12 +61,12 @@ router.get('/export', requireAuth, async (req, res) => {
       [investorId]
     );
 
-    // Fetch investor notes
-    const { rows: investor_notes } = await pool.query(
-      `SELECT id, admin_email, note, created_at
-       FROM investor_notes WHERE investor_id = $1 ORDER BY created_at DESC`,
-      [investorId]
-    ).catch(() => ({ rows: [] }));
+    /* NOT the staff's notes about the client. This returned investor_notes
+       whole, with the address of whoever wrote each one: the note that says
+       an account is being looked at for fraud, or was frozen after an
+       attack, handed to the account's own login at the press of a button.
+       A client who wants what is held about them beyond their own records
+       asks through the PAIA process, where a person reads it first. */
 
     res.json({
       exportedAt: new Date().toISOString(),
@@ -75,7 +75,6 @@ router.get('/export', requireAuth, async (req, res) => {
       transactions,
       kyc_documents,
       support_tickets,
-      investor_notes,
     });
 
   } catch (err) {

@@ -112,4 +112,12 @@ async function sendStokvelInvite(phone, { inviterName, stokvelName, terms, alrea
   return _send(phone, msg);
 }
 
-module.exports = { sendDepositConfirmed, sendWithdrawalProcessed, sendWithdrawalRejected, sendMaturityAlert, sendStokvelInvite, ENABLED };
+/* The code that proves an invitation reached this number. Short, and it
+   says what to do if the code was not asked for — because the only way a
+   stranger gets one sent is by claiming this number as theirs. */
+async function sendStokvelInviteCode(phone, { code, stokvelName, minutes }) {
+  return _send(phone, `${code} is your SV Capital code to join ${stokvelName}. It lasts ${minutes} minutes. `
+                    + 'If you did not ask for it, ignore this — nobody can join in your name without it.');
+}
+
+module.exports = { sendDepositConfirmed, sendWithdrawalProcessed, sendWithdrawalRejected, sendMaturityAlert, sendStokvelInvite, sendStokvelInviteCode, ENABLED };

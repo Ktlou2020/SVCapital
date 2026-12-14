@@ -89,11 +89,13 @@ const call = (port, method, p, body, who) => new Promise(resolve => {
       await pool.query(`DELETE FROM stokvel_members WHERE sub_account_id LIKE 'FM-%'`);
       await pool.query(`DELETE FROM sub_accounts    WHERE id LIKE 'FM-%'`);
       await pool.query(`DELETE FROM investors       WHERE id LIKE 'FM-%'`);
-      await pool.query(`INSERT INTO investors (id,first_name,last_name,email,phone,status)
-        VALUES ('FM-CHAIR','Thandi','M','fm-chair@example.test','0720000001','active'),
-               ('FM-SEC','Sipho','N','fm-sec@example.test','0720000002','active'),
-               ('FM-MEM','Naledi','K','fm-mem@example.test','0720000003','active'),
-               ('FM-OUT','Out','S','fm-out@example.test','0720000004','active')`);
+      /* Verified people: a signatory has to be one (see "a signatory is
+         somebody we have verified", further down). */
+      await pool.query(`INSERT INTO investors (id,first_name,last_name,email,phone,status,fica_status,kyc_status)
+        VALUES ('FM-CHAIR','Thandi','M','fm-chair@example.test','0720000001','active','approved','approved'),
+               ('FM-SEC','Sipho','N','fm-sec@example.test','0720000002','active','approved','approved'),
+               ('FM-MEM','Naledi','K','fm-mem@example.test','0720000003','active','approved','approved'),
+               ('FM-OUT','Out','S','fm-out@example.test','0720000004','active','approved','approved')`);
       await pool.query(`INSERT INTO sub_accounts
         (id,parent_investor_id,name,account_type,status,wallet_balance,stokvel_quorum,
          mandate_adopted_at)
@@ -240,6 +242,13 @@ const call = (port, method, p, body, who) => new Promise(resolve => {
     {
       const { rows: [v] } = await pool.query(
         `SELECT id FROM stokvel_invites WHERE sub_account_id='FM-G1'`);
+      /* Accepting takes a code sent to the invitation's own contact, and
+         check-stokvel-invites is where that is held. Here the code is taken
+         as entered, so that this file stays about the mandate. */
+      const unproved = await call(P, 'POST', `/api/stokvels/invites/${v.id}/accept`, {}, 'OUT');
+      ok('accepting asks for the code first', unproved.status === 428 && unproved.body.code === 'proof_required',
+         `HTTP ${unproved.status} ${JSON.stringify(unproved.body).slice(0, 120)}`);
+      await pool.query(`UPDATE stokvel_invites SET proved_by_investor = 'FM-OUT', proved_at = NOW() WHERE id = $1`, [v.id]);
       const acc = await call(P, 'POST', `/api/stokvels/invites/${v.id}/accept`, {}, 'OUT');
       ok('the invitation is accepted', acc.status === 200,
          `HTTP ${acc.status} ${JSON.stringify(acc.body).slice(0, 120)}`);
@@ -260,6 +269,17 @@ const call = (port, method, p, body, who) => new Promise(resolve => {
          JSON.stringify(notAsked.body).slice(0, 130));
       ok('and did not become one', (await sigs())
          .find(x => x.investor_id === 'FM-MEM').is_signatory === false);
+
+      /* A SIGNATORY IS SOMEBODY WE HAVE VERIFIED. Whoever founds a group
+         nominates its signatories; without this, the founder could nominate
+         accounts of their own, confirm each, and hold a three-person
+         mandate alone. */
+      await pool.query(`UPDATE investors SET fica_status = 'pending', kyc_status = 'pending' WHERE id = 'FM-OUT'`);
+      const unverified = await call(P, 'POST', '/api/stokvels/FM-G1/signatory-confirmation', {}, 'OUT');
+      ok('a nominee who has not been verified cannot confirm', unverified.status === 403 && /verif/i.test(unverified.body.error || ''),
+         JSON.stringify(unverified.body).slice(0, 140));
+      ok('  and did not become a signatory', (await sigs()).find(x => x.investor_id === 'FM-OUT').is_signatory === false);
+      await pool.query(`UPDATE investors SET fica_status = 'approved', kyc_status = 'approved' WHERE id = 'FM-OUT'`);
 
       const first = await call(P, 'POST', '/api/stokvels/FM-G1/signatory-confirmation',
         {}, 'OUT');

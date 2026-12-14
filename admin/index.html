@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="../css/admin-v2.css" />
   <!-- sv-intelligence hidden -->
   <!-- Staff Auth guard -->
-  <script src="../js/staff-auth.js?v=3"></script>
+  <script src="../js/staff-auth.js?v=4"></script>
   <script>document.addEventListener('DOMContentLoaded',()=>{ StaffAuth.guard('admin'); StaffAuth.injectWidget(); });</script>
   <!-- Google Analytics 4 -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-5LEPWC7EFP"></script>
@@ -1075,6 +1075,10 @@
               </button>
               <button class="btn btn--secondary btn--sm" onclick="exportTransactionsCSV()">
                 <i class="fa-solid fa-file-csv"></i> Export CSV
+              </button>
+              <button class="btn btn--secondary btn--sm" id="btnCardReconcile" onclick="openCardReconcile()"
+                      title="Compare each card payment Paystack took with the wallet credit recorded for it">
+                <i class="fa-solid fa-scale-balanced"></i> Reconcile card payments
               </button>
             </div>
           </div>
@@ -4244,6 +4248,18 @@
 <!-- Push Subscribers Modal -->
 <!-- Referrals: who was referred, and by whom. Opened from the Referred
      Investors card on Analytics. -->
+<div class="modal-overlay" id="cardReconcileModal" onclick="if(event.target===this)Modal.close('cardReconcileModal')">
+  <div class="modal" style="max-width:1080px;width:96vw">
+    <div class="modal__header">
+      <h3 class="modal__title"><i class="fa-solid fa-scale-balanced" style="color:var(--purple);margin-right:8px"></i>Card payments, against Paystack</h3>
+      <button class="modal__close" onclick="Modal.close('cardReconcileModal')" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal__body">
+      <div id="cardReconcileBody"></div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="referralsModal" onclick="if(event.target===this)Modal.close('referralsModal')">
   <div class="modal" style="max-width:1080px;width:96vw">
     <div class="modal__header">
@@ -5713,7 +5729,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.3/jspdf.plugin.autotable.min.js"></script>
 <script src="../js/api.js?v=33"></script>
 <script src="../js/investor-documents.js?v=9"></script>
-<script src="js/admin.js?v=257"></script>
+<script src="js/admin.js?v=258"></script>
 <!-- sv-intelligence.js hidden -->
 </body>
 </html>

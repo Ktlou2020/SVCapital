@@ -180,6 +180,21 @@ async function confirmSignatory(client, group, investorId) {
     return { status: 403, error: 'You have not been asked to be a signatory of this group.' };
   }
 
+  /* A SIGNATORY IS SOMEBODY WE HAVE VERIFIED. While a group is being
+     founded, whoever starts it nominates its signatories, and each becomes
+     one by confirming. Nothing asked who they were: the founder could
+     nominate accounts of their own, confirm each, reach the quorum alone
+     and close the window on the honest nominees — a mandate that says
+     three people must agree, held by one. An ID number opens one account
+     and FICA ties that account to a person, so requiring it makes each
+     signatory a different, identified human being. */
+  const { rows: [who] } = await client.query(
+    'SELECT fica_status, kyc_status FROM investors WHERE id = $1', [investorId]);
+  if (!require('./withdrawalAccess').ficaCleared(who || {})) {
+    return { status: 403, code: 'fica_required',
+      error: 'A signatory has to be verified first. Finish your FICA verification, then confirm here.' };
+  }
+
   await client.query(
     `UPDATE stokvel_members SET is_signatory = true, updated_at = NOW()
       WHERE sub_account_id = $1 AND investor_id = $2`, [group.id, investorId]);

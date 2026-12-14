@@ -13298,18 +13298,73 @@ function _svInviteCard(v) {
         ${_esc(_svT('inv.decline', 'Decline'))}
       </button>
     </div>
+    <div id="svInvProof-${_esc(v.id)}"></div>
   </div>`;
 }
 
-async function acceptStokvelInvite(inviteId) {
+/* Accepting takes a code. The invitation was sent to an email address or a
+   cell number, and the server now sends a six-digit code to THAT contact and
+   asks for it back before anybody joins — signing in to an account that
+   merely lists the contact was never proof of holding it. The first tap
+   asks for the code (HTTP 428, which is "one more step", not a failure);
+   the form below sends it. */
+async function acceptStokvelInvite(inviteId, opts) {
+  const o = opts || {};
+  const body = {};
+  if (o.code) body.code = o.code;
+  if (o.resend) body.resend = true;
   try {
-    await API._fetch('POST', `stokvels/invites/${inviteId}/accept`, {});
+    await API._fetch('POST', `stokvels/invites/${inviteId}/accept`, body);
     _svToast('You have joined. Welcome in.', 'success');
   } catch (err) {
-    _svToast(err.message || 'Could not accept that invitation.', 'error');
+    const msg = (err && err.message) || 'Could not accept that invitation.';
+    if (err && err.status === 428) { _svInviteCodeForm(inviteId, msg, !!o.resend); return; }
+    /* A wrong code, or asking again too soon: said in the form, which stays. */
+    if ((o.code || o.resend) && document.getElementById('svInvNote-' + inviteId)) {
+      _svInviteCodeNote(inviteId, msg);
+      return;
+    }
+    _svToast(msg, 'error');
   }
   await Promise.all([loadSubAccounts(), loadStokvels(), loadStokvelInvites()]);
   renderSubAccountsView();
+}
+
+function _svInviteCodeForm(inviteId, message, resent) {
+  const slot = document.getElementById('svInvProof-' + inviteId);
+  /* The server's sentence ends with what to do in an app too old to show
+     this form. Here the form is on the screen, so that part is dropped. */
+  const said = String(message || '').split(' If you cannot see')[0];
+  if (!slot) { _svToast(message, 'error'); return; }
+  const id = _esc(inviteId);
+  slot.innerHTML = `
+    <div style="margin-top:12px;padding:12px 14px;border:1px solid ${SV_GREY};border-radius:12px;background:${SV_WASH}">
+      <div style="font-size:0.82rem;color:${SV_INK};line-height:1.55;margin-bottom:10px">${_esc(said)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="svInvCode-${id}" class="form-input" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="6" placeholder="6-digit code" aria-label="The 6-digit code"
+               style="max-width:160px;letter-spacing:3px">
+        <button class="btn btn--sm btn--primary" onclick="submitStokvelInviteCode('${id}')">
+          <i class="fa-solid fa-check"></i> Join
+        </button>
+        <button class="btn btn--sm btn--ghost" onclick="acceptStokvelInvite('${id}', { resend: true })">Send a new code</button>
+      </div>
+      <div id="svInvNote-${id}" role="status" style="font-size:0.78rem;color:${SV_INK};min-height:18px;margin-top:8px">${resent ? 'A new code is on its way.' : ''}</div>
+    </div>`;
+  const el = document.getElementById('svInvCode-' + inviteId);
+  if (el) el.focus();
+}
+
+function _svInviteCodeNote(inviteId, msg) {
+  const n = document.getElementById('svInvNote-' + inviteId);
+  if (n) n.textContent = msg; else _svToast(msg, 'error');
+}
+
+function submitStokvelInviteCode(inviteId) {
+  const el = document.getElementById('svInvCode-' + inviteId);
+  const code = String((el && el.value) || '').replace(/\D/g, '');
+  if (code.length !== 6) { _svInviteCodeNote(inviteId, 'Enter the six digits from the message.'); return; }
+  return acceptStokvelInvite(inviteId, { code });
 }
 
 async function declineStokvelInvite(inviteId) {
@@ -16928,7 +16983,8 @@ function _svWithdrawals(res, meIsSignatory, gid, ctx) {
                    whoever asked is the difference between a decision and a
                    row. */
                 ? ' · asks the signatories to end this group permanently'
-                : (r.bank_name ? ' · ' + _esc(r.bank_name) : '')}
+                : (r.bank_name ? ' · ' + _esc(r.bank_name) : '')
+                  + (r.bank_account_number ? ' · account ' + _esc(r.bank_account_number) : '')}
           </div>
           ${r.reason && r.reason !== r.change_summary ? `<div style="font-size:0.78rem;margin-top:4px">${_esc(r.reason)}</div>` : ''}
           ${r.lock_warning ? `<div style="font-size:0.76rem;margin-top:6px;color:#f59e0b">
@@ -16975,7 +17031,7 @@ function _svWithdrawals(res, meIsSignatory, gid, ctx) {
             <i class="fa-solid fa-paper-plane"></i> Send it to the bank
           </button>
           <div style="font-size:0.72rem;color:var(--text-muted);margin-top:5px">
-            ${Utils.rand(r.amount)} to ${_esc(r.bank_name || 'the approved account')}, approved.
+            ${Utils.rand(r.amount)} to ${_esc(r.bank_name || 'the approved account')}${r.bank_account_number ? ', account ' + _esc(r.bank_account_number) : ''}, approved.
             It leaves the pot now and SV Capital pays it over — 1–2 business days.
           </div>
         </div>` : ''}

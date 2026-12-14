@@ -23,7 +23,7 @@ const router = require('express').Router();
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { renderArticleBody } = require('../services/articleMarkup');
 
-router.use(requireAuth, requireRole('admin', 'director', 'staff'));
+router.use(requireAuth, require('../middleware/staffOnly').requireConsole);
 
 /* The same ceiling the console's own save path is given (index.js raises
    the json limit for /api/tables/insights to 8mb), so an article that can

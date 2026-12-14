@@ -102,6 +102,26 @@ function requireApp(app) {
   };
 }
 
+/* The Admin Console's own reports — the dashboards, the personas, the
+   referral list, the sign-up and investment funnels — name clients and
+   total their money. They were open to the role 'staff', which is every
+   employee, including one who has never been given the console.
+
+   An admin or a director, as before; otherwise somebody who HOLDS the tool,
+   decided the same way as requireApp. Nobody who can open the console loses
+   anything by this. */
+function requireRoleOrApp(roles, app) {
+  return async function requireRoleOrAppGuard(req, res, next) {
+    if (req.user && roles.includes(req.user.role)) return next();
+    let allowed = false;
+    try { allowed = await hasApp(req.user, app); }
+    catch (err) { console.error(`[staffOnly] could not decide ${app}:`, err.message); }
+    if (!allowed) return res.status(403).json({ error: 'Forbidden.' });
+    next();
+  };
+}
+const requireConsole = requireRoleOrApp(['admin', 'director'], 'admin');
+
 /* Who may decide an internal change request: the same people the page
    offers the controls to. */
 function isReviewer(user) {
@@ -110,4 +130,4 @@ function isReviewer(user) {
       || user.level === 'executive' || user.level === 'lead';
 }
 
-module.exports = { requireStaff, requireApp, isStaff, hasApp, isReviewer };
+module.exports = { requireStaff, requireApp, requireRoleOrApp, requireConsole, isStaff, hasApp, isReviewer };

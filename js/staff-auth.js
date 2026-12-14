@@ -82,9 +82,10 @@
     // JWT-role check (synthetic sessions built from JWT payload)
     if (session.role === 'director' || session.role === 'admin') return true;
     // Role-title check — covers common C-suite variations
+    /* Whole words for the three-letter titles: "coo" is in Coordinator and
+       "cto" in Contractor and Doctor. Same rule as services/staffRole.js. */
     const r = (session.role || '').toLowerCase();
-    return r.includes('ceo') || r.includes('coo') || r.includes('cto') ||
-           r.includes('cfo') || r.includes('director') || r.includes('chief');
+    return /\b(ceo|coo|cto|cfo)\b/.test(r) || r.includes('director') || r.includes('chief');
   }
 
   /* ─── App Registry ───────────────────────────────────────────
@@ -237,9 +238,9 @@
     if (level === 'executive') return 'director';
     if (!role) return 'staff';
     const r = role.toLowerCase();
-    if (r.includes('ceo') || r.includes('director') || r.includes('coo') || r.includes('cto')) return 'director';
+    if (/\b(ceo|coo|cto)\b/.test(r) || r.includes('director')) return 'director';
     if (r.includes('admin') || r.includes('compliance') || r.includes('finance') || r.includes('operations') || r.includes('tech lead')) return 'admin';
-    if (r.includes('ifa') || r.includes('adviser') || r.includes('advisor')) return 'ifa';
+    if (/\bifa\b/.test(r) || r.includes('adviser') || r.includes('advisor')) return 'ifa';
     return 'staff';
   }
 

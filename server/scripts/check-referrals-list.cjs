@@ -142,10 +142,15 @@ const FORMULA  = '=HYPERLINK("http://x.test","Click")';
 
     /* ── Who is asking ── */
     const empMail = id => `${id.toLowerCase()}@svcapital.co.za`;
-    for (const [id, role, level] of [['EMP-RF-ADM', 'Compliance Officer', 'senior'], ['EMP-RF-MKT', 'Marketing Coordinator', 'junior']]) {
+    /* Marketing reads this list because Marketing has been given the Admin
+       Console, where it lives — not because every employee may. EMP-RF-OPS
+       is an employee who has not. */
+    for (const [id, role, level, apps] of [['EMP-RF-ADM', 'Compliance Officer', 'senior', ['employee', 'admin']],
+                                           ['EMP-RF-MKT', 'Marketing Coordinator', 'junior', ['employee', 'admin']],
+                                           ['EMP-RF-OPS', 'Junior Analyst', 'junior', ['employee']]]) {
       await db.query(
-        `INSERT INTO employees (id, first_name, last_name, email, role, level, status, pin_set)
-         VALUES ($1,'Check',$2,$3,$4,$5,'active',true)`, [id, id, empMail(id), role, level]);
+        `INSERT INTO employees (id, first_name, last_name, email, role, level, status, pin_set, app_access)
+         VALUES ($1,'Check',$2,$3,$4,$5,'active',true,$6::TEXT[])`, [id, id, empMail(id), role, level, apps]);
     }
     const { rows: [u] } = await db.query(
       `INSERT INTO users (email, password_hash, role, first_name, last_name, is_active)
@@ -153,6 +158,7 @@ const FORMULA  = '=HYPERLINK("http://x.test","Click")';
     const sign = payload => jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '1h' });
     const ADMIN    = sign({ id: 'EMP-RF-ADM', empId: 'EMP-RF-ADM', role: 'admin', email: empMail('EMP-RF-ADM') });
     const STAFF    = sign({ id: 'EMP-RF-MKT', empId: 'EMP-RF-MKT', role: 'staff', email: empMail('EMP-RF-MKT') });
+    const NO_CONSOLE = sign({ id: 'EMP-RF-OPS', empId: 'EMP-RF-OPS', role: 'staff', email: empMail('EMP-RF-OPS') });
     const INVESTOR = sign({ id: u.id, role: 'investor', email: 'rf-investor@example.test', investorId: 'RF-A' });
 
     /* ── The server: the real route, behind the real middleware, and the
@@ -190,7 +196,11 @@ const FORMULA  = '=HYPERLINK("http://x.test","Click")';
     r = await call('/api/referrals/admin?summary=1', INVESTOR);
     ok('and refused the totals too', r.status === 403 && !r.body.totals, `HTTP ${r.status}`);
     r = await call('/api/referrals/admin', STAFF);
-    ok('a member of staff without admin rights can read it', r.status === 200 && Array.isArray(r.body.referrals), `HTTP ${r.status}`);
+    ok('a member of staff who holds the Admin Console can read it, whatever their role says', r.status === 200 && Array.isArray(r.body.referrals), `HTTP ${r.status}`);
+    r = await call('/api/referrals/admin', NO_CONSOLE);
+    ok('one who does not is refused — it names clients', r.status === 403 && !r.body.referrals && !r.body.totals, `HTTP ${r.status}`);
+    r = await call('/api/referrals/admin?summary=1', NO_CONSOLE);
+    ok('  and refused the totals too', r.status === 403 && !r.body.totals, `HTTP ${r.status}`);
     r = await call('/api/referrals/admin', ADMIN);
     ok('and so can an administrator', r.status === 200 && Array.isArray(r.body.referrals), `HTTP ${r.status}`);
     const rep = r.body;

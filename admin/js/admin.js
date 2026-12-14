@@ -16711,6 +16711,142 @@ function _refPct(n, of) {
   return of > 0 ? Math.round((n / of) * 100) + '%' : '—';
 }
 
+/* ═══════════════════════════════════════════════════════════
+   Card payments, reconciled against Paystack.
+
+   Until December 2026 a card top-up could be credited for more than the
+   card was charged. That is closed; this is how to find out whether it was
+   ever used — and, from now on, a way to see at any time that every card
+   credit matches a payment. It asks Paystack for the period's charges and
+   sets each beside the wallet credit recorded for it. It changes nothing.
+   ═══════════════════════════════════════════════════════════ */
+const CARD_RECON = { report: null, from: '', to: '' };
+const CARD_RECON_LABEL = {
+  credited_more_than_paid: 'Credited more than was paid',
+  credited_to_another:     'Credited to a different account',
+  reference_not_plain:     'Reference is not a plain reference',
+  same_payment_twice:      'One payment credited twice',
+  not_found_at_paystack:   'No such charge at Paystack',
+  not_in_rand:             'Charged in another currency',
+  paid_not_credited:       'Paid, and not credited',
+};
+
+function openCardReconcile() {
+  Modal.open('cardReconcileModal');
+  const day = d => d.toISOString().slice(0, 10);
+  const now = new Date();
+  if (!CARD_RECON.to)   CARD_RECON.to   = day(now);
+  if (!CARD_RECON.from) CARD_RECON.from = day(new Date(now.getTime() - 89 * 86400000));
+  _cardReconRender();
+}
+
+function _cardReconRender(state) {
+  const body = document.getElementById('cardReconcileBody');
+  if (!body) return;
+  const r = CARD_RECON.report;
+  const head = `
+    <p style="font-size:0.86rem;color:var(--text-muted);line-height:1.6;margin:0 0 14px">
+      Every successful card charge Paystack has for the period, set beside the wallet credit recorded for it.
+      A clean result is no findings, and credits a little under what was paid — the difference is the gateway fee.
+      Nothing is changed by running this.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px">
+      <label style="font-size:0.74rem;color:var(--text-muted)">From<br>
+        <input type="date" id="cardReconFrom" class="form-input" value="${_esc(CARD_RECON.from)}" style="width:160px"></label>
+      <label style="font-size:0.74rem;color:var(--text-muted)">To<br>
+        <input type="date" id="cardReconTo" class="form-input" value="${_esc(CARD_RECON.to)}" style="width:160px"></label>
+      <button class="btn btn--primary btn--sm" id="cardReconRun" onclick="runCardReconcile()"${state === 'running' ? ' disabled' : ''}>
+        <i class="fa-solid ${state === 'running' ? 'fa-spinner fa-spin' : 'fa-play'}"></i> ${state === 'running' ? 'Asking Paystack…' : 'Run'}
+      </button>
+      ${r && r.findings.length ? `<button class="btn btn--secondary btn--sm" id="cardReconCsv" onclick="exportCardReconcileCSV()">
+        <i class="fa-solid fa-file-csv"></i> Export CSV</button>` : ''}
+    </div>`;
+  if (state && state !== 'running') {
+    body.innerHTML = head + `<div id="cardReconError" style="padding:14px 16px;border:1px solid var(--border);border-radius:12px;color:var(--text-muted)">
+      <div style="font-weight:700;margin-bottom:4px">The reconciliation could not be run.</div>
+      <div style="font-size:0.84rem">${_esc(state)}</div></div>`;
+    return;
+  }
+  if (!r) { body.innerHTML = head; return; }
+
+  const wrong = Number(r.wrong) || 0;
+  const tile = (label, value, sub) => `
+    <div style="flex:1 1 160px;padding:12px 14px;border:1px solid var(--border);border-radius:12px">
+      <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted)">${_esc(label)}</div>
+      <div style="font-size:1.2rem;font-weight:800;margin-top:2px">${_esc(value)}</div>
+      ${sub ? `<div style="font-size:0.74rem;color:var(--text-muted);margin-top:2px">${_esc(sub)}</div>` : ''}
+    </div>`;
+  const verdict = wrong
+    ? `<div id="cardReconVerdict" data-wrong="${wrong}" style="padding:12px 16px;border-radius:12px;border:1px solid #ef4444;margin-bottom:14px">
+         <strong>${wrong} card credit${wrong === 1 ? '' : 's'} that ${wrong === 1 ? 'needs' : 'need'} looking at.</strong>
+         <span style="color:var(--text-muted)"> Each is listed below with what Paystack says about it.</span></div>`
+    : `<div id="cardReconVerdict" data-wrong="0" style="padding:12px 16px;border-radius:12px;border:1px solid #10b981;margin-bottom:14px">
+         <strong>Nothing wrong found.</strong>
+         <span style="color:var(--text-muted)"> Every card credit in this period matches a payment Paystack took, for no more than was paid.</span></div>`;
+  const rows = r.findings.map(f => `
+    <tr data-kind="${_esc(f.kind)}">
+      <td><strong>${_esc(CARD_RECON_LABEL[f.kind] || f.kind)}</strong>
+          <div style="font-size:0.74rem;color:var(--text-muted)">${_esc(f.note || '')}</div></td>
+      <td>${_esc(f.investor || f.investor_id || '—')}
+          <div style="font-size:0.74rem;color:var(--text-muted)">${_esc(f.investor && f.investor_id ? f.investor_id : (f.email || ''))}</div></td>
+      <td style="text-align:right;white-space:nowrap">${f.credited == null ? '—' : _esc(Utils.rand(f.credited))}</td>
+      <td style="text-align:right;white-space:nowrap">${f.paid == null ? '—' : _esc(Utils.rand(f.paid))}</td>
+      <td style="font-size:0.78rem">${_esc(f.reference || '—')}
+          ${f.paystack_reference && f.paystack_reference !== f.reference
+            ? `<div style="color:var(--text-muted)">Paystack: ${_esc(f.paystack_reference)}</div>` : ''}</td>
+      <td style="font-size:0.78rem;white-space:nowrap">${_esc(String(f.credited_at || f.paid_at || '').slice(0, 10) || '—')}</td>
+    </tr>`).join('');
+  body.innerHTML = head + verdict + `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+      ${tile('Card credits', String(r.totals.credits), 'to wallets, in the period')}
+      ${tile('Credited', Utils.rand(r.totals.credited))}
+      ${tile('Paystack charges', String(r.totals.charges), 'successful, in the period')}
+      ${tile('Paid', Utils.rand(r.totals.paid))}
+      ${tile('Credited over what was paid', Utils.rand(r.totals.excess), wrong ? 'across the findings below' : 'none')}
+    </div>
+    ${r.cutShort ? `<div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px">Paystack has more charges in this period than one run reads. Run it over shorter periods to cover them all.</div>` : ''}
+    ${r.notLooked ? `<div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px">${_esc(String(r.notLooked))} credit(s) fell outside what one run looks up one by one. Run a shorter period to cover them.</div>` : ''}
+    ${r.findings.length ? `<div style="overflow-x:auto"><table class="table" id="cardReconTable" style="min-width:860px">
+      <thead><tr><th>Finding</th><th>Client</th><th style="text-align:right">Credited</th><th style="text-align:right">Paid</th><th>Reference</th><th>Date</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>` : ''}`;
+}
+
+async function runCardReconcile() {
+  const from = (document.getElementById('cardReconFrom') || {}).value || '';
+  const to   = (document.getElementById('cardReconTo') || {}).value || '';
+  CARD_RECON.from = from; CARD_RECON.to = to; CARD_RECON.report = null;
+  _cardReconRender('running');
+  try {
+    CARD_RECON.report = await API._fetch('GET', 'payments/paystack/reconcile', null, { from, to });
+    _cardReconRender();
+  } catch (err) {
+    _cardReconRender((err && err.message) || 'Unknown error');
+  }
+}
+
+function exportCardReconcileCSV() {
+  const r = CARD_RECON.report;
+  if (!r || !r.findings.length) { Toast.info('There is nothing to export.'); return; }
+  const cell = v => {
+    let s = v == null ? '' : String(v);
+    /* A cell that starts with =, +, - or @ is a formula to a spreadsheet. */
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const head = ['Finding', 'Client', 'Client ID', 'Email', 'Our reference', 'Credited (R)', 'Credited at',
+                'Paystack reference', 'Paid (R)', 'Paid at', 'Payer email', 'What it means'];
+  const lines = [head].concat(r.findings.map(f => [
+    CARD_RECON_LABEL[f.kind] || f.kind, f.investor, f.investor_id, f.email, f.reference,
+    f.credited == null ? '' : Number(f.credited).toFixed(2), f.credited_at || '',
+    f.paystack_reference, f.paid == null ? '' : Number(f.paid).toFixed(2), f.paid_at || '', f.payer_email, f.note]));
+  const blob = new Blob(['\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url;
+  a.download = `card-payment-reconciliation-${r.period.from}-to-${r.period.to}.csv`;
+  a.click(); URL.revokeObjectURL(url);
+  Toast.success(`${r.findings.length} finding${r.findings.length === 1 ? '' : 's'} exported`);
+}
+
 async function openReferralsPanel() {
   Modal.open('referralsModal');
   const body = document.getElementById('referralsBody');

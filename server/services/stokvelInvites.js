@@ -272,11 +272,48 @@ function addressedTo(invite, investor) {
   return false;
 }
 
-/* ── Accept ────────────────────────────────────────────────────────
-   The only path by which a membership is created from outside the console,
-   and therefore the only place the signatory rule has to hold. It holds by
-   there being no parameter for it: false and 'member', written here. */
-async function accept(client, invite, investor) {
+/* ── Proof of the contact ────────────────────────────────────────────────
+   "Being able to sign in as the person who holds the contact is what proves
+   the invitation is theirs" — and it would, if anything checked that an
+   account's contact is its holder's. Nothing does. A phone number on a
+   profile can be edited to any number; an email address can be registered
+   by whoever reaches the form first. So somebody could set their phone to
+   an invited member's, find the invitation waiting, and join a savings
+   club they were never asked into: see its wallet and its roster, and in a
+   group that shares equally, take a share of the next payout.
+
+   So acceptance asks for a code that was sent TO THE INVITATION'S OWN
+   CONTACT. Holding the account is no longer enough; the message has to
+   have reached you.
+
+   Six digits, fifteen minutes, five wrong tries, five sends an invitation,
+   one a minute. The hash is kept, never the code. A code is asked for by
+   one account and proves for that account only.
+
+   WHERE NO MESSAGE CAN BE SENT — an invitation by cell number alone, on a
+   server with no SMS — there is nothing to prove with, and refusing would
+   make the invitation impossible to accept. Those fall back to the account
+   that held the contact WHEN IT WAS SENT, which at least stops a number
+   being changed afterwards to claim it. */
+const PROOF_MINUTES     = 15;
+const PROOF_MAX_TRIES   = 5;
+const PROOF_MAX_SENDS   = 5;
+const PROOF_RESEND_SECS = 60;
+
+function proofChannels(invite, { smsEnabled } = {}) {
+  const out = [];
+  if (invite && invite.email) out.push('email');
+  if (invite && invite.cell && smsEnabled) out.push('sms');
+  return out;
+}
+const proofHash = (invite, code) =>
+  crypto.createHash('sha256').update(`${invite.id}:${String(code).replace(/\D/g, '')}`).digest('hex');
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+
+/* The three things that must be true before a code is worth sending. The
+   same three accept() asks first, so nobody is sent a code for an
+   invitation they could not have accepted anyway. */
+function notAcceptable(invite, investor) {
   if (!addressedTo(invite, investor)) {
     return { status: 403,
       error: `This invitation was sent to ${maskContact(invite)}. Sign in with that account, or ask whoever invited you to send it to the address you use here.` };
@@ -286,6 +323,110 @@ async function accept(client, invite, investor) {
   }
   if (new Date(invite.expires_at) <= new Date()) {
     return { status: 409, error: 'That invitation has expired. Ask whoever invited you to send another.' };
+  }
+  return null;
+}
+
+/* Returns { ok: true }                     — proved, carry on and accept
+        or { status, error, keep?, send? }  — not yet.
+   `keep` means the caller must COMMIT what this wrote (a counted wrong try,
+   a new code) even though it is answering with a refusal. `send` is the
+   code to deliver once that commit has happened. */
+async function prove(client, invite, investor, { code, resend, smsEnabled, now } = {}) {
+  if (sameId(invite.proved_by_investor, investor.id)) return { ok: true };
+
+  const channels = proofChannels(invite, { smsEnabled });
+  if (!channels.length) {
+    if (invite.matched_investor_id && !sameId(invite.matched_investor_id, investor.id)) {
+      return { status: 403,
+        error: `This invitation was sent to ${maskContact(invite)}, which belonged to a different account when it was sent. Ask whoever invited you to send it again.` };
+    }
+    return { ok: true, unproven: true };
+  }
+
+  const at   = now ? new Date(now) : new Date();
+  const mine = sameId(invite.proof_for_investor, investor.id);
+  const live = !!invite.proof_code_hash && mine && invite.proof_expires_at && new Date(invite.proof_expires_at) > at;
+  const where = `the ${channels.includes('email') ? 'email address' : 'number'} this invitation was sent to (${maskContact(invite)})`;
+  const ask = `To join, enter the 6-digit code we sent to ${where}. `
+            + 'If you cannot see where to enter it, update the app or sign in at platform.svcapital.co.za.';
+
+  const given = String(code == null ? '' : code).replace(/\D/g, '');
+  if (given) {
+    if (!live) {
+      return { status: 400, error: 'That code has expired. Ask for a new one.' };
+    }
+    if ((invite.proof_attempts || 0) >= PROOF_MAX_TRIES) {
+      return { status: 429, error: 'Too many wrong codes. Ask for a new one.' };
+    }
+    const a = Buffer.from(proofHash(invite, given)), b = Buffer.from(String(invite.proof_code_hash));
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      await client.query(
+        `UPDATE stokvel_invites
+            SET proved_by_investor = $2, proved_at = NOW(), proof_code_hash = NULL, updated_at = NOW()
+          WHERE id = $1`, [invite.id, investor.id]);
+      return { ok: true };
+    }
+    await client.query(
+      `UPDATE stokvel_invites SET proof_attempts = proof_attempts + 1, updated_at = NOW() WHERE id = $1`, [invite.id]);
+    const left = PROOF_MAX_TRIES - (invite.proof_attempts || 0) - 1;
+    return { status: 400, keep: true,
+      error: left > 0 ? `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.`
+                      : 'That code is not right, and that was the last try. Ask for a new one.' };
+  }
+
+  /* No code given: they are asking for one, or asking again. */
+  if (live && !resend) return { status: 428, error: ask };
+  if (invite.proof_sent_at && (at - new Date(invite.proof_sent_at)) < PROOF_RESEND_SECS * 1000) {
+    return { status: live ? 428 : 429,
+      error: live ? ask : 'A code was sent a moment ago. Give it a minute before asking for another.' };
+  }
+  if ((invite.proof_sends || 0) >= PROOF_MAX_SENDS) {
+    return { status: 429,
+      error: 'Too many codes have been sent for this invitation. Ask whoever invited you to send it again.' };
+  }
+  const fresh = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+  await client.query(
+    `UPDATE stokvel_invites
+        SET proof_code_hash = $2, proof_for_investor = $3,
+            proof_expires_at = $4::timestamptz + ($5 || ' minutes')::interval,
+            proof_attempts = 0, proof_sends = proof_sends + 1, proof_sent_at = $4::timestamptz,
+            updated_at = NOW()
+      WHERE id = $1`,
+    [invite.id, proofHash(invite, fresh), String(investor.id), at.toISOString(), String(PROOF_MINUTES)]);
+  return { status: 428, keep: true, send: fresh, channels, error: ask };
+}
+
+/* ── Accept ────────────────────────────────────────────────────────
+   The only path by which a membership is created from outside the console,
+   and therefore the only place the signatory rule has to hold. It holds by
+   there being no parameter for it: false and 'member', written here. */
+async function accept(client, invite, investor) {
+  const no = notAcceptable(invite, investor);
+  if (no) return no;
+
+  /* THE GROUP, as it stands now and not as it stood when the invitation
+     went out. Locked, so the two questions below are answered against the
+     same moment the membership is written in. */
+  const { rows: [grp] } = await client.query(
+    `SELECT status, share_basis FROM sub_accounts WHERE id = $1 FOR UPDATE`, [invite.sub_account_id]);
+  if (!grp || ['closed', 'suspended'].includes(String(grp.status || ''))) {
+    return { status: 409, error: 'This group is no longer taking members.' };
+  }
+  /* A payout the signatories have been asked for, or have approved, is a
+     payout to the people who were members when they looked at it. In a
+     group that shares equally a share is the pot divided by the head-count
+     on the day it runs — so anybody let in between the approval and the
+     run took a full share of money they had put nothing into. */
+  if (String(grp.share_basis || '') === 'equal') {
+    const { rows: live } = await client.query(
+      `SELECT 1 FROM stokvel_withdrawal_requests
+        WHERE sub_account_id = $1 AND kind = 'payout'
+          AND status IN ('pending', 'approved') AND expires_at > NOW() LIMIT 1`, [invite.sub_account_id]);
+    if (live.length) {
+      return { status: 409,
+        error: 'This group has a payout waiting to be made. You can join as soon as it has been paid — the invitation stays open.' };
+    }
   }
   const { rows: [counts] } = await client.query(
     `SELECT COUNT(*)::int AS members FROM stokvel_members
@@ -358,4 +499,6 @@ module.exports = {
   MAX_MEMBERS, MAX_PENDING_INVITES, EXPIRES_DAYS, COMMITTEE,
   normEmail, normCell, cellKeys, canonicalCellSQL, dialable, maskContact, mayInvite,
   create, forInvestor, addressedTo, accept, decline, revoke,
+  notAcceptable, prove, proofChannels, proofHash,
+  PROOF_MINUTES, PROOF_MAX_TRIES, PROOF_MAX_SENDS, PROOF_RESEND_SECS,
 };

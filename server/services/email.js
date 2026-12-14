@@ -1754,7 +1754,31 @@ function sendIdleWalletNudge(investor, { balance, poolName, minNeeded, poolCount
   });
 }
 
+/* The code that proves a group invitation reached this address. */
+function sendStokvelInviteCode(to, { code, stokvelName, minutes }) {
+  return _send({
+    to,
+    type: 'stokvel_invite_code',
+    subject: `${code} is your code to join ${stokvelName}`,
+    text: `${code} is your SV Capital code to join ${stokvelName}. It lasts ${minutes} minutes. `
+        + 'Enter it where you tapped Accept. If you did not ask for it, ignore this email: '
+        + 'nobody can join the group in your name without it.',
+    html: _wrap(`
+      <h2>Your code to join ${escHtml(stokvelName)}</h2>
+      <p>Enter this where you tapped <strong>Accept</strong>:</p>
+      <div class="box" style="text-align:center">
+        <p style="margin:0;font-size:2rem;font-weight:800;letter-spacing:6px">${escHtml(String(code))}</p>
+        <p style="margin:6px 0 0;font-size:0.85rem;color:#777">It lasts ${escHtml(String(minutes))} minutes.</p>
+      </div>
+      <p>We ask for it because the invitation was sent to this address, and joining a group
+         that holds people&rsquo;s savings should take more than knowing it.</p>
+      <p style="font-size:0.88rem;color:#777">If you did not ask for a code, you can ignore this email.
+         Nobody can join the group in your name without it.</p>`),
+  });
+}
+
 module.exports = {
+  sendStokvelInviteCode,
   sendStaffSetupCode,
   sendOpsAlert,
   sendStokvelArrears,

@@ -8,7 +8,7 @@ const { requireAuth, requireRole } = require('../middleware/auth');
    earned for people. One definition, shared with the tax documents. */
 const { incomeTypesSQL } = require('../services/ledger');
 
-const _admin = requireRole('admin', 'director', 'staff');
+const _admin = require('../middleware/staffOnly').requireConsole;
 
 /* ── GET /api/analytics/kpis/period ─────────────────────────
    The same figures over a date range, against the range immediately before it.

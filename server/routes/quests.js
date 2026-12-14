@@ -8,6 +8,8 @@
 const router = require('express').Router();
 const pool   = require('../db/pool');
 const { requireAuth, requireRole } = require('../middleware/auth');
+/* The Admin Console's people — see middleware/staffOnly. */
+const { requireConsole } = require('../middleware/staffOnly');
 
 /* ─── XP Level thresholds ─── */
 const XP_LEVELS = [
@@ -405,7 +407,7 @@ const REFERRAL_XP = 100;
    ladder and the catalogue live; a second copy of either would be a second
    answer to "what level is this client".
    ═══════════════════════════════════════════════════════════ */
-router.get('/leaderboard', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/leaderboard', requireAuth, requireConsole, async (req, res) => {
   try {
     const LEARNING_IDS  = QUESTS.filter(q => q.category === 'learning').map(q => q.id);
     const XP_AVAILABLE  = QUESTS.reduce((s, q) => s + (q.xp || 0), 0);
@@ -520,7 +522,7 @@ router.get('/leaderboard', requireAuth, requireRole('admin', 'director', 'staff'
 /* GET /api/quests/investor/:id — one client's standing, for the console's
    investor overview. Same ladder, same catalogue, same computation as the
    leaderboard; only the shape differs. */
-router.get('/investor/:id', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/investor/:id', requireAuth, requireConsole, async (req, res) => {
   try {
     const investorId = req.params.id;
     const LEARNING_IDS = QUESTS.filter(q => q.category === 'learning').map(q => q.id);

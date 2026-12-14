@@ -171,7 +171,31 @@ const settle = async () => {
     });
     const invite = (who, body) => call('POST', '/api/stokvels/SA-IV-1/invites', tok(who), body);
     const mine   = who => call('GET', '/api/stokvels/invites/mine', tok(who));
-    const accept = (who, vid) => call('POST', `/api/stokvels/invites/${vid}/accept`, tok(who), {});
+    /* ACCEPTING TAKES A CODE. The server sends six digits to the
+       invitation's own contact and asks for them back; `accept` here is an
+       invitee doing both steps, reading the code out of whichever message
+       carried it. `acceptRaw` is one request, for the tests about the code
+       itself. */
+    const acceptRaw = (who, vid, body) => call('POST', `/api/stokvels/invites/${vid}/accept`, tok(who), body || {});
+    /* Every code message so far, per channel — the two lists are not one
+       timeline, so "the newest" is whatever each has gained since a mark. */
+    const codeMark = () => ({ e: sent.email.length, s: sent.sms.length });
+    const codesSince = m => [...sent.email.slice(m.e), ...sent.sms.slice(m.s)]
+      .filter(c => c.fn === 'sendStokvelInviteCode');
+    const codesSent = () => codesSince({ e: 0, s: 0 });
+    /* The code goes out after the response, so it is waited FOR — the one
+       this request caused, not whichever was sent last. */
+    const nextCode = async (mark) => {
+      for (let i = 0; i < 120 && !codesSince(mark).length; i++) await new Promise(r => setTimeout(r, 25));
+      const got = codesSince(mark);
+      return got.length ? String(got[0].args[1].code) : null;
+    };
+    const accept = async (who, vid) => {
+      const mark = codeMark();
+      const first = await acceptRaw(who, vid);
+      if (first.status !== 428) return first;
+      return acceptRaw(who, vid, { code: await nextCode(mark) });
+    };
     const roster = async inv => (await db.query(
       `SELECT role, is_signatory, status FROM stokvel_members
         WHERE sub_account_id='SA-IV-1' AND investor_id=$1`, [inv])).rows[0] || null;
@@ -356,7 +380,7 @@ const settle = async () => {
     const sr = await roster('INV-IV-SIGBACK');
     ok('and accepting it grants none',
        sneakyAccept.status === 200 && sr && sr.is_signatory === false && sr.role === 'member',
-       JSON.stringify(sr));
+       `HTTP ${sneakyAccept.status} ${JSON.stringify(sneakyAccept.body)} ${JSON.stringify(sr)}`);
     ok('the mandate still counts the signatories it counted before',
        (await db.query(`SELECT COUNT(*)::int AS n FROM stokvel_members
                          WHERE sub_account_id='SA-IV-1' AND status='active' AND is_signatory=true`))

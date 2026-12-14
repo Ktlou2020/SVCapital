@@ -493,7 +493,9 @@ console.log('\nand the endpoint behind it');
   const handler = at > 0 ? GIFTS_ROUTE.slice(at, end > at ? end : at + 3000) : '';
   ok('and there is a handler there to check', handler.length > 400, String(handler.length));
 
-  ok('IT IS STAFF ONLY', /requireAuth,\s*requireRole\(/.test(handler),
+  /* requireConsole since December 2026: an admin, a director, or somebody
+     who holds the Admin Console — no longer every employee. */
+  ok('IT IS STAFF ONLY', /requireAuth,\s*(requireRole\(|requireConsole\b)/.test(handler),
      'every other read on this router is scoped to the caller’s own gifts; '
      + 'this one returns everybody’s: ' + handler.slice(0, 160));
 

@@ -144,8 +144,9 @@ const db = new Pool({
     /* An ordinary sub-account, to prove the gate is about stokvels. */
     await db.query(
       `INSERT INTO sub_accounts (id, parent_investor_id, account_type, name,
-                                 wallet_balance, kyc_status, status)
-       VALUES ('SA-MD-2','INV-MD2-CHAIR','trust','A Family Trust',50000,'approved','active')`);
+                                 wallet_balance, kyc_status, status,
+                                 sa_bank_name, sa_bank_number, sa_bank_status)
+       VALUES ('SA-MD-2','INV-MD2-CHAIR','trust','A Family Trust',50000,'approved','active','FNB','620123','approved')`);
 
     const member = (inv, role, sig, status='active') => db.query(
       `INSERT INTO stokvel_members (id, sub_account_id, investor_id, role, is_signatory, status, joined_at)

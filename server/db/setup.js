@@ -1644,6 +1644,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS stokvel_invites_live
 CREATE INDEX IF NOT EXISTS stokvel_invites_email_idx ON stokvel_invites(email)  WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS stokvel_invites_cell_idx  ON stokvel_invites(cell)   WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS stokvel_invites_group_idx ON stokvel_invites(sub_account_id);
+/* PROOF THAT THE INVITATION REACHED WHOEVER IS ACCEPTING IT.
+   An invitation is addressed to an email address or a cell number, and it
+   was claimed by signing in to an account that carried that contact. But
+   nothing on this platform checks that an account's email or phone belongs
+   to its holder — a phone can be edited to anything, and an address can be
+   registered by whoever gets there first — so "the account carries the
+   contact" proved nothing.
+
+   A six-digit code is now sent TO THE INVITATION'S OWN CONTACT and asked
+   for at accept. These hold it: the hash of the code (never the code),
+   which account asked, when it lapses, how many wrong tries and how many
+   sends there have been, and — once it has been entered — who proved it. */
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proof_code_hash    TEXT;
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proof_for_investor TEXT;
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proof_expires_at   TIMESTAMPTZ;
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proof_attempts     INT NOT NULL DEFAULT 0;
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proof_sends        INT NOT NULL DEFAULT 0;
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proof_sent_at      TIMESTAMPTZ;
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proved_by_investor TEXT;
+ALTER TABLE stokvel_invites ADD COLUMN IF NOT EXISTS proved_at          TIMESTAMPTZ;
 
 
 /* WHAT EACH MEMBER'S SHARE OF THE POT IS.
@@ -6668,6 +6688,98 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("78. Announce who may read the console's reports and change a person's tools", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-user-shield', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['staff-access-tightened-2026-12',
+         'Staff access has been tightened in four places',
+         'Found in the review that followed the attack of 13 December. If something you used '
+         + 'yesterday now says "Forbidden", it is one of these four, and a director can put it right.\u000A\u000A'
+         + 'THE CONSOLE’S REPORTS ARE FOR PEOPLE WHO HAVE THE CONSOLE. The dashboards, client '
+         + 'personas, the referral list, the sign-up and investment funnels, gifts and the insights '
+         + 'editor were open to every employee. They are now for admins, directors and anybody '
+         + 'granted the Admin Console.\u000A\u000A'
+         + 'ONLY A DIRECTOR CHANGES WHAT A PERSON CAN DO. A person’s job title, level, status, '
+         + 'sign-in address and tools — and adding or removing a person — are a director’s to '
+         + 'change. An admin or a fund manager can still edit the rest of a staff record.\u000A\u000A'
+         + 'A JOB TITLE IS READ AS WORDS. "COO" and "CTO" in a title make a director. They used to '
+         + 'be matched as letters anywhere in it, so a Coordinator, a Contractor and a Doctor signed '
+         + 'in as directors. Anybody who had director access only because of that has lost it at '
+         + 'their next sign-in; if they should have it, grant them the tools.\u000A\u000A'
+         + 'THE PE MONITOR, COURSE GENERATOR AND CHANGE REQUESTS ASK FOR STAFF. They accepted any '
+         + 'signed-in user. The PE monitor now needs the PE Monitor tool, and only a reviewer can '
+         + 'change a change request’s status.',
+         'To give somebody a tool: Director app → Employees → the person → app access. The '
+         + 'Admin Console tool is what opens the reports above.']);
+      if (rowCount) console.log('✅ Announced the tightened staff access.');
+    });
+
+    await step("77. Announce the code that joining a group now takes, and the other group changes", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','staff','fa-people-group', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['group-invite-code-2026-12',
+         'Joining a group now takes a code, and five other group rules have changed',
+         'These came out of the security review. Clients will ask about the first one.\u000A\u000A'
+         + 'ACCEPTING AN INVITATION TAKES A CODE. When somebody taps Accept, a six-digit code is '
+         + 'sent to the email address or cell number THE INVITATION WAS SENT TO, and they type it '
+         + 'in to join. It lasts 15 minutes; "Send a new code" sends another. Before this, anybody '
+         + 'whose account listed the invited number or address could join — and a phone number '
+         + 'on a profile can be edited to anything. An app too old to show the code box tells the '
+         + 'member to update it or to accept at platform.svcapital.co.za.\u000A\u000A'
+         + 'A SIGNATORY HAS TO BE VERIFIED. While a group is being founded, a nominee can only '
+         + 'confirm as a signatory once their FICA is approved. They are told so when they try.\u000A\u000A'
+         + 'SIGNATORIES SEE THE ACCOUNT NUMBER. A withdrawal request shows the bank and the account '
+         + 'number, on screen and in the notification. It used to show only the bank’s name. '
+         + 'This also fixes approved group withdrawals that could not be sent.\u000A\u000A'
+         + 'NOTHING CHANGES A PAYOUT AFTER IT IS APPROVED. While a payout or a member’s exit is '
+         + 'waiting to be paid, that member cannot be fined, and in a group that shares equally '
+         + 'nobody new can join until it has been paid.\u000A\u000A'
+         + 'A CLOSED OR SUSPENDED GROUP DOES NOTHING. Members can still read it; nothing in it can '
+         + 'be changed, paid in, voted on or paid out.\u000A\u000A'
+         + 'A WITHDRAWAL GOES TO THE VERIFIED ACCOUNT ON FILE. For a client and for a minor’s, '
+         + 'trust’s or business sub-account, the server now requires the bank account to be '
+         + 'approved and pays to that account, whatever the request says. The portal already '
+         + 'worked this way; the server did not insist on it.',
+         'Client portal and app → My groups → the invitation card → Accept, then enter the code. '
+         + 'To see a group’s withdrawal requests with the account number: the group → Approvals. '
+         + 'To approve a client’s bank account: Admin console → Clients → open the client → the '
+         + 'Bank Account panel → Approve.']);
+      if (rowCount) console.log('✅ Announced the group invitation code.');
+    });
+
+    await step("76. Announce the card payment reconciliation", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-scale-balanced', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['card-reconciliation-2026-12',
+         'You can now check every card top-up against what Paystack actually took',
+         'WHY IT EXISTS. Until 14 December 2026 a card top-up could be credited for more than the '
+         + 'card was charged. That is closed. The logs cannot say whether it was ever used, because '
+         + 'they do not record amounts — only Paystack knows what was paid. This asks it.\u000A\u000A'
+         + 'WHAT IT DOES. For a period you choose, it fetches every successful charge from Paystack '
+         + 'and sets each beside the wallet credit recorded for it. It reads both and changes '
+         + 'neither.\u000A\u000A'
+         + 'WHAT IT LISTS. A wallet credited more than was paid. A payment credited to a different '
+         + 'account from the one it was made for. One payment credited twice. A "card" credit '
+         + 'Paystack has no payment for. A payment in another currency. And the other way round: a '
+         + 'client who was charged and never credited.\u000A\u000A'
+         + 'A CLEAN RESULT says "Nothing wrong found", with credits a little under what was paid — '
+         + 'the difference is the gateway fee.\u000A\u000A'
+         + 'RUN IT FIRST for the whole of the past year, a year at a time, and then whenever you '
+         + 'want to be sure. Admins and directors only. Each run is recorded in the audit log.',
+         'Admin console → Transactions → "Reconcile card payments" (beside Export CSV). Choose the '
+         + 'dates, press Run; "Export CSV" downloads the findings.']);
+      if (rowCount) console.log('✅ Announced the card payment reconciliation.');
     });
 
     await step("75. Quarantine the accounts created in the attack of 13 December 2026", async () => {

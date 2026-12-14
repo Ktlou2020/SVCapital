@@ -8,6 +8,8 @@
 const router = require('express').Router();
 const pool   = require('../db/pool');
 const { requireAuth, requireRole } = require('../middleware/auth');
+/* The Admin Console's people — see middleware/staffOnly. */
+const { requireConsole } = require('../middleware/staffOnly');
 
 const ALLOWED_TYPES = new Set([
   'step_view', 'step_advance', 'step_back', 'validation_error', 'field_error',
@@ -74,7 +76,7 @@ router.post('/signup-friction', async (req, res) => {
 });
 
 /* ── GET /api/analytics/signup-friction/summary ─────────── */
-router.get('/signup-friction/summary', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/signup-friction/summary', requireAuth, requireConsole, async (req, res) => {
   try {
     const days = Math.min(parseInt(req.query.days, 10) || 30, 365);
 
@@ -172,7 +174,7 @@ router.get('/signup-friction/summary', requireAuth, requireRole('admin', 'direct
    Aggregates investor_profile JSONB survey answers into
    persona archetypes and distribution charts for the admin.
    ──────────────────────────────────────────────────────── */
-router.get('/personas', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/personas', requireAuth, requireConsole, async (req, res) => {
   try {
     const { rows } = await require('../db/pool').query(`
       SELECT
@@ -318,7 +320,7 @@ router.post('/invest-funnel', requireAuth, async (req, res) => {
 });
 
 /* ── GET /api/analytics/invest-funnel/summary ───────────── */
-router.get('/invest-funnel/summary', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/invest-funnel/summary', requireAuth, requireConsole, async (req, res) => {
   try {
     const days = Math.min(parseInt(req.query.days, 10) || 30, 365);
 

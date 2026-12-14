@@ -103,7 +103,7 @@ router.get('/my', requireAuth, async (req, res) => {
 
    ?summary=1 returns the totals alone, for the card.
    ═══════════════════════════════════════════════════════════ */
-const REFERRAL_STAFF = requireRole('admin', 'director', 'staff');
+const REFERRAL_STAFF = require('../middleware/staffOnly').requireConsole;
 
 /* One place, so the list and the card cannot count differently. */
 const REFERRED_SQL = `

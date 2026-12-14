@@ -125,8 +125,9 @@ const db = new Pool({
 
     const investor = (id, date) => db.query(
       `INSERT INTO investors (id, first_name, last_name, email, status, wallet_balance,
-                              fica_status, kyc_status, withdrawal_date)
-       VALUES ($1,$2,'Notice',$3,'active',10000,'approved','verified',$4)`,
+                              fica_status, kyc_status, withdrawal_date,
+                              bank_name, bank_account_number, bank_account_status)
+       VALUES ($1,$2,'Notice',$3,'active',10000,'approved','verified',$4,'FNB','620123','approved')`,
       [id, id.replace('INV-WN-', ''), `${id.toLowerCase()}@example.test`, date]);
     await investor('INV-WN-PLAIN', null);
     /* Committed until a date well beyond the notice period. A PERSONAL
@@ -138,9 +139,12 @@ const db = new Pool({
        balance, same FICA — the only difference is the account type. */
     for (const [id, type] of [['SA-WN-STOK', 'stokvel'], ['SA-WN-TRUST', 'trust']])
       await db.query(
+        /* With a verified bank account of its own: a trust pays out to the
+           account on its row, and to nowhere a request names. */
         `INSERT INTO sub_accounts (id, parent_investor_id, account_type, name,
-                                   wallet_balance, kyc_status, status)
-         VALUES ($1,'INV-WN-PLAIN',$2,$3,10000,'approved','active')`,
+                                   wallet_balance, kyc_status, status,
+                                   sa_bank_name, sa_bank_number, sa_bank_status)
+         VALUES ($1,'INV-WN-PLAIN',$2,$3,10000,'approved','active','FNB','620123','approved')`,
         [id, type, type === 'stokvel' ? 'A Stokvel' : 'A Trust']);
 
     process.env.JWT_SECRET = process.env.JWT_SECRET || 'check-only-secret';

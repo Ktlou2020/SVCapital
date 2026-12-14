@@ -311,7 +311,18 @@ router.post('/login', loginLimiter, async (req, res) => {
 });
 
 /* ─── GET /api/auth/check-id?id_number=XXXXX ─── */
-router.get('/check-id', async (req, res) => {
+/* "Is this ID number a client of yours?" — answered to anybody, because the
+   sign-up form asks it before the last step. Thirty an hour from one
+   connection is a household of sign-ups with typing mistakes; the site-wide
+   two thousand a quarter of an hour was a way to check a list. */
+const checkIdLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many checks from this connection. Please try again later.' },
+});
+router.get('/check-id', checkIdLimiter, async (req, res) => {
   const raw = String(req.query.id_number || '').replace(/\D/g, '').slice(0, 13);
   if (!raw || raw.length !== 13) return res.json({ exists: false });
   try {

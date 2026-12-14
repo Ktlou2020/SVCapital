@@ -32,6 +32,17 @@
  *   endpoints would send our email, or spend our address-lookup quota, as
  *   often as anybody asked.
  *
+ *   WHAT A PERSON ON STAFF MAY DO. A job title was matched as letters, so
+ *   a Coordinator signed in as a director; the console's reports were open
+ *   to every employee; and an admin or a fund manager could edit the list
+ *   of tools a person holds — their own included.
+ *
+ *   WHERE A WITHDRAWAL GOES. To whatever account the request named, with
+ *   no check that the one on file had been verified.
+ *
+ *   A CALLBACK THAT COULD BE PLAYED BACK. Smile signs "Smile, at this
+ *   moment" and nothing about whom the result is for.
+ *
  * Each section makes the request that used to work and then reads the
  * database, and then makes the request that is supposed to work and sees
  * that it still does.
@@ -65,6 +76,9 @@ process.env.PAYSTACK_SECRET_KEY = 'check-only-not-a-real-paystack-key';
 delete process.env.SESSION_BINDING;
 delete process.env.FOXESS_API_KEY;
 delete process.env.GEOAPIFY_API_KEY;
+/* Read when the Smile service is first loaded, so set before anything is. */
+process.env.SMILE_API_KEY    = 'check-only-not-a-real-smile-key';
+process.env.SMILE_PARTNER_ID = '4242';
 delete process.env.INVESTMENT_AGREEMENTS_ENABLED;
 
 /* ── Paystack, played by this check ─────────────────────────────────────
@@ -155,6 +169,8 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
     await db.query(`DELETE FROM users WHERE email LIKE '%@rf.example.test'`);
     await db.query(`DELETE FROM investors WHERE id LIKE 'RF-%'`);
     await db.query(`DELETE FROM employees WHERE id LIKE 'EMP-RF-%'`);
+    await db.query(`DELETE FROM investor_notes WHERE investor_id LIKE 'RF-%'`);
+    await db.query(`DELETE FROM audit_events WHERE event_type = 'fica.smile_callback'`);
 
     for (const [id, first] of [[ATK, 'New'], [VIC, 'Real']]) {
       await db.query(
@@ -168,6 +184,8 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
     const atkUser = await user(ATK), vicUser = await user(VIC);
     for (const [id, title, level, apps] of [['EMP-RF-JNR', 'Analyst', 'junior', ['employee']],
                                             ['EMP-RF-PE',  'Analyst', 'junior', ['employee', 'pe_monitor']],
+                                            ['EMP-RF-CON', 'Marketing Coordinator', 'junior', ['employee', 'admin']],
+                                            ['EMP-RF-TMP', 'Temp', 'junior', ['employee']],
                                             ['EMP-RF-LEAD', 'Team Lead', 'lead', ['employee']]]) {
       await db.query(
         `INSERT INTO employees (id, first_name, last_name, email, role, level, department, status, pin_set, app_access, xp_points)
@@ -209,7 +227,12 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
       '/api/pe/documents':    'pe-documents',
       '/api/ai':              'aiCourses',
       '/api/change-requests': 'changeRequests',
-      '/api/analytics':       'friction',
+      '/api/analytics':       ['friction', 'analytics-extra'],
+      '/api/quests':          'quests',
+      '/api/referrals':       'referrals',
+      '/api/admin/insights':  'insightsAdmin',
+      '/api/admin':           'interest',
+      '/api/privacy':         'privacy',
       '/api/testimonials':    'testimonials',
       '/api/products':        'products',
       '/api/fica':            'fica',
@@ -696,6 +719,174 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
     for (let i = 0; i < 240; i++) { const x = await look(); seen[x.status] = (seen[x.status] || 0) + 1; }
     const over = await look();
     ok('the address lookup answers 240 times in a quarter of an hour, not 2 000', !seen[429] && over.status === 429, `${JSON.stringify(seen)} then ${over.status}`);
+
+    /* ═══ 8. What a person on staff may do ══════════════════════════ */
+    section('a job title is read as words');
+    const SR = require(path.join(ROOT, 'server/services/staffRole'));
+    const role = t => SR.empToJwtRole(t, 'mid');
+    const notDirectors = ['Marketing Coordinator', 'Co-ordinator', 'Contractor', 'Company Doctor', 'Doctoral Researcher', 'Scooter Fleet Clerk', 'Factotum'];
+    ok('a Coordinator, a Contractor and a Doctor are not directors — "coo" and "cto" are letters in those words',
+       notDirectors.every(t => role(t) === 'staff'), notDirectors.map(t => `${t}=${role(t)}`).join(', '));
+    const directors = ['COO', 'CTO', 'CEO', 'Chief Operating Officer (COO)', 'CEO & Founder', 'Managing Director', 'cto', 'Group COO/CFO'];
+    ok('a COO, a CTO, a CEO and a director still are', directors.every(t => role(t) === 'director'), directors.map(t => `${t}=${role(t)}`).join(', '));
+    ok('an adviser by the three letters, as a word', role('IFA') === 'ifa' && role('Senior IFA') === 'ifa' && role('Certified Financial Adviser') === 'ifa'
+       && role('Qualifications Officer') === 'staff' && role('Notification Clerk') === 'staff'
+       /* the three letters inside another word */
+       && role('Artifact Curator') === 'staff' && role('Halifax Branch Clerk') === 'staff', ['IFA', 'Qualifications Officer'].map(t => `${t}=${role(t)}`).join(', '));
+    ok('the admin titles are as they were', role('Compliance Officer') === 'admin' && role('Head of Finance') === 'admin' && role('Tech Lead') === 'admin' && role('Junior Analyst') === 'staff');
+    ok('and an executive is a director whatever the title says', SR.empToJwtRole('Coordinator', 'executive') === 'director');
+    const staffAuth = fs.readFileSync(path.join(ROOT, 'js/staff-auth.js'), 'utf8');
+    ok('the browser\'s copy of the rule, which decides the screens offered, matches words too',
+       /* r is the title; apps.includes('ifa') is a list of tools and is a different thing */
+       !/\br\.includes\('(coo|cto|ceo|ifa)'\)/.test(staffAuth)
+       && (staffAuth.match(/\\b\(ceo\|coo\|cto(\|cfo)?\)\\b/g) || []).length === 2 && /\\bifa\\b/.test(staffAuth), 'js/staff-auth.js');
+
+    section('the console\'s reports are for people who have the console');
+    T.con = emp('EMP-RF-CON', 'staff', 'junior', ['employee', 'admin']);
+    const REPORTS = routesOf('analytics-extra').filter(x => x.method === 'GET').map(x => x.path).concat([
+      '/api/analytics/personas', '/api/analytics/signup-friction/summary', '/api/analytics/invest-funnel/summary',
+      '/api/referrals/admin', '/api/referrals/admin?summary=1', '/api/quests/leaderboard', `/api/quests/investor/${ATK}`,
+      '/api/gifts/admin', '/api/admin/interest']);
+    const got403 = async (tok2) => { const bad = []; for (const p of REPORTS) { const x = await call('GET', p, tok2); if (x.status !== 403) bad.push(`${p} → ${x.status}`); } return bad; };
+    let bad = await got403(T.jnr);
+    ok(`an employee who has not been given the Admin Console reads none of them (${REPORTS.length} reports)`, REPORTS.length >= 18 && bad.length === 0, bad.join(', '));
+    bad = await got403(T.atk);
+    ok('nor does a client', bad.length === 0, bad.join(', '));
+    r = await call('POST', '/api/admin/insights/preview', T.jnr, { body: 'A draft' });
+    ok('nor the insights editor\'s preview', r.status === 403, `HTTP ${r.status}`);
+    const opens = [];
+    for (const [who, tk] of [['a console holder whose role is still "staff"', T.con], ['an admin', T.admin], ['a director', T.director]]) {
+      for (const p of ['/api/referrals/admin', '/api/analytics/kpis', '/api/analytics/personas', '/api/gifts/admin']) {
+        const x = await call('GET', p, tk);
+        if (x.status !== 200) opens.push(`${who}: ${p} → ${x.status}`);
+      }
+    }
+    ok('somebody who holds the console does, whatever their role says — and admins and directors as before', opens.length === 0, opens.join(', '));
+    await db.query(`UPDATE employees SET app_access = ARRAY['employee']::TEXT[] WHERE id = 'EMP-RF-CON'`);
+    r = await call('GET', '/api/referrals/admin', T.con);
+    ok('a console taken away is gone on the next request, though the token still lists it', r.status === 403, `HTTP ${r.status}`);
+    await db.query(`UPDATE employees SET app_access = ARRAY['employee','admin']::TEXT[] WHERE id = 'EMP-RF-CON'`);
+    r = await call('GET', '/api/tables/investors?limit=5', T.con);
+    const rJ = await call('GET', '/api/tables/investors?limit=5', T.jnr);
+    ok('the client list the console shows is read by its holder, and by no other employee', r.status === 200 && Array.isArray(r.body.data) && rJ.status === 403, `${r.status} / ${rJ.status}`);
+    r = await call('GET', `/api/tables/investors/${VIC}`, T.con);
+    const rJ1 = await call('GET', `/api/tables/investors/${VIC}`, T.jnr);
+    ok('  one client\'s record the same', r.status === 200 && rJ1.status === 403, `${r.status} / ${rJ1.status}`);
+
+    section('only a director changes what a person on staff can do');
+    const empRow = id => one('SELECT role, level, status, email, app_access, department FROM employees WHERE id = $1', [id]);
+    T.fm     = emp('EMP-RF-PE', 'fund_manager', 'junior', ['employee', 'fund']);
+    T.adminE = emp('EMP-RF-LEAD', 'admin', 'lead', ['employee', 'admin']);
+    const patchEmp = (tk, id, body2) => call('PATCH', `/api/tables/employees/${id}`, tk, body2);
+    r = await patchEmp(T.fm, 'EMP-RF-PE', { app_access: ['employee', 'fund', 'director'] });
+    ok('a fund manager cannot grant themselves the Director Panel', r.status === 403 && !(await empRow('EMP-RF-PE')).app_access.includes('director'), `HTTP ${r.status} ${JSON.stringify(await empRow('EMP-RF-PE'))}`);
+    r = await patchEmp(T.fm, 'EMP-RF-JNR', { app_access: ['employee', 'admin'] });
+    ok('  or grant anybody else a tool', r.status === 403 && (await empRow('EMP-RF-JNR')).app_access.join() === 'employee', `HTTP ${r.status}`);
+    const esc = [];
+    for (const [what, body2] of [['their title', { role: 'CEO' }], ['their level', { level: 'executive' }], ['their tools', { app_access: ['employee', 'admin', 'director'] }],
+                                 ['their sign-in address', { email: 'someone.else@rf.example.test' }]]) {
+      const x = await patchEmp(T.adminE, 'EMP-RF-LEAD', body2);
+      if (x.status !== 403) esc.push(`${what} → ${x.status}`);
+    }
+    const lead = await empRow('EMP-RF-LEAD');
+    ok('an admin cannot change their own title, level, tools or sign-in address', esc.length === 0 && lead.role === 'Team Lead' && lead.level === 'lead' && lead.app_access.join() === 'employee' && /emp-rf-lead@/.test(lead.email),
+       `${esc.join(', ')} ${JSON.stringify(lead)}`);
+    r = await patchEmp(T.adminE, 'EMP-RF-JNR', { status: 'inactive' });
+    ok('  or switch a colleague off', r.status === 403 && (await empRow('EMP-RF-JNR')).status === 'active', `HTTP ${r.status}`);
+    r = await patchEmp(T.adminE, 'EMP-RF-JNR', { department: 'Finance' });
+    ok('the rest of a staff record is still theirs to edit', r.status === 200 && (await empRow('EMP-RF-JNR')).department === 'Finance', `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 140)}`);
+    r = await patchEmp(T.adminE, 'EMP-RF-JNR', { department: 'Operations', role: 'Analyst', level: 'junior', status: 'active', app_access: ['employee'] });
+    ok('  and a save that sends the five unchanged is not a change', r.status === 200 && (await empRow('EMP-RF-JNR')).department === 'Operations', `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 140)}`);
+    r = await call('PUT', '/api/tables/employees/EMP-RF-JNR', T.adminE, { first_name: 'Check', last_name: 'Staff', department: 'Operations', app_access: ['employee', 'director'] });
+    ok('  PUT is held to the same rule as PATCH', r.status === 403 && (await empRow('EMP-RF-JNR')).app_access.join() === 'employee', `HTTP ${r.status}`);
+    r = await call('PUT', '/api/tables/employees/EMP-RF-JNR', T.adminE, { first_name: 'Check', last_name: 'Staff', department: 'Operations' });
+    ok('  and a PUT that leaves the five alone goes through with them untouched', r.status === 200 && (await empRow('EMP-RF-JNR')).role === 'Analyst' && (await empRow('EMP-RF-JNR')).app_access.join() === 'employee', `HTTP ${r.status}`);
+    r = await call('POST', '/api/tables/employees', T.adminE, { id: 'EMP-RF-NEW', first_name: 'New', last_name: 'Person', email: 'emp-rf-new@rf.example.test', role: 'CEO', level: 'executive', status: 'active' });
+    const rDel = await call('DELETE', '/api/tables/employees/EMP-RF-TMP', T.adminE);
+    ok('an admin cannot add a person, or remove one', r.status === 403 && rDel.status === 403 && !(await empRow('EMP-RF-NEW')) && !!(await empRow('EMP-RF-TMP')), `${r.status} / ${rDel.status}`);
+    r = await patchEmp(T.director, 'EMP-RF-JNR', { app_access: ['employee', 'pe_monitor'], level: 'mid' });
+    const jn = await empRow('EMP-RF-JNR');
+    ok('a director does all of it', r.status === 200 && jn.app_access.join() === 'employee,pe_monitor' && jn.level === 'mid', `HTTP ${r.status} ${JSON.stringify(jn)}`);
+    r = await call('DELETE', '/api/tables/employees/EMP-RF-TMP', T.director);
+    ok('  including removing a person', r.status < 300 && !(await empRow('EMP-RF-TMP')), `HTTP ${r.status}`);
+    await db.query(`UPDATE employees SET app_access = ARRAY['employee']::TEXT[], level = 'junior' WHERE id = 'EMP-RF-JNR'`);
+
+    /* ═══ 9. Where a withdrawal goes ════════════════════════════════ */
+    section('a withdrawal goes to the verified account on file, and nowhere else');
+    await db.query(`UPDATE investors SET wallet_balance = 1000, bank_name = 'FNB', bank_account_number = '62001234567', bank_account_status = 'pending' WHERE id = $1`, [ATK]);
+    await db.query(`DELETE FROM transactions WHERE investor_id = $1 AND type = 'withdrawal'`, [ATK]);
+    const lastWd = async () => one(`SELECT description, amount::float AS amount, status FROM transactions WHERE investor_id = $1 AND type = 'withdrawal' ORDER BY created_at DESC LIMIT 1`, [ATK]);
+    r = await call('POST', '/api/withdrawals/request', T.atk, { amount: 100, bank_name: 'Some Other Bank', bank_account_number: '99998888' });
+    ok('with a bank account that has not been verified, a withdrawal is refused', r.status === 403 && r.body.code === 'bank_not_verified' && (await wallet(ATK)) === 1000 && !(await lastWd()),
+       `HTTP ${r.status} ${JSON.stringify(r.body)}`);
+    for (const st of ['none', 'rejected', null]) {
+      await db.query(`UPDATE investors SET bank_account_status = $2 WHERE id = $1`, [ATK, st]);
+      const x = await call('POST', '/api/withdrawals/request', T.atk, { amount: 100, bank_name: 'Some Other Bank', bank_account_number: '99998888' });
+      if (x.status !== 403) { ok(`  and with one that is ${st}`, false, `HTTP ${x.status}`); }
+    }
+    ok('  or rejected, or never added', (await wallet(ATK)) === 1000 && !(await lastWd()));
+    await db.query(`UPDATE investors SET bank_account_status = 'approved' WHERE id = $1`, [ATK]);
+    r = await call('POST', '/api/withdrawals/request', T.atk, { amount: 100, bank_name: 'Some Other Bank', bank_account_number: '99998888' });
+    let wd = await lastWd();
+    ok('once it is verified, the withdrawal is accepted', r.status === 200 && (await wallet(ATK)) === 900 && !!wd && wd.status === 'pending', `HTTP ${r.status} ${JSON.stringify(r.body)}`);
+    ok('  and what staff are asked to pay names the account ON FILE', !!wd && /FNB/.test(wd.description) && /62001234567/.test(wd.description), JSON.stringify(wd));
+    ok('  not the one the request named', !!wd && !/Some Other Bank|99998888/.test(wd.description), JSON.stringify(wd));
+
+    await db.query(`UPDATE sub_accounts SET wallet_balance = 500, kyc_status = 'approved', sa_bank_name = 'Capitec', sa_bank_number = '1500777', sa_bank_status = 'pending' WHERE id = 'RF-SA-1'`);
+    const lastSaWd = async () => one(`SELECT description FROM transactions WHERE sub_account_id = 'RF-SA-1' AND type = 'withdrawal' ORDER BY created_at DESC LIMIT 1`);
+    r = await call('POST', '/api/withdrawals/request', T.vic, { amount: 100, sub_account_id: 'RF-SA-1', bank_name: 'Some Other Bank', bank_account_number: '99998888' });
+    ok('a sub-account is the same: not until its own bank account is verified', r.status === 403 && /verified/i.test(r.body.error || '') && (await saBal()) === 500 && !(await lastSaWd()), `HTTP ${r.status} ${JSON.stringify(r.body)}`);
+    await db.query(`UPDATE sub_accounts SET sa_bank_status = 'approved' WHERE id = 'RF-SA-1'`);
+    r = await call('POST', '/api/withdrawals/request', T.vic, { amount: 100, sub_account_id: 'RF-SA-1', bank_name: 'Some Other Bank', bank_account_number: '99998888' });
+    wd = await lastSaWd();
+    ok('  and then to that account', r.status === 200 && (await saBal()) === 400 && !!wd && /Capitec/.test(wd.description) && /1500777/.test(wd.description) && !/Some Other Bank|99998888/.test(wd.description),
+       `HTTP ${r.status} ${JSON.stringify(r.body)} ${JSON.stringify(wd)}`);
+
+    /* ═══ 10. The client's own download ═════════════════════════════ */
+    section('what staff write about a client is not in the client\'s download');
+    await db.query(`INSERT INTO investor_notes (investor_id, admin_email, note) VALUES ($1, 'compliance.officer@rf.example.test', 'Flagged: possible structuring. Do not tip off.')`, [ATK]);
+    r = await call('GET', '/api/privacy/export', T.atk);
+    const dump = JSON.stringify(r.body);
+    ok('a client downloads their own records', r.status === 200 && r.body.investor && r.body.investor.id === ATK && Array.isArray(r.body.transactions) && Array.isArray(r.body.kyc_documents), `HTTP ${r.status} ${dump.slice(0, 160)}`);
+    ok('  without the staff\'s notes about them, or who wrote them', !('investor_notes' in r.body) && !/structuring|tip off|compliance\.officer/i.test(dump), dump.slice(0, 200));
+
+    /* ═══ 11. A callback that cannot be played back ═════════════════ */
+    section('a verification callback is acted on once, when fresh, for a check we started');
+    const smileSig = ts => crypto.createHmac('sha256', process.env.SMILE_API_KEY).update(ts + process.env.SMILE_PARTNER_ID).digest('base64');
+    const smile = (investorId, ts, sig) => call('POST', '/api/fica/webhook/smile', null,
+      { timestamp: ts, signature: sig === undefined ? smileSig(ts) : sig, PartnerParams: { user_id: investorId }, ResultCode: '0810', ResultText: 'Verified' });
+    const kyc = async id => (await one('SELECT kyc_status FROM investors WHERE id = $1', [id])).kyc_status;
+    const iso = ms => new Date(Date.now() + ms).toISOString();
+    await db.query(`UPDATE investors SET kyc_status = 'pending', fica_auto_status = NULL WHERE id = ANY($1)`, [[ATK, VIC]]);
+    await db.query(`UPDATE fica_checks SET check_date = NOW() WHERE id = 'RF-FC1'`);
+
+    r = await smile(VIC, iso(0)); await settle(400);
+    ok('a signed callback naming a client we started no check for changes nothing', r.status === 200 && (await kyc(VIC)) === 'pending', `HTTP ${r.status}, kyc ${await kyc(VIC)}`);
+    r = await smile(ATK, iso(-2 * 3600 * 1000)); await settle(400);
+    ok('nor one signed two hours ago', (await kyc(ATK)) === 'pending', `kyc ${await kyc(ATK)}`);
+    r = await smile(ATK, iso(3600 * 1000)); await settle(400);
+    ok('nor one dated an hour from now', (await kyc(ATK)) === 'pending');
+    r = await smile(ATK, iso(0), 'not-the-signature'); await settle(400);
+    const rNoTs = await smile(ATK, 'yesterday-ish'); await settle(400);
+    ok('nor one that is not signed, or carries no readable time', (await kyc(ATK)) === 'pending' && rNoTs.status === 200);
+    const tsGood = iso(-30 * 1000);
+    r = await smile(ATK, tsGood); await settle(500);
+    ok('a fresh one, for a client with a check of ours waiting, is acted on', (await kyc(ATK)) === 'verified', `kyc ${await kyc(ATK)}`);
+    ok('  and recorded', (await db.query(`SELECT 1 FROM audit_events WHERE event_type = 'fica.smile_callback'`)).rowCount === 1);
+    await db.query(`UPDATE investors SET kyc_status = 'pending' WHERE id = $1`, [ATK]);
+    r = await smile(ATK, tsGood); await settle(500);
+    ok('the very same callback sent again does nothing', (await kyc(ATK)) === 'pending' && (await db.query(`SELECT 1 FROM audit_events WHERE event_type = 'fica.smile_callback'`)).rowCount === 1, `kyc ${await kyc(ATK)}`);
+    await db.query(`INSERT INTO fica_checks (id, investor_id, trigger, overall_status) VALUES ('RF-FC2', $1, 'signup', 'pending')`, [VIC]);
+    r = await smile(VIC, tsGood); await settle(500);
+    ok('  nor does it work with another client\'s name put in it', (await kyc(VIC)) === 'pending', `kyc ${await kyc(VIC)}`);
+    await db.query(`UPDATE investors SET kyc_status = 'approved' WHERE id = ANY($1)`, [[ATK, VIC]]);
+
+    /* ═══ 12. The ID-number question ════════════════════════════════ */
+    section('"is this ID number a client?" is answered a few times, not a few thousand');
+    const idSeen = {};
+    for (let i = 0; i < 30; i++) { const x = await call('GET', '/api/auth/check-id?id_number=9001015009087', null); idSeen[x.status] = (idSeen[x.status] || 0) + 1; }
+    const idOver = await call('GET', '/api/auth/check-id?id_number=9001015009087', null);
+    ok('thirty an hour from one connection, and then no more', idSeen[200] === 30 && idOver.status === 429, `${JSON.stringify(idSeen)} then ${idOver.status}`);
 
     loud();
   } catch (err) {

@@ -81,7 +81,9 @@ console.log('\nthe route resolves membership before it answers');
   /* Every route that takes a stokvel id, not merely every GET — phase 2
      added POSTs that take one, and an endpoint that accepts an id without
      asking whether it is the caller's is the hole this whole file is about. */
-  const idRoutes = (ROUTE.match(/router\.(?:get|post|put|patch|delete)\('\/:id/g) || []).length;
+  /* router.use('/:id') is counted with them: the guard that stops a closed or
+     suspended group being changed takes an id and asks the same question. */
+  const idRoutes = (ROUTE.match(/router\.(?:get|post|put|patch|delete|use)\('\/:id/g) || []).length;
   const guarded  = (ROUTE.match(/await groupForCaller\(/g) || []).length;
   ok('and every endpoint taking an id goes through it',
      idRoutes > 0 && guarded === idRoutes, `${idRoutes} such routes, ${guarded} guarded`);

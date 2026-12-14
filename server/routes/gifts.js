@@ -4,6 +4,8 @@ const router  = require('express').Router();
 const pool    = require('../db/pool');
 const crypto  = require('crypto');
 const { requireAuth, requireRole } = require('../middleware/auth');
+/* The Admin Console's people — see middleware/staffOnly. */
+const { requireConsole } = require('../middleware/staffOnly');
 const email   = require('../services/email');
 const { recordTransaction, actorFromRequest } = require('../services/ledger');
 
@@ -172,7 +174,7 @@ router.post('/send', requireAuth, async (req, res) => {
 const LAPSED_SQL   = (p = '') => `${p}status = 'pending' AND ${p}expires_at IS NOT NULL AND ${p}expires_at < NOW()`;
 const AWAITING_SQL = (p = '') => `${p}status = 'pending' AND (${p}expires_at IS NULL OR ${p}expires_at >= NOW())`;
 
-router.get('/admin', requireAuth, requireRole('admin', 'director', 'staff'), async (req, res) => {
+router.get('/admin', requireAuth, requireConsole, async (req, res) => {
   const asked = parseInt(req.query.limit, 10);
   const limit = Math.min(Math.max(Number.isFinite(asked) ? asked : 500, 1), 2000);
   try {

@@ -133,6 +133,14 @@ async function settle(client, { subAccount, reference, actor }) {
   const ref = String(reference || '').trim();
   if (!ref) return { error: 'Which deposit? Give the reference it arrived under.' };
 
+  /* ONE SETTLEMENT AT A TIME, PER GROUP. What is left of a deposit is read
+     below and spent further down; two settlements started together both
+     read "nothing used yet" and each then settled receipts against the
+     whole of it — one deposit, counted for more than it brought in. The
+     group's own row is the lock: the second waits here and reads what the
+     first left. */
+  await client.query('SELECT id FROM sub_accounts WHERE id = $1 FOR UPDATE', [subAccount.id]);
+
   const { rows: [dep] } = await client.query(
     `SELECT reference, amount, type, created_at FROM transactions
       WHERE sub_account_id = $1 AND reference = $2 AND status = 'completed'

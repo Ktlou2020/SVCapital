@@ -10,7 +10,7 @@
 const router       = require('express').Router();
 const crypto       = require('crypto');
 const pool         = require('../db/pool');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireRole } = require('../middleware/auth');
 const emailService = require('../services/email');
 const smsService   = require('../services/sms');
 const audit        = require('../services/audit');
@@ -459,6 +459,48 @@ router.post('/paystack/webhook', async (req, res) => {
                  + `R${creditAmt}, ref ${reference}. Reason: ${err.message}. `
                  + `Customer has been charged — credit manually after confirming no duplicate.`,
     }).catch(e => console.error('[payments/webhook] audit write failed:', e.message));
+  }
+});
+
+/* ──────────────────────────────────────────────────────────
+   GET /api/payments/paystack/reconcile?from=YYYY-MM-DD&to=YYYY-MM-DD[&format=csv]
+
+   Every successful card charge Paystack has for the period, set against
+   the wallet credit recorded for it. Reads both; changes neither. See
+   services/cardCreditAudit.js for what it looks for and why it exists.
+
+   Admin and director only: it names clients and what they paid.
+────────────────────────────────────────────────────────── */
+router.get('/paystack/reconcile', requireAuth, requireRole('admin', 'director'), async (req, res) => {
+  const reconcile = require('../services/cardCreditAudit');
+  try {
+    const report = await reconcile.reconcile({
+      db: pool,
+      from: req.query.from, to: req.query.to,
+      secretKey: (process.env.PAYSTACK_SECRET_KEY || '').trim(),
+    });
+    if (report.error) return res.status(400).json({ error: report.error });
+
+    await audit.log({
+      actorId: req.user && req.user.id, actorEmail: req.user && req.user.email, actorRole: req.user && req.user.role,
+      action: 'payments.reconciled', entityType: 'transactions', entityId: `${report.period.from}..${report.period.to}`,
+      description: `Card payments reconciled against Paystack for ${report.period.from} to ${report.period.to}: `
+        + `${report.totals.credits} credit(s), ${report.totals.charges} charge(s), ${report.wrong} that need looking at.`,
+    }).catch(() => {});
+
+    if (String(req.query.format || '') === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition',
+        `attachment; filename="card-payment-reconciliation-${report.period.from}-to-${report.period.to}.csv"`);
+      return res.send('\ufeff' + reconcile.toCSV(report));
+    }
+    return res.json(report);
+  } catch (err) {
+    console.error('[payments] reconciliation failed:', err.message);
+    /* Paystack refusing to answer is said as that, so nobody reads an empty
+       report as a clean one. */
+    return res.status(err.paystack ? 502 : 500).json({
+      error: err.paystack ? err.message : 'The reconciliation could not be run.' });
   }
 });
 

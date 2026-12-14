@@ -28,14 +28,21 @@ function elevateRoleByApps(baseRole, appAccess) {
   return baseRole;
 }
 
+/* The three-letter titles are matched as WORDS. They were matched as
+   letters anywhere in the title, so a Coordinator, a Contractor and a Doctor
+   all signed in as a director: "coo" is in the first, "cto" in the other
+   two. "ifa" likewise, for an adviser's role. The longer keywords stay as
+   they were; none of them is hiding inside another job. */
+const ACRONYM = { director: /\b(ceo|coo|cto)\b/, ifa: /\bifa\b/ };
+
 function empToJwtRole(role, level) {
   if (level === 'executive') return 'director';
   if (!role) return 'staff';
-  const r = role.toLowerCase();
-  if (r.includes('ceo') || r.includes('director') || r.includes('coo') || r.includes('cto')) return 'director';
+  const r = String(role).toLowerCase();
+  if (ACRONYM.director.test(r) || r.includes('director')) return 'director';
   if (r.includes('admin') || r.includes('compliance') || r.includes('finance') ||
       r.includes('operations') || r.includes('tech lead')) return 'admin';
-  if (r.includes('ifa') || r.includes('adviser') || r.includes('advisor')) return 'ifa';
+  if (ACRONYM.ifa.test(r) || r.includes('adviser') || r.includes('advisor')) return 'ifa';
   return 'staff';
 }
 
