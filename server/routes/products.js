@@ -10,6 +10,7 @@
 const router = require('express').Router();
 const pool   = require('../db/pool');
 const foxess = require('../services/foxess');
+const { requireStaff } = require('../middleware/staffOnly');
 
 /* GET /api/products — PUBLIC. Active products with avg achieved return. */
 router.get('/', async (req, res) => {
@@ -266,7 +267,7 @@ router.get('/solar-stats', async (req, res) => {
 
 /* GET /api/products/solar-device — ADMIN. Live stats for a single FoxESS
    device identified by ?sn=<deviceSN>. Used by per-project dashboards. */
-router.get('/solar-device', async (req, res) => {
+router.get('/solar-device', requireAuth, requireStaff, async (req, res) => {
   const { sn } = req.query;
   if (!sn) return res.status(400).json({ error: 'sn query param required' });
   try {
@@ -281,7 +282,7 @@ router.get('/solar-device', async (req, res) => {
 
 /* GET /api/products/foxess-ping — Diagnostic. Tests FoxESS connectivity and
    returns the raw device list so admin can verify the API key and SN. */
-router.get('/foxess-ping', async (req, res) => {
+router.get('/foxess-ping', requireAuth, requireStaff, async (req, res) => {
   const crypto = require('crypto');
   const BASE    = (process.env.FOXESS_API_BASE || 'https://www.foxesscloud.com').replace(/\/$/, '');
   const API_KEY = (process.env.FOXESS_API_KEY || '').trim();

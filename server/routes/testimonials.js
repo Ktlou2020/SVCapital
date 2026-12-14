@@ -55,7 +55,12 @@ async function awardFeedbackXP(investorId) {
 /* ── POST /api/testimonials — investor submits feedback ───── */
 router.post('/', requireAuth, async (req, res) => {
   const investorId = req.user?.investorId || req.user?.id;
-  const { rating, body, product_label } = req.body;
+  const { rating, body } = req.body;
+  /* A product name, printed on the staff review screen and, once approved,
+     on the public home page. No markup, and not a paragraph. */
+  const product_label = typeof req.body.product_label === 'string'
+    ? req.body.product_label.replace(/[<>"'`]/g, '').trim().slice(0, 80)
+    : null;
 
   if (!rating || !body?.trim()) {
     return res.status(400).json({ error: 'Rating and feedback text are required.' });

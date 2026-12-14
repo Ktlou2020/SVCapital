@@ -551,13 +551,13 @@ function buildCard(r) {
           <div class="card-sub"><span>${cat.label}</span><span><i class="fa-regular fa-user" style="margin-right:3px"></i>${esc(r.submitted_by)}</span></div>
         </div>
         <div class="card-badges">
-          <span class="badge badge--${r.status}">${STATUS_LABEL[r.status]||r.status}</span>
+          <span class="badge badge--${esc(r.status)}">${esc(STATUS_LABEL[r.status]||r.status)}</span>
         </div>
       </div>
       <div class="card-desc">${esc(r.description)}</div>
       <div class="card-footer">
         <div class="card-footer-left">
-          <span class="card-meta-pill"><span class="prio-dot prio--${r.priority}"></span>${PRIO_LABEL[r.priority]||r.priority}</span>
+          <span class="card-meta-pill"><span class="prio-dot prio--${esc(r.priority)}"></span>${esc(PRIO_LABEL[r.priority]||r.priority)}</span>
           <span><i class="fa-regular fa-comment" style="margin-right:3px"></i>${r.comment_count||0}</span>
           <span><i class="fa-solid fa-paperclip" style="margin-right:3px"></i>${r.attachment_count||0}</span>
         </div>
@@ -587,8 +587,8 @@ function renderDetail(r, comments, attachments) {
 
   document.getElementById('detailTitle').textContent = r.title;
   document.getElementById('detailMeta').innerHTML = `
-    <span class="badge badge--${r.status}">${STATUS_LABEL[r.status]||r.status}</span>
-    <span style="display:inline-flex;align-items:center;gap:4px"><span class="prio-dot prio--${r.priority}"></span>${PRIO_LABEL[r.priority]||r.priority}</span>
+    <span class="badge badge--${esc(r.status)}">${esc(STATUS_LABEL[r.status]||r.status)}</span>
+    <span style="display:inline-flex;align-items:center;gap:4px"><span class="prio-dot prio--${esc(r.priority)}"></span>${esc(PRIO_LABEL[r.priority]||r.priority)}</span>
     <span style="color:var(--muted)"><i class="${cat.icon}" style="margin-right:3px;color:${cat.color}"></i>${cat.label}</span>
     <span><i class="fa-regular fa-user" style="margin-right:3px"></i>${esc(r.submitted_by)}</span>
     <span>${date}</span>`;

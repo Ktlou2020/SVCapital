@@ -5,6 +5,9 @@ const multer  = require('multer');
 const { v4: uuidv4 } = require('uuid');
 const pool    = require('../db/pool');
 const { requireAuth } = require('../middleware/auth');
+/* Staff only, and deciding a request is for a reviewer. The whole router was
+   requireAuth alone, and "reviewer" existed only in the browser. */
+const { requireStaff, isReviewer } = require('../middleware/staffOnly');
 
 /* ── What may be uploaded ─────────────────────────────────────────────────
    There was no filter at all: any file of any type up to 10 MB was accepted,
@@ -56,7 +59,7 @@ const upload = multer({
   },
 });
 
-router.use(requireAuth);
+router.use(requireAuth, requireStaff);
 
 /* helper — fire a notification event */
 async function fireEvent(requestId, eventType, actorName, message) {
@@ -87,8 +90,11 @@ router.get('/', async (req, res) => {
 /* ── POST /api/change-requests  — create new request ── */
 router.post('/', async (req, res) => {
   try {
-    const { category, priority, title, description, expected_impact } = req.body;
+    const { title, description, expected_impact } = req.body;
     if (!title || !description) return res.status(400).json({ error: 'title and description are required' });
+    /* Two short labels the page prints and uses in a class name. */
+    const priority = ['low', 'medium', 'high', 'urgent'].includes(req.body.priority) ? req.body.priority : 'medium';
+    const category = /^[a-z_]{1,40}$/.test(String(req.body.category || '')) ? req.body.category : 'other';
 
     const actorName = `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.email;
     const id = uuidv4();
@@ -181,9 +187,20 @@ router.get('/:id', async (req, res) => {
 });
 
 /* ── PATCH /api/change-requests/:id  — update status / admin notes ── */
+const CR_STATUSES = ['pending', 'reviewing', 'approved', 'rejected', 'implemented'];
 router.patch('/:id', async (req, res) => {
   try {
     const { status, admin_notes } = req.body;
+    /* The status and the reviewer's notes are the decision. The page shows
+       these controls to reviewers only; the route took them from anybody,
+       so a member of staff could approve their own request — and the status
+       was free text that the page then printed. */
+    if (!isReviewer(req.user)) {
+      return res.status(403).json({ error: 'Only a reviewer can change the status of a request.' });
+    }
+    if (status !== undefined && status !== null && status !== '' && !CR_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `status must be one of: ${CR_STATUSES.join(', ')}` });
+    }
     const actorName = `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.email;
 
     const { rows } = await pool.query(

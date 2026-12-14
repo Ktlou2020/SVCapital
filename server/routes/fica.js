@@ -65,6 +65,14 @@ router.get('/status/:investorId', requireAuth, async (req, res) => {
       ? Math.ceil((nextDue - Date.now()) / 86_400_000)
       : null;
 
+    /* What the sanctions screen found, and why a person was sent for manual
+       review, is for the compliance team. Telling the client is tipping off. */
+    if (role === 'investor') {
+      delete inv[0].fica_manual_reason;
+      delete inv[0].last_sanctions_check;
+      for (const c of checks) delete c.sanctions_check_status;
+    }
+
     res.json({
       investor:   inv[0],
       checks,

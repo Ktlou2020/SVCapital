@@ -21,15 +21,33 @@
                          sign-in (it carries the employee id) or carries a
                          staff role. Never a client.
 
-     requireApp('x')     staff who have been GRANTED that tool. The staff
-                         sign-in puts the person's granted apps in the token;
-                         a director has every tool. An admin or director who
-                         came in through the main login has no app list and is
-                         admitted on the role.
+     requireApp('x')     staff who have been GRANTED that tool — decided the
+                         way the staff pages decide which tiles to show, and
+                         from the staff record rather than the token, so a
+                         tool taken away is gone on the next request and not
+                         eight hours later:
+
+                           - a person with their own allocation has exactly
+                             that;
+                           - a person with none yet (everybody added since
+                             the first allocation) has what their job title
+                             is given in the Director Panel's matrix, and an
+                             executive has everything;
+                           - a director has every tool;
+                           - an admin or director who came in through the
+                             main login has no staff record and is admitted
+                             on the role.
+
+                         The first version of this read the list in the
+                         token. The token says ['employee'] for somebody with
+                         no allocation, so it would have shut the PE monitor
+                         to exactly the analysts who use it.
 
    Both answer 403 and say nothing about what is behind them.
    ═══════════════════════════════════════════════════════════ */
 'use strict';
+
+const pool = require('../db/pool');
 
 const STAFF_ROLES = new Set(['admin', 'director', 'fund_manager', 'staff', 'ifa']);
 const SENIOR      = new Set(['admin', 'director']);
@@ -44,18 +62,42 @@ function requireStaff(req, res, next) {
   next();
 }
 
-function hasApp(user, app) {
+/* The Director Panel's matrix of job title -> tools, or the built-in one. */
+async function roleMatrix() {
+  const settings = require('../routes/settings');
+  try {
+    const { rows } = await pool.query('SELECT value FROM platform_settings WHERE key = $1', [settings.RBAC_KEY]);
+    if (rows[0]) {
+      const m = typeof rows[0].value === 'string' ? JSON.parse(rows[0].value) : rows[0].value;
+      if (m && typeof m === 'object' && !Array.isArray(m)) return m;
+    }
+  } catch (_) { /* fall through to the built-in matrix */ }
+  return settings.DEFAULT_RBAC;
+}
+
+async function hasApp(user, app) {
   if (!isStaff(user)) return false;
   if (user.role === 'director') return true;
-  if (Array.isArray(user.apps)) return user.apps.includes(app);
-  /* No app list: not the staff sign-in. The main login only ever issues a
-     staff role to an admin or a director. */
-  return SENIOR.has(user.role);
+  /* No staff record: not the staff sign-in. The main login only ever issues
+     a staff role to an admin or a director. */
+  if (!user.empId) return SENIOR.has(user.role);
+
+  const { rows: [emp] } = await pool.query(
+    `SELECT role, level, app_access FROM employees WHERE id = $1 AND status = 'active'`, [user.empId]);
+  if (!emp) return false;
+  if (Array.isArray(emp.app_access)) return emp.app_access.includes(app);
+  if (emp.level === 'executive') return true;
+  const matrix = await roleMatrix();
+  return Array.isArray(matrix[emp.role]) && matrix[emp.role].includes(app);
 }
 
 function requireApp(app) {
-  return function requireAppGuard(req, res, next) {
-    if (!hasApp(req.user, app)) return res.status(403).json({ error: 'Forbidden.' });
+  return async function requireAppGuard(req, res, next) {
+    let allowed = false;
+    try { allowed = await hasApp(req.user, app); }
+    catch (err) { console.error(`[staffOnly] could not decide ${app}:`, err.message); }
+    /* Undecided is refused. */
+    if (!allowed) return res.status(403).json({ error: 'Forbidden.' });
     next();
   };
 }

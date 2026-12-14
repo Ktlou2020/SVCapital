@@ -6066,7 +6066,7 @@ function renderKYCTable() {
       <td><input type="checkbox" class="kyc-cb" value="${k.id}" ${!canSelect ? 'disabled' : ''} ${_kycSelected.has(k.id) ? 'checked' : ''} onchange="toggleKycRow('${k.id}', this.checked)" style="${canSelect ? 'cursor:pointer;width:16px;height:16px;accent-color:#fec24f' : 'opacity:0.3;width:16px;height:16px'}"></td>
       <td><div class="td-strong clip">${kName} ${notesIndicator}</div><div class="td-muted clip">${k.investor_id}</div>${_isSubAcctDoc ? `<div style="margin-top:3px"><span style="font-size:0.62rem;font-weight:700;color:#eda5ff;background:rgba(237,165,255,0.1);border:1px solid rgba(237,165,255,0.25);border-radius:4px;padding:1px 5px"><i class="fa-solid fa-layer-group" style="margin-right:3px;font-size:0.58rem"></i>Sub Account</span></div>` : ''}</td>
       <td>${docTypeCell}</td>
-      <td class="td-muted clip">${k.file_name || 'Not uploaded'}</td>
+      <td class="td-muted clip">${_esc(k.file_name || 'Not uploaded')}</td>
       <td>${Utils.statusBadge(k.status)}</td>
       <td class="td-muted">${Utils.date(k.submitted_at || k.submitted_date || k.created_at)}${kExpLabel}</td>
       <td>
@@ -7358,7 +7358,7 @@ function renderProductsGrid() {
             <div style="width:36px;height:36px;border-radius:10px;background:${p.color || '#656565'}22;color:${p.color || '#656565'};display:flex;align-items:center;justify-content:center;flex-shrink:0"><i class="fa-solid ${p.icon || 'fa-box'}"></i></div>
             <div>
               <div class="pool-card__name">${p.label || p.product_type}</div>
-              <div class="pool-card__partner">${p.product_type}${p.partner_name ? ' · ' + p.partner_name : ''}</div>
+              <div class="pool-card__partner">${p.product_type}${_esc(p.partner_name ? ' · ' + p.partner_name : '')}</div>
             </div>
           </div>
           ${p.is_active ? '<span class="badge badge--green">Active</span>' : '<span class="badge badge--gray">Hidden</span>'}
@@ -7371,7 +7371,7 @@ function renderProductsGrid() {
         <div style="font-size:0.7rem;color:var(--text-dim);margin-top:6px">${avgSub}</div>
         <div style="font-size:0.72rem;color:var(--text-muted);margin-top:8px">
           <i class="fa-solid ${p.factsheet_url ? 'fa-file-pdf' : 'fa-file-circle-xmark'}" style="color:${p.factsheet_url ? '#ef4444' : 'var(--text-muted)'}"></i>
-          ${p.factsheet_url ? (p.factsheet_name || 'Factsheet loaded') : 'No factsheet'}
+          ${_esc(p.factsheet_url ? (p.factsheet_name || 'Factsheet loaded') : 'No factsheet')}
           ${p.display_on_homepage ? ' · <i class="fa-solid fa-house"></i> on home page' : ''}
         </div>
         <div class="pool-card__actions">
@@ -7473,7 +7473,7 @@ function editProduct(id) {
   const ff = document.getElementById('prodFactsheetFile'); if (ff) ff.value = '';
   document.getElementById('prodFactsheetCurrent').innerHTML = p.factsheet_url
     ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-         <span style="font-size:0.82rem;color:var(--text-muted)">Current: <strong>${p.factsheet_name || 'factsheet'}</strong> — uploading a new file replaces it.</span>
+         <span style="font-size:0.82rem;color:var(--text-muted)">Current: <strong>${_esc(p.factsheet_name || 'factsheet')}</strong> — uploading a new file replaces it.</span>
          <button class="btn btn--danger btn--sm" type="button" onclick="removeProductFactsheet('${p.id}')"><i class="fa-solid fa-trash"></i> Remove</button>
        </div>`
     : '<span style="font-size:0.82rem;color:var(--text-muted)">No factsheet loaded yet.</span>';
@@ -7860,7 +7860,7 @@ function renderPoolsGrid() {
         <div class="pool-card__header">
           <div>
             <div class="pool-card__name">${_esc(p.name)}</div>
-            <div class="pool-card__partner">${p.partner_name}</div>
+            <div class="pool-card__partner">${_esc(p.partner_name)}</div>
           </div>
           <div class="flex-center gap-8">
             <span class="badge ${pi.badgeClass}"><i class="fa-solid ${pi.icon}"></i> ${pi.label}</span>
@@ -8076,7 +8076,7 @@ async function viewPoolInvestors(poolId) {
             ${investors.map(r => {
               const name = `${r.first_name||''} ${r.last_name||''}`.trim() || r.investor_id;
               const acctCell = r.sub_account_id
-                ? `<div style="font-size:0.72rem;font-weight:700;color:#eda5ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${r.sub_account_id}">${r.sub_account_name||'Sub Account'}</div><div style="font-size:0.62rem;color:var(--text-muted);font-family:monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.sub_account_type||''}</div>`
+                ? `<div style="font-size:0.72rem;font-weight:700;color:#eda5ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${r.sub_account_id}">${_esc(r.sub_account_name||'Sub Account')}</div><div style="font-size:0.62rem;color:var(--text-muted);font-family:monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.sub_account_type||''}</div>`
                 : `<span style="font-family:monospace;font-size:0.75rem;color:var(--gold)">${r.investor_id}</span>`;
               const isCancelled = r.investment_status === 'cancelled';
               // Returns are posted on the pool (actual_rate); they are not written back
@@ -8093,7 +8093,7 @@ async function viewPoolInvestors(poolId) {
                  Only ids go into the attribute; a pool name could contain a
                  quote and would terminate it. */
               return `<tr style="cursor:pointer;${isCancelled ? 'opacity:0.5;' : ''}" onclick="viewInvestmentDetail('${r.investment_id}','${_currentPoolId}','pool');Modal.close('poolInvestorsModal')">
-                <td><div class="td-strong clip">${name}</div><div class="td-muted clip" style="font-size:0.7rem">${r.email||''}</div></td>
+                <td><div class="td-strong clip">${_esc(name)}</div><div class="td-muted clip" style="font-size:0.7rem">${_esc(r.email||'')}</div></td>
                 <td class="clip">${acctCell}</td>
                 <td class="td-gold fw-700 clip">${Utils.rand(r.amount)}</td>
                 <td class="clip" style="font-size:0.78rem;color:#f97316">${r.upfront_fee > 0 ? Utils.rand(r.upfront_fee) : '—'}</td>
@@ -12901,7 +12901,7 @@ function renderInvestFunnel(data, panel) {
         const conv = r.opened > 0 ? Math.round(r.confirmed / r.opened * 100) : 0;
         const col  = conv >= 60 ? '#22c55e' : conv >= 30 ? '#fec24f' : '#ef4444';
         return `<tr>
-          <td style="padding:6px 8px;font-size:0.78rem;color:var(--text)">${r.product_type || '—'}</td>
+          <td style="padding:6px 8px;font-size:0.78rem;color:var(--text)">${_esc(r.product_type || '—')}</td>
           <td style="padding:6px 8px;font-size:0.78rem;text-align:right">${r.opened.toLocaleString()}</td>
           <td style="padding:6px 8px;font-size:0.78rem;text-align:right">${r.confirmed.toLocaleString()}</td>
           <td style="padding:6px 8px;font-size:0.78rem;font-weight:700;color:${col};text-align:right">${conv}%</td>
@@ -13150,7 +13150,7 @@ function renderSignupFriction(data, panel) {
     ? top_errors.slice(0, 6).map(e => `
         <tr>
           <td style="padding:6px 8px;font-size:0.75rem;color:var(--text-muted);white-space:nowrap">Step ${e.step}</td>
-          <td style="padding:6px 8px;font-size:0.75rem;color:var(--text);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${e.error_message}">${e.error_message}</td>
+          <td style="padding:6px 8px;font-size:0.75rem;color:var(--text);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${_esc(e.error_message)}">${_esc(e.error_message)}</td>
           <td style="padding:6px 8px;font-size:0.75rem;font-weight:700;color:#ef4444;text-align:right">${e.count}</td>
         </tr>`).join('')
     : '<tr><td colspan="3" style="padding:12px;font-size:0.78rem;color:var(--text-muted);text-align:center">No errors recorded yet</td></tr>';
@@ -13160,7 +13160,7 @@ function renderSignupFriction(data, panel) {
     ? top_error_fields.slice(0, 6).map(f => `
         <tr>
           <td style="padding:6px 8px;font-size:0.75rem;color:var(--text-muted);white-space:nowrap">Step ${f.step}</td>
-          <td style="padding:6px 8px;font-size:0.75rem;font-weight:600;color:var(--text)">${f.field_name}</td>
+          <td style="padding:6px 8px;font-size:0.75rem;font-weight:600;color:var(--text)">${_esc(f.field_name)}</td>
           <td style="padding:6px 8px;font-size:0.75rem;font-weight:700;color:#f97316;text-align:right">${f.count}</td>
         </tr>`).join('')
     : '<tr><td colspan="3" style="padding:12px;font-size:0.78rem;color:var(--text-muted);text-align:center">No field data yet</td></tr>';
@@ -13210,7 +13210,7 @@ function renderSignupFriction(data, panel) {
       </div>` : ''}
       <div style="background:rgba(255,130,21,0.08);border-radius:8px;padding:10px 12px">
         <div style="font-size:0.65rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:3px">Top Error</div>
-        <div style="font-size:0.82rem;font-weight:700;color:#f97316;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">${top_errors[0]?.error_message?.slice(0, 40) || '—'}</div>
+        <div style="font-size:0.82rem;font-weight:700;color:#f97316;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">${_esc(top_errors[0]?.error_message?.slice(0, 40) || '—')}</div>
         <div style="font-size:0.65rem;color:var(--text-muted)">${top_errors[0] ? top_errors[0].count + ' occurrences' : 'no errors yet'}</div>
       </div>
     </div>
@@ -13772,7 +13772,7 @@ function renderIFATable(filterStatus = '', searchQ = '') {
           </div>
         </div>
       </td>
-      <td class="td-strong clip">${ifa.company_name || '—'}</td>
+      <td class="td-strong clip">${_esc(ifa.company_name || '—')}</td>
       <td><span class="clip" style="font-family:monospace;font-size:0.78rem;color:var(--text-muted)">${ifa.license_number || '—'}</span></td>
       <td>
         <span class="badge badge--blue" style="cursor:pointer" onclick="viewIFA('${ifa.id}')">
@@ -14381,7 +14381,7 @@ function setupGlobalSearch() {
               </div>
               <div style="min-width:0">
                 <div style="font-size:0.82rem;font-weight:700;color:var(--text)">${_esc(item.title)}</div>
-                <div style="font-size:0.72rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${item.sub}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_esc(item.sub)}</div>
               </div>
             </div>`;
         }).join('');
@@ -21419,7 +21419,7 @@ function renderInterestPreview(data) {
     <tr style="border-bottom:1px solid var(--border)${item.status === 'unmatched' ? ';opacity:.6' : ''}">
       <td style="padding:6px 8px;font-size:0.78rem;font-family:monospace;color:var(--text)">${item.account_reference}</td>
       <td style="padding:6px 8px;font-size:0.78rem;color:var(--text)">${item.client_name_pim}</td>
-      <td style="padding:6px 8px;font-size:0.78rem;color:var(--text-muted)">${item.platform_name || '—'}${matchBadge(item.match_type)}</td>
+      <td style="padding:6px 8px;font-size:0.78rem;color:var(--text-muted)">${_esc(item.platform_name || '—')}${matchBadge(item.match_type)}</td>
       <td style="padding:6px 8px;font-size:0.78rem;text-align:right;color:var(--text)">${item.pim_balance != null ? fmt(item.pim_balance) : '—'}</td>
       <td style="padding:6px 8px;font-size:0.78rem;text-align:right;color:var(--text-muted)">${item.platform_balance != null ? fmt(item.platform_balance) : '—'}</td>
       <td style="padding:6px 8px;font-size:0.78rem;text-align:right;font-weight:700;color:${item.interest_amount > 0 ? '#22c55e' : item.interest_amount < 0 ? '#ef4444' : 'var(--text-muted)'}">${item.interest_amount != null ? fmt(item.interest_amount) : '—'}</td>
@@ -22223,8 +22223,8 @@ async function loadFeedback(filter = 'all') {
           </div>
         </div>
         <p style="margin:14px 0 0;font-size:0.88rem;line-height:1.6;font-style:italic;color:var(--text-body)">"${_esc(r.body)}"</p>
-        ${r.product_label ? `<div style="font-size:0.75rem;color:var(--text-muted);margin-top:6px">Product label: ${r.product_label}</div>` : ''}
-        ${r.rejection_reason ? `<div style="font-size:0.75rem;color:#ef4444;margin-top:6px">Rejection reason: ${r.rejection_reason}</div>` : ''}
+        ${r.product_label ? `<div style="font-size:0.75rem;color:var(--text-muted);margin-top:6px">Product label: ${_esc(r.product_label)}</div>` : ''}
+        ${r.rejection_reason ? `<div style="font-size:0.75rem;color:#ef4444;margin-top:6px">Rejection reason: ${_esc(r.rejection_reason)}</div>` : ''}
         ${r.status === 'pending' ? `
         <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
           <button class="btn btn--sm" style="background:#10b981;color:#fff;border:none" onclick="reviewFeedback('${r.id}','approved')">✓ Approve &amp; Publish</button>

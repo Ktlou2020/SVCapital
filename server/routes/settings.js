@@ -202,3 +202,5 @@ router.put('/notice-fund-live', requireAuth, requireRole('admin', 'director'), a
 });
 
 module.exports = router;
+module.exports.DEFAULT_RBAC = DEFAULT_RBAC;
+module.exports.RBAC_KEY = RBAC_KEY;

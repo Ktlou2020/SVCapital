@@ -1573,16 +1573,21 @@ async function _applyLiveProductAverages() {
     { rating: 5, body: 'Great app for investing. I love it!', display_name: 'Travis Dikoko', initials: 'TD', featured: false },
   ];
 
+  /* What a client wrote, printed on the public home page. Approved by
+     staff first, but approval is a judgement about the words and not a
+     scan for markup — so the page escapes them itself. */
+  const _h = x => String(x == null ? '' : x).replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const renderCards = (items) => {
     grid.innerHTML = items.map((t, i) => `
       <div class="testimonial-card${t.featured ? ' testimonial-card--featured' : ''}" data-reveal="up" data-reveal-delay="${(i + 1) * 100}">
         <div class="testimonial-stars">${'★'.repeat(t.rating || 5)}</div>
-        <p>"${t.body}"</p>
+        <p>"${_h(t.body)}"</p>
         <div class="testimonial-author">
-          <div class="author-avatar">${t.initials}</div>
+          <div class="author-avatar">${_h(t.initials)}</div>
           <div>
-            <strong>${t.display_name}</strong>
-            <div class="testimonial-verified">Verified Investor${t.product_label ? ' · ' + t.product_label : ''}</div>
+            <strong>${_h(t.display_name)}</strong>
+            <div class="testimonial-verified">Verified Investor${t.product_label ? ' · ' + _h(t.product_label) : ''}</div>
           </div>
         </div>
       </div>`).join('');

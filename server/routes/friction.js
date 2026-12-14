@@ -16,6 +16,13 @@ const ALLOWED_TYPES = new Set([
 ]);
 
 /* ── POST /api/analytics/signup-friction ─────────────────── */
+/* These two routes take text from anybody — the first from people who are
+   not even signed in — and the admin console prints it. It is a field name,
+   an error message, a product type: nothing in it needs an angle bracket or
+   a quote, so none is kept. The console escapes it too; this is so that what
+   is stored is already harmless to the next screen somebody writes. */
+const plainText = (v, max) => String(v).replace(/[<>"'`]/g, '').slice(0, max);
+
 router.post('/signup-friction', async (req, res) => {
   try {
     const { events } = req.body || {};
@@ -43,11 +50,11 @@ router.post('/signup-friction', async (req, res) => {
         String(e.session_id).slice(0, 64),
         String(e.event_type),
         e.step != null ? (parseInt(e.step, 10) || null) : null,
-        e.field_name ? String(e.field_name).slice(0, 100) : null,
-        e.error_message ? String(e.error_message).slice(0, 300) : null,
+        e.field_name ? plainText(e.field_name, 100) : null,
+        e.error_message ? plainText(e.error_message, 300) : null,
         e.time_on_step_ms != null ? (parseInt(e.time_on_step_ms, 10) || null) : null,
-        e.device_type ? String(e.device_type).slice(0, 20) : null,
-        e.client_type ? String(e.client_type).slice(0, 10) : null,
+        e.device_type ? plainText(e.device_type, 20) : null,
+        e.client_type ? plainText(e.client_type, 10) : null,
       );
     });
 
@@ -291,9 +298,9 @@ router.post('/invest-funnel', requireAuth, async (req, res) => {
       [
         investorId,
         String(e.event_type),
-        e.pool_id    ? String(e.pool_id).slice(0, 100)    : null,
-        e.product_type ? String(e.product_type).slice(0, 50) : null,
-        e.stage      ? String(e.stage).slice(0, 50)      : null,
+        e.pool_id    ? plainText(e.pool_id, 100)    : null,
+        e.product_type ? plainText(e.product_type, 50) : null,
+        e.stage      ? plainText(e.stage, 50)      : null,
         e.fee_seen    != null ? Boolean(e.fee_seen)    : null,
         e.amount_entered != null ? Boolean(e.amount_entered) : null,
         e.amount_bucket   ? String(e.amount_bucket).slice(0, 20)   : null,

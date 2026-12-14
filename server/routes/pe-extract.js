@@ -11,6 +11,9 @@ const multer   = require('multer');
 const Anthropic = require('@anthropic-ai/sdk');
 
 const { requireAuth } = require('../middleware/auth');
+/* Granted staff only. Every route here was requireAuth alone, which a client's
+   token satisfies: see middleware/staffOnly.js. */
+const requirePe = require('../middleware/staffOnly').requireApp('pe_monitor');
 const { aiFailureMessage } = require('../services/aiFailure');
 
 const upload = multer({
@@ -77,7 +80,7 @@ Rules:
 - If the document is not in English, still return the JSON in English.
 - Return ONLY the JSON — no markdown, no explanation.`;
 
-router.post('/extract-company', requireAuth, upload.single('document'), async (req, res) => {
+router.post('/extract-company', requireAuth, requirePe, upload.single('document'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
   const b64    = req.file.buffer.toString('base64');
@@ -152,7 +155,7 @@ Rules:
 - sector must be one of the exact values listed.
 - Return ONLY the JSON — no markdown, no explanation.`;
 
-router.post('/extract-deal', requireAuth, upload.single('document'), async (req, res) => {
+router.post('/extract-deal', requireAuth, requirePe, upload.single('document'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
   const b64    = req.file.buffer.toString('base64');
@@ -240,7 +243,7 @@ Rules:
 - If a margin or growth rate is not stated, derive it only if BOTH inputs are present (e.g. ebitda_margin = ebitda / revenue when both are available).
 - Return ONLY the JSON — no markdown fences, no explanation.`;
 
-router.post('/extract-financials', requireAuth, upload.single('document'), async (req, res) => {
+router.post('/extract-financials', requireAuth, requirePe, upload.single('document'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
   const b64    = req.file.buffer.toString('base64');

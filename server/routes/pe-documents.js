@@ -12,6 +12,9 @@ const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
 const pool   = require('../db/pool');
 const { requireAuth } = require('../middleware/auth');
+/* Granted staff only. Every route here was requireAuth alone, which a client's
+   token satisfies: see middleware/staffOnly.js. */
+const requirePe = require('../middleware/staffOnly').requireApp('pe_monitor');
 
 /* ─── Auto-create table ─── */
 pool.query(`
@@ -70,7 +73,7 @@ const upload = multer({
 });
 
 /* POST /upload */
-router.post('/upload', requireAuth, upload.single('document'), async (req, res) => {
+router.post('/upload', requireAuth, requirePe, upload.single('document'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   const { company_id, deal_id, update_id, bee_id, doc_type = 'AFS', label, financial_year } = req.body;
   /* An attachment on an update or a BEE year still belongs to a company, and
@@ -105,7 +108,7 @@ router.post('/upload', requireAuth, upload.single('document'), async (req, res) 
 });
 
 /* GET /list?company_id=X or ?deal_id=X */
-router.get('/list', requireAuth, async (req, res) => {
+router.get('/list', requireAuth, requirePe, async (req, res) => {
   const { company_id, deal_id, update_id, bee_id } = req.query;
   if (!company_id && !deal_id && !update_id && !bee_id) {
     return res.status(400).json({ error: 'company_id, deal_id, update_id or bee_id required' });
@@ -133,7 +136,7 @@ router.get('/list', requireAuth, async (req, res) => {
 });
 
 /* GET /:id/download */
-router.get('/:id/download', requireAuth, async (req, res) => {
+router.get('/:id/download', requireAuth, requirePe, async (req, res) => {
   try {
     const { rows } = await pool.query(
       'SELECT filename, mimetype, file_data FROM pe_documents WHERE id=$1', [req.params.id]
@@ -152,7 +155,7 @@ router.get('/:id/download', requireAuth, async (req, res) => {
 });
 
 /* DELETE /:id */
-router.delete('/:id', requireAuth, async (req, res) => {
+router.delete('/:id', requireAuth, requirePe, async (req, res) => {
   try {
     await pool.query('DELETE FROM pe_documents WHERE id=$1', [req.params.id]);
     res.json({ ok: true });

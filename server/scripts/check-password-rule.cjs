@@ -122,7 +122,9 @@ console.log('\nvalidation errors name the field, so the console can group them')
 console.log('\nand the server stores what the form now sends');
 {
   const fr = decomment(read(path.join('server', 'routes', 'friction.js')));
-  ok('field_name is inserted', /field_name/.test(fr) && /e\.field_name \? String\(e\.field_name\)/.test(fr));
+  /* Stored through plainText since the review of December 2026: the field
+     name comes from a visitor who is not signed in, and the console prints it. */
+  ok('field_name is inserted', /field_name/.test(fr) && /e\.field_name \? plainText\(e\.field_name, 100\)/.test(fr));
   ok('validation_error is an accepted type', /validation_error/.test(fr));
   ok('and the summary groups by it',
      /GROUP BY field_name, step/.test(fr),

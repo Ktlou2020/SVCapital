@@ -8,6 +8,9 @@ const router   = require('express').Router();
 const Anthropic = require('@anthropic-ai/sdk');
 const pool     = require('../db/pool');
 const { requireAuth } = require('../middleware/auth');
+/* Staff only. These start paid AI generations and write training content;
+   they were requireAuth alone. See middleware/staffOnly.js. */
+const { requireStaff } = require('../middleware/staffOnly');
 const { aiFailureMessage, isProviderAccountFailure } = require('../services/aiFailure');
 
 const client = new Anthropic();
@@ -192,7 +195,7 @@ function validateCourse(data) {
    happened, so it looked exactly like a course that silently never generated.
    Now the record is written first and survives whatever happens to the
    connection. */
-router.post('/generate-course', requireAuth, async (req, res) => {
+router.post('/generate-course', requireAuth, requireStaff, async (req, res) => {
   const { title, focus, category, difficulty, kpi_dimension } = req.body;
   if (!title || !String(title).trim()) return res.status(400).json({ error: 'title is required' });
 
@@ -234,7 +237,7 @@ router.post('/generate-course', requireAuth, async (req, res) => {
 });
 
 /* ── GET /course-jobs/:id ── what the page polls ── */
-router.get('/course-jobs/:id', requireAuth, async (req, res) => {
+router.get('/course-jobs/:id', requireAuth, requireStaff, async (req, res) => {
   try {
     const { rows: [job] } = await pool.query('SELECT * FROM ai_course_jobs WHERE id = $1', [req.params.id]);
     if (!job) return res.status(404).json({ error: 'No such course generation job.' });
@@ -259,7 +262,7 @@ router.get('/course-jobs/:id', requireAuth, async (req, res) => {
 /* ── GET /course-jobs ── the caller's most recent job ──
    So a page that was closed or refreshed mid-generation can pick the thread
    back up instead of leaving the course to appear silently in the list. */
-router.get('/course-jobs', requireAuth, async (req, res) => {
+router.get('/course-jobs', requireAuth, requireStaff, async (req, res) => {
   try {
     if (!req.user.empId) return res.json({ job: null });
     const { rows: [job] } = await pool.query(
@@ -494,7 +497,7 @@ RULES:
 }
 
 /* ── POST /api/ai/generate-quiz/:moduleId  — generate quiz for one module ── */
-router.post('/generate-quiz/:moduleId', requireAuth, async (req, res) => {
+router.post('/generate-quiz/:moduleId', requireAuth, requireStaff, async (req, res) => {
   const { moduleId } = req.params;
   try {
     const { rows } = await pool.query(
@@ -552,7 +555,7 @@ Rules:
 });
 
 /* ── POST /api/ai/backfill-quizzes  — generate quizzes for ALL modules missing them (admin) ── */
-router.post('/backfill-quizzes', requireAuth, async (req, res) => {
+router.post('/backfill-quizzes', requireAuth, requireStaff, async (req, res) => {
   if (!['admin', 'director', 'ceo'].includes((req.user.role || '').toLowerCase())) {
     return res.status(403).json({ error: 'Admin only' });
   }

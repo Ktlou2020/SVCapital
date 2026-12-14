@@ -422,7 +422,7 @@ function renderDashboardRunsTable() {
       : `<span class="td-m">—</span>`;
     return `
     <tr class="row--clickable" onclick="viewRun('${r.id}')">
-      <td><div class="td-h">${r.run_name}</div><div class="td-m">${r.id}</div></td>
+      <td><div class="td-h">${_esc(r.run_name)}</div><div class="td-m">${r.id}</div></td>
       <td>${productBadge(r.product_type)}</td>
       <td class="td-gold">${fmt.rand(r.principal_amount)}</td>
       <td>${actual > 0 ? `<span class="td-green">${fmt.pct(r.actual_rate)}</span>` : `<span class="td-m">${fmt.pct(r.annual_rate)} bench</span>`}</td>
@@ -843,7 +843,7 @@ function renderRunsView() {
     <div class="run-card" onclick="viewRun('${r.id}')">
       <div class="run-card__top">
         <div>
-          <div class="run-card__name">${r.run_name}</div>
+          <div class="run-card__name">${_esc(r.run_name)}</div>
           <div class="run-card__meta">${r.id} · ${fmt.date(r.start_date)} → ${fmt.date(r.end_date)} · ${fmt.days(r.term_days)}</div>
         </div>
         <div class="flex-c gap-8">
@@ -2156,7 +2156,7 @@ function renderAllocationsView() {
         </div>
       </td>
       <td><span style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:${pColor}"><i class="fa-solid ${pIcon}"></i>${(a.product_type||'').replace(/_/g,' ')}</span></td>
-      <td><div class="td-h" style="font-size:12px">${a.entity_name||'—'}</div><div class="td-m" style="font-size:10px">${a.entity_id||''}</div></td>
+      <td><div class="td-h" style="font-size:12px">${_esc(a.entity_name||'—')}</div><div class="td-m" style="font-size:10px">${a.entity_id||''}</div></td>
       <td class="num td-gold">${fmt.rand(a.capital_paid||0)}</td>
       <td class="num"><span style="font-size:13px;font-weight:700;color:rgba(255,255,255,.8)">${(parseFloat(a.allocation_pct)||0).toFixed(1)}%</span></td>
       <td class="num">
@@ -3426,7 +3426,7 @@ function renderLoanStressPanel(loans) {
           const sc = s==='overdue'?'#fec24f':s==='defaulted'?'#f87171':s==='paid'||s==='settled'?'#74c69d':'rgba(255,255,255,.5)';
           const daysLeft = l.end_date ? Math.round((new Date(l.end_date)-new Date())/86400000) : null;
           return `<tr>
-            <td class="td-m" style="font-weight:600">${l.borrower_name||l.borrower||'—'}</td>
+            <td class="td-m" style="font-weight:600">${_esc(l.borrower_name||l.borrower||'—')}</td>
             <td class="td-m" style="text-align:right">${fmt.rand(parseFloat(l.loan_amount)||0)}</td>
             <td class="td-m" style="text-align:right">${l.interest_rate ? (parseFloat(l.interest_rate)*100).toFixed(1)+'%' : '—'}</td>
             <td class="td-m"><span style="color:${sc};font-weight:700;font-size:11px">${s.toUpperCase()}</span></td>
@@ -3558,7 +3558,7 @@ function renderNotifications(notifs, catFilter, sevFilter) {
                 ${_esc(n.title||'Notification')}
               </div>
               <div style="font-size:12px;color:rgba(255,255,255,.5);margin-top:3px;line-height:1.5">${_esc(n.message||'')}</div>
-              ${n.entity_name ? `<div style="font-size:11px;color:rgba(255,255,255,.3);margin-top:5px"><i class="fa-solid fa-link" style="margin-right:4px;opacity:.6"></i>${n.entity_type||''}: <strong style="color:rgba(255,255,255,.5)">${n.entity_name}</strong></div>` : ''}
+              ${n.entity_name ? `<div style="font-size:11px;color:rgba(255,255,255,.3);margin-top:5px"><i class="fa-solid fa-link" style="margin-right:4px;opacity:.6"></i>${n.entity_type||''}: <strong style="color:rgba(255,255,255,.5)">${_esc(n.entity_name)}</strong></div>` : ''}
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:8px;flex-shrink:0">
               <span style="font-size:10px;color:rgba(255,255,255,.3);white-space:nowrap">${timeStr}</span>

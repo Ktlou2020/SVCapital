@@ -125,15 +125,21 @@ async function collectOne(item, { asOf = new Date() } = {}) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        await recordTransaction(client, {
+        const written = await recordTransaction(client, {
           investorId: item.investor_id, type: 'deposit', amount: result.net,
           reference: result.reference, gateway: 'paystack',
           description: `Card top-up for ${item.stokvel_name} — ${item.period_label}`
             + ` (charged R${result.gross.toLocaleString('en-ZA')})`,
         }, ACTOR(), { onConflict: 'reference' });
-        await client.query(
-          'UPDATE investors SET wallet_balance = wallet_balance + $1, updated_at = NOW() WHERE id = $2',
-          [result.net, item.investor_id]);
+        /* Only if THIS wrote the row. Paystack's webhook reports the same
+           charge and credits it under the same reference; if it got there
+           first the row above was a no-op, and crediting anyway paid the
+           member twice for one charge. */
+        if (written) {
+          await client.query(
+            'UPDATE investors SET wallet_balance = wallet_balance + $1, updated_at = NOW() WHERE id = $2',
+            [result.net, item.investor_id]);
+        }
         await client.query('COMMIT');
         charged = result;
       } catch (err) {

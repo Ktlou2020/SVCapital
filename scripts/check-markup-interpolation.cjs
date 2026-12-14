@@ -58,7 +58,7 @@ let FILE, SRC, SAFE_CALL;
 /* Fields a client, a sub-account holder or a ticket author can type. The
    denormalised copies are included deliberately: investor_name is written onto
    transactions, investments and maturity rows, and is the same text. */
-const TAINTED = /\b(first_name|last_name|investor_name|full_name|nickname|email|phone|id_number|address|city|province|bank_name|account_holder|description|notes?|message|subject|body|reason|comment|reference|pool_name|title|file\.name|\bname\b)\b/;
+const TAINTED = /\b(first_name|last_name|investor_name|full_name|nickname|email|phone|id_number|address|city|province|bank_name|account_holder|description|notes?|message|subject|body|reason|comment|reference|pool_name|title|file\.name|\bname\b|\w+_name|product_label|\w+_message|\w+_reason|\w+_notes?|\w+_title|\w+_description|\w+_text)\b/;
 
 /* Helpers that produce their own safe output — numbers, dates, fixed badge
    markup — are listed per target above. Escaping their result would show
@@ -68,18 +68,49 @@ const TAINTED = /\b(first_name|last_name|investor_name|full_name|nickname|email|
    collected in its own right rather than swallowed by the outer one. */
 function templateLiterals(src) {
   const out = [], stack = [];
+  const top = () => stack[stack.length - 1];
+  const inCode = () => !stack.length || top().type === 'sub';
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === '\\') { i++; continue; }
+    /* CODE, as opposed to the text of a literal: the top level of the file,
+       and the inside of a ${…}. Three things in code are not what they look
+       like, and this scanner used to know none of them.
+
+       A `}` closed the substitution it was in — whichever `}` came first. So
+       the body of `${rows.map(r => { … })}` ended the substitution at its own
+       closing brace, the literal the row was built in was then read as the
+       END of the outer one, and everything after it in that function was
+       scanned inside-out or not at all. Four unescaped client values sat in
+       those blind stretches of the admin console — an email address, a
+       product label, an error message, a search-result subtitle — through
+       every run of this check.
+
+       A backtick or a brace inside a comment or a quoted string is not
+       syntax either: "the `status` column" in a comment opened a literal
+       that never closed. */
+    if (inCode()) {
+      if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; continue; }
+      if (c === '/' && src[i + 1] === '*') { i = src.indexOf('*/', i + 2); if (i < 0) break; i++; continue; }
+      if (c === "'" || c === '"') {
+        const q = c; i++;
+        while (i < src.length && src[i] !== q && src[i] !== '\n') { if (src[i] === '\\') i++; i++; }
+        continue;
+      }
+      if (c === '{' && stack.length) { top().depth++; continue; }
+      if (c === '}' && stack.length) {
+        if (top().depth > 0) { top().depth--; continue; }
+        stack.pop(); continue;
+      }
+    }
     if (c === '`') {
-      if (stack.length && stack[stack.length - 1].type === 'tpl') out.push({ start: stack.pop().start, end: i });
+      if (stack.length && top().type === 'tpl') out.push({ start: stack.pop().start, end: i });
       else stack.push({ type: 'tpl', start: i });
       continue;
     }
-    if (c === '$' && src[i + 1] === '{' && stack.length && stack[stack.length - 1].type === 'tpl') {
-      stack.push({ type: 'sub' }); i++; continue;
+    if (c === '$' && src[i + 1] === '{' && stack.length && top().type === 'tpl') {
+      stack.push({ type: 'sub', depth: 0 }); i++; continue;
     }
-    if (c === '}' && stack.length && stack[stack.length - 1].type === 'sub') { stack.pop(); continue; }
   }
   return out;
 }
@@ -200,6 +231,70 @@ function substitutions(lit) {
   return out;
 }
 
+/* A call to a local helper that escapes what it is given.
+ *
+ *   const row = (label, value) => `<span>${_esc(label)}</span><b>${_esc(value || '—')}</b>`;
+ *   …${row('Bank', inv.foreign_bank_name)}…
+ *
+ * The value is typed text and nothing at the call site escapes it — but the
+ * helper does, and wrapping the argument as well would print &amp;amp; to the
+ * operator. So the call is cleared, on evidence and not on the helper's name:
+ * the nearest definition of that name above the call is read, and every
+ * parameter that RECEIVES a tainted argument must be escaped everywhere the
+ * helper prints it. Several helpers in this file are called `row`; some
+ * escape and some do not, and the ones that do not stay findings.
+ */
+function splitArgs(inner) {
+  const out = []; let depth = 0, q = null, cur = '';
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i];
+    if (q) { cur += c; if (c === '\\') { cur += inner[++i] || ''; } else if (c === q) q = null; continue; }
+    if (c === "'" || c === '"' || c === '`') { q = c; cur += c; continue; }
+    if ('([{'.includes(c)) depth++;
+    if (')]}'.includes(c)) depth--;
+    if (c === ',' && depth === 0) { out.push(cur.trim()); cur = ''; continue; }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+
+function callsEscapingHelper(expr, offset) {
+  const call = expr.match(/^([A-Za-z_$][\w$]*)\s*\(([\s\S]*)\)$/);
+  if (!call) return false;
+  const [, name, inner] = call;
+  /* The nearest definition above the call site. */
+  const defRe = new RegExp('(?:const|let|var)\\s+' + name + '\\s*=\\s*\\(([^)]*)\\)\\s*=>', 'g');
+  let def = null, m;
+  const before = SRC.slice(0, offset);
+  while ((m = defRe.exec(before))) def = m;
+  if (!def) return false;
+  const params = def[1].split(',').map(x => x.trim().replace(/\s*=.*$/, '')).filter(Boolean);
+  const bodyStart = def.index + def[0].length;
+  /* The body: up to the statement's end. A helper longer than this is not
+     the one-expression kind this is about. */
+  const tail = SRC.slice(bodyStart, bodyStart + 1500);
+  const end  = tail.search(/;\s*\n/);
+  if (end < 0) return false;
+  const body = tail.slice(0, end);
+  const args = splitArgs(inner);
+  for (let i = 0; i < args.length; i++) {
+    if (!TAINTED.test(stripStrings(stripEscaped(args[i])))) continue;
+    const param = params[i];
+    if (!param) return false;
+    /* Every ${…} in the body that mentions this parameter must be clean once
+       its _esc(…) calls are taken out. */
+    const subs = body.match(/\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g) || [];
+    const word = new RegExp('(^|[^\\w$.])' + param.replace(/\$/g, '\\$') + '(?![\\w$])');
+    if (!subs.some(x => word.test(x))) return false;                 // the helper does not print it at all: not this pattern
+    for (const sub of subs) {
+      const printed = printedPart(sub.slice(2, -1));
+      if (word.test(stripStrings(stripEscaped(printed)))) return false;
+    }
+  }
+  return true;
+}
+
 function findings() {
   const lits = templateLiterals(SRC).filter(l =>
     /<[a-zA-Z][a-zA-Z0-9-]*[\s>/]/.test(SRC.slice(l.start, l.end)));
@@ -223,6 +318,7 @@ function findings() {
       if (SAFE_CALL.test(expr)) continue;
       const bare = stripStrings(stripEscaped(printedPart(expr)));
       if (!TAINTED.test(bare)) continue;
+      if (callsEscapingHelper(expr, sub.start)) continue;
       /* Deduped on the OFFSET, not on line+expression. Nested literals mean
          the same physical `${…}` is reached several times and must collapse to
          one finding — but two distinct occurrences of the same expression on
@@ -332,6 +428,65 @@ console.log('\nthe detector itself works');
   ok('a number helper is not a finding',   !probe('Utils.rand(t.amount)'));
   ok('and text outside markup is ignored', !probe('inv.first_name', false),
      'CSV rows, sort keys and search haystacks are not sinks');
+}
+
+/* The scanner, on whole source rather than one expression. These are the
+   shapes it could not read, each of which hid real unescaped values from
+   every earlier run. */
+console.log('\nand it reads the code the values are actually written in');
+{
+  const scan = source => {
+    const save = [SRC, SAFE_CALL];
+    SRC = source; SAFE_CALL = FILES[0].safe;
+    try { return findings().map(f => f.expr); } finally { [SRC, SAFE_CALL] = save; }
+  };
+  const BT = '`';
+  /* A row built inside a .map() whose body is a block. The block's closing
+     brace used to end the substitution, and the row's literal was then read
+     as the end of the outer one. */
+  const nested = 'el.innerHTML = ' + BT + '<table>${rows.map(r => {\n'
+    + '  const n = r.count + 1;\n'
+    + '  if (n > 1) { total += n; }\n'
+    + '  return ' + BT + '<tr><td>${r.email}</td></tr>' + BT + ';\n'
+    + '}).join("")}</table>' + BT + ';\n';
+  ok('a value printed inside a .map() with a block body is found', scan(nested).includes('r.email'), JSON.stringify(scan(nested)));
+  const afterBlock = nested + 'box.innerHTML = ' + BT + '<p>${inv.first_name}</p>' + BT + ';\n';
+  ok('and so is everything after that block', scan(afterBlock).includes('inv.first_name'), JSON.stringify(scan(afterBlock)));
+  /* A backtick in a comment, and a brace in a string, inside the code. */
+  const comment = 'el.innerHTML = ' + BT + '<ul>${items.map(i => {\n'
+    + '  /* the ' + BT + 'status' + BT + ' column is shown as a badge */\n'
+    + '  // don' + "'" + 't close on }\n'
+    + '  const open = "{";\n'
+    + '  return ' + BT + '<li>${i.email}</li>' + BT + ';\n'
+    + '}).join("")}</ul>' + BT + ';\n';
+  ok('a backtick in a comment or a brace in a string does not derail it', scan(comment).includes('i.email'), JSON.stringify(scan(comment)));
+  ok('an escaped value in the same place is still clean',
+     scan(nested.replace('${r.email}', '${_esc(r.email)}')).length === 0, JSON.stringify(scan(nested.replace('${r.email}', '${_esc(r.email)}'))));
+
+  /* The names the four missed values went by. */
+  const one = e => scan('el.innerHTML = ' + BT + '<div>${' + e + '}</div>' + BT + ';');
+  for (const e of ['e.error_message', 'r.product_label', 'f.field_name', 'k.file_name', 'r.rejection_reason', 'r.sub_account_name']) {
+    ok(`${e} counts as typed text`, one(e).length === 1, JSON.stringify(one(e)));
+  }
+  ok('a code-defined label does not', one('tab.label').length === 0 && one('level_label').length === 0);
+
+  /* A helper that escapes its argument clears the call; one that does not,
+     does not — whatever it is called. */
+  const helper = body => 'const row = (label, value) => ' + BT + body + BT + ';\n'
+    + 'el.innerHTML = ' + BT + '<div>${row("Bank", inv.bank_name)}</div>' + BT + ';\n';
+  ok('a call to a helper that escapes the value is not a finding',
+     scan(helper('<span>${_esc(label)}</span><b>${_esc(value || "—")}</b>')).length === 0,
+     JSON.stringify(scan(helper('<span>${_esc(label)}</span><b>${_esc(value || "—")}</b>'))));
+  ok('a call to a helper of the same name that does not escape it, is',
+     scan(helper('<span>${_esc(label)}</span><b>${value || "—"}</b>')).length === 1,
+     JSON.stringify(scan(helper('<span>${_esc(label)}</span><b>${value || "—"}</b>'))));
+  ok('nor is a helper that escapes it in one place and prints it raw in another',
+     scan(helper('<b title="${value}">${_esc(value)}</b>')).length === 1);
+  /* Cleared only when the escaping can be SEEN. A helper whose template
+     never prints the value does something else with it — passes it on,
+     concatenates it — and that is not taken on trust. */
+  ok('nor one where the value is not seen being printed at all',
+     scan(helper('<span>${_esc(label)}</span>')).length === 1, JSON.stringify(scan(helper('<span>${_esc(label)}</span>'))));
 }
 
 console.log('\nnothing is escaped twice');

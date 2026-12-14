@@ -347,7 +347,14 @@ router.post('/register', registerLimiter, async (req, res) => {
     const firstName = stripHtml(req.body.firstName);
     const lastName  = stripHtml(req.body.lastName);
 
-    if (!email || typeof email !== 'string' || !email.includes('@')) {
+    /* An address, not "anything with an @ in it". The test used to be
+       exactly that, and the value went into two tables and from there on to
+       staff screens: <img src=x onerror=…>@a.co registered happily. No
+       spaces, brackets, double quotes or backticks, a dot in the domain,
+       and a sane length. An apostrophe before the @ is allowed: o'brien@
+       is somebody's real address. */
+    if (!email || typeof email !== 'string' || email.length > 254
+        || !/^[^\s@<>()"`\\,;:]+@[^\s@<>()"'`\\,;:]+\.[^\s@<>()"'`\\,;:]{2,}$/.test(email.trim())) {
       return res.status(400).json({ error: 'Valid email address is required.' });
     }
     if (!password || typeof password !== 'string' || password.length < 1) {
@@ -977,6 +984,12 @@ async function issueStaffJwt(emp, res) {
    Does NOT return id_number or pin_hash — PIN validation is server-only.
    Returns pin_set so the client knows whether to show "temp PIN" or "your PIN",
    and locked/lockedSecsRemaining so the UI can show a countdown.
+
+   NOBODY IS SIGNED IN WHEN THIS ANSWERS, so it returns what the greeting on
+   the next screen shows and nothing else. It used to return the employee's
+   id, level, department and the list of tools they have been granted, which
+   is a map of who is worth attacking, handed to anyone who typed an address.
+   The session a successful sign-in returns carries those; this does not.
    ──────────────────────────────────────────────────────────────────────── */
 router.post('/staff-lookup', async (req, res) => {
   try {
@@ -984,9 +997,9 @@ router.post('/staff-lookup', async (req, res) => {
     if (!email) return res.status(400).json({ error: 'Email is required.' });
 
     const { rows } = await pool.query(
-      `SELECT id, first_name, last_name, email, role, level, department,
-              status, avatar_initials, avatar_color, xp_points,
-              app_access, pin_set, login_locked_until, totp_enabled
+      `SELECT first_name, last_name, email, role,
+              avatar_initials, avatar_color,
+              pin_set, login_locked_until, totp_enabled
        FROM employees
        WHERE email = $1 AND status = 'active'
        LIMIT 1`,

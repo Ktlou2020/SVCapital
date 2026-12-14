@@ -18,6 +18,9 @@ const aml          = require('../services/aml');
 const { recordTransaction, actorFromRequest, systemActor } = require('../services/ledger');
 const reversals    = require('../services/reversals');
 const incidents    = require('../services/incidents');
+/* What a charge may credit, and to whom. The amount paid is the ceiling;
+   see the file for what happened when it was not. */
+const paystackCredit = require('../services/paystackCredit');
 
 /* ──────────────────────────────────────────────────────────
    GET /api/payments/config
@@ -34,6 +37,19 @@ router.get('/config', requireAuth, (req, res) => {
    Idempotent: skips silently if the reference is already processed.
 ────────────────────────────────────────────────────────── */
 async function creditWallet(investorId, amount, reference, actorEmail = null, source = 'paystack', subAccountId = null, actor = null) {
+  /* The last line before the wallet, whatever called this. A credit is a
+     positive number of rand against a plain reference. A negative one is a
+     debit of somebody's wallet by a route that has no business making one,
+     and a reference that is not a string is how one payment was recorded
+     under several. */
+  amount = Number(amount);
+  if (!Number.isFinite(amount) || !(amount > 0)) {
+    throw new Error(`creditWallet refused a non-positive amount for ${reference}`);
+  }
+  if (!paystackCredit.isReference(reference)) {
+    throw new Error('creditWallet refused a reference that is not a plain string');
+  }
+  amount = paystackCredit.round2(amount);
   const client = await pool.connect();
   let investor;
   /* Where the money ACTUALLY went, as opposed to where it was asked to go.
@@ -247,8 +263,13 @@ async function creditWallet(investorId, amount, reference, actorEmail = null, so
    credits the investor's wallet.
 ────────────────────────────────────────────────────────── */
 router.post('/paystack/verify', requireAuth, async (req, res) => {
-  const { reference, walletCredit, subAccountId } = req.body;
-  if (!reference) return res.status(400).json({ error: 'reference is required' });
+  const { reference, subAccountId } = req.body;
+  /* A plain string, checked before it is sent anywhere. ["R"] reaches
+     Paystack as R and the database as {"R"} — the same payment to one and a
+     new reference to the other. */
+  if (!paystackCredit.isReference(reference)) {
+    return res.status(400).json({ error: 'reference is required' });
+  }
 
   const investorId = req.user.investorId;
   if (!investorId) return res.status(400).json({ error: 'investorId is required' });
@@ -280,21 +301,45 @@ router.post('/paystack/verify', requireAuth, async (req, res) => {
       });
     }
 
-    // Use wallet_credit from metadata (base amount, excluding gateway fee)
-    // Fall back to full transaction amount if metadata missing.
-    // Always credit the authenticated user — never trust investor_id from Paystack metadata.
-    const creditAmount = Number(psData.data.metadata?.wallet_credit) || (psData.data.amount / 100);
+    /* What this payment may credit. Never more than Paystack says was paid:
+       the "wallet_credit" in the metadata is a note the browser wrote, and
+       it used to be believed outright. */
+    const charge = paystackCredit.creditFor(psData.data);
+    if (!charge.ok) {
+      console.warn(`[payments] ${reference}: verified with Paystack but not creditable — ${charge.reason}`);
+      return res.status(400).json({ error: 'Payment not verified by Paystack', details: charge.reason });
+    }
+    if (charge.capped) {
+      console.warn(`[payments] ${charge.reference}: metadata asked for R${charge.asked} on a payment of R${charge.paid} — crediting R${charge.amount}`);
+    }
+    /* Whose payment it is. A payment that names an account is that
+       account's: asking to verify somebody else's reference used to "find it
+       already processed" and then save THEIR card against the caller. */
+    if (charge.owner && charge.owner !== String(investorId)) {
+      console.warn(`[payments] ${charge.reference}: ${investorId} asked to verify a payment made for ${charge.owner} — refused`);
+      return res.status(403).json({ error: 'That payment belongs to a different account.' });
+    }
 
     /* The AML assessment happens INSIDE creditWallet now, before the money
        moves, and a flagged deposit is held rather than credited. The
        fire-and-forget call that used to sit here raised the ticket after
-       the wallet had already been credited. */
-    const result = await creditWallet(investorId, creditAmount, reference, req.user?.email, 'paystack', subAccountId || null, actorFromRequest(req));
+       the wallet had already been credited.
+
+       Recorded under Paystack's own reference, not the caller's spelling of
+       it: one payment, one reference, one credit. */
+    const result = await creditWallet(investorId, charge.amount, charge.reference, req.user?.email, 'paystack', subAccountId || null, actorFromRequest(req));
 
     // Save reusable authorization code for future auto top-ups
     let authSaved = false;
     const auth = psData.data?.authorization;
-    if (auth?.reusable && auth?.authorization_code && psData.data?.customer?.email) {
+    /* Only for a payment that named this account AND is on this account's
+       ledger. A saved card is charged without its owner present; it is
+       stored for nobody but whoever paid with it. */
+    const { rows: [ledgerRow] } = await pool.query(
+      'SELECT investor_id FROM transactions WHERE reference = $1', [charge.reference]);
+    const cardIsTheirs = charge.owner === String(investorId)
+      && !!ledgerRow && String(ledgerRow.investor_id) === String(investorId);
+    if (cardIsTheirs && auth?.reusable && auth?.authorization_code && psData.data?.customer?.email) {
       try {
         await pool.query(
           `INSERT INTO paystack_authorizations
@@ -368,10 +413,22 @@ router.post('/paystack/webhook', async (req, res) => {
 
   if (event !== 'charge.success') return;
 
-  const reference    = data?.reference;
-  const investorId   = data?.metadata?.investor_id;
-  const creditAmt    = Number(data?.metadata?.wallet_credit) || (data?.amount / 100);
-  const subAccountId = data?.metadata?.sub_account_id || null;
+  /* The signature proves Paystack sent this. It does not make the metadata
+     true: that is the browser's note, echoed back. The same rule as the
+     browser's return — the amount paid is the ceiling, and nothing negative,
+     non-numeric or in another currency is a credit. */
+  const charge = paystackCredit.creditFor(data);
+  if (!charge.ok) {
+    console.warn(`[payments/webhook] charge.success not creditable — ${charge.reason}, ref:`, data?.reference);
+    return;
+  }
+  const reference    = charge.reference;
+  const investorId   = charge.owner;
+  const creditAmt    = charge.amount;
+  const subAccountId = charge.subAccountId;
+  if (charge.capped) {
+    console.warn(`[payments/webhook] ${reference}: metadata asked for R${charge.asked} on a payment of R${charge.paid} — crediting R${creditAmt}`);
+  }
 
   if (!investorId) {
     console.warn('[payments/webhook] No investor_id in metadata, ref:', reference);

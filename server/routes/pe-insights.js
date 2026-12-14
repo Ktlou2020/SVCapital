@@ -20,12 +20,15 @@ const multer = require('multer');
 const { v4: uuidv4 } = require('uuid');
 const pool = require('../db/pool');
 const { requireAuth } = require('../middleware/auth');
+/* Granted staff only. Every route here was requireAuth alone, which a client's
+   token satisfies: see middleware/staffOnly.js. */
+const requirePe = require('../middleware/staffOnly').requireApp('pe_monitor');
 const F = require('../services/peFinance');
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 /* ── GET /company/:id/summary ─────────────────────────────────────────────── */
-router.get('/company/:id/summary', requireAuth, async (req, res) => {
+router.get('/company/:id/summary', requireAuth, requirePe, async (req, res) => {
   const id = req.params.id;
   try {
     const [coRes, finRes, feeRes, beeRes, afsRes] = await Promise.all([
@@ -108,7 +111,7 @@ router.get('/company/:id/summary', requireAuth, async (req, res) => {
 });
 
 /* ── GET /company/:id/fee-schedule?years=N ───────────────────────────────── */
-router.get('/company/:id/fee-schedule', requireAuth, async (req, res) => {
+router.get('/company/:id/fee-schedule', requireAuth, requirePe, async (req, res) => {
   const years = Math.max(1, Math.min(30, parseInt(req.query.years, 10) || 5));
   try {
     const { rows } = await pool.query('SELECT * FROM pe_companies WHERE id = $1', [req.params.id]);
@@ -124,7 +127,7 @@ router.get('/company/:id/fee-schedule', requireAuth, async (req, res) => {
    Statements are requested three months after year end. The reminder is only
    useful if it stops once the statements arrive, so a year with financials on
    file, or marked received or waived, never appears here. */
-router.get('/afs-due', requireAuth, async (req, res) => {
+router.get('/afs-due', requireAuth, requirePe, async (req, res) => {
   try {
     const [coRes, finRes, afsRes, countRes] = await Promise.all([
       pool.query(`SELECT id, name, financial_year_end_month, status
@@ -179,7 +182,7 @@ router.get('/afs-due', requireAuth, async (req, res) => {
    duplicate you cannot always tell in advance which of the two rows the
    invoices were filed against. Archiving is therefore the default, and delete
    refuses when it would destroy anything. */
-router.post('/company/:id/archive', requireAuth, async (req, res) => {
+router.post('/company/:id/archive', requireAuth, requirePe, async (req, res) => {
   try {
     const { rowCount } = await pool.query(
       `UPDATE pe_companies
@@ -195,7 +198,7 @@ router.post('/company/:id/archive', requireAuth, async (req, res) => {
   }
 });
 
-router.post('/company/:id/unarchive', requireAuth, async (req, res) => {
+router.post('/company/:id/unarchive', requireAuth, requirePe, async (req, res) => {
   try {
     const { rowCount } = await pool.query(
       `UPDATE pe_companies
@@ -211,7 +214,7 @@ router.post('/company/:id/unarchive', requireAuth, async (req, res) => {
   }
 });
 
-router.delete('/company/:id', requireAuth, async (req, res) => {
+router.delete('/company/:id', requireAuth, requirePe, async (req, res) => {
   const id = req.params.id;
   try {
     const { rows } = await pool.query('SELECT id, name FROM pe_companies WHERE id = $1', [id]);
@@ -359,7 +362,7 @@ function xeroStatus(raw, amountDue, paidDate) {
   return 'invoiced';
 }
 
-router.post('/xero-invoices', requireAuth, upload.single('file'), async (req, res) => {
+router.post('/xero-invoices', requireAuth, requirePe, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
   const companyId = req.body.company_id;
   if (!companyId) return res.status(400).json({ error: 'company_id required' });

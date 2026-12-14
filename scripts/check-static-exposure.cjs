@@ -172,6 +172,12 @@ const guard   = require(path.join(ROOT, 'server/middleware/notTheWebsite'));
       const copied = ((BUILD.match(/cp -r ([^&]+?) dist\//) || [])[1] || '').split(/\s+/).filter(Boolean);
       const leaked = copied.filter(x => guard.NOT_THE_WEBSITE.has(x.replace(/\/$/, '')));
       ok('the Cloudflare build copies none of them either', copied.length > 5 && leaked.length === 0, leaked.join(', ') || `copied: ${copied.length}`);
+      /* dist/ is that build's output and is COMMITTED, so what is in it is
+         what Cloudflare serves whether or not the build line still copies
+         it. The ledgers sat in dist/_data long after anything needed them. */
+      const inDist = fs.existsSync(path.join(ROOT, 'dist'))
+        ? fs.readdirSync(path.join(ROOT, 'dist')).filter(d => guard.NOT_THE_WEBSITE.has(d)) : [];
+      ok('and the committed output of that build holds none of them', inDist.length === 0, inDist.map(d => 'dist/' + d).join(', '));
     }
   } finally {
     open.close(); srv.close();
