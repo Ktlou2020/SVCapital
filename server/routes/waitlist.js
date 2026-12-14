@@ -6,13 +6,26 @@ const emailService = require('../services/email');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { actorFromRequest } = require('../services/ledger');
 const audit = require('../services/audit');
+const rateLimit = require('express-rate-limit');
+
+/* Nobody is signed in, and every call sends an email from SV Capital to
+   whatever address the caller typed. Five an hour from one address is a
+   household signing up; two thousand a quarter of an hour — the site-wide
+   limit — is somebody else's inbox being filled in our name. */
+const joinLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many sign-ups from this connection — please try again in an hour.' },
+});
 
 /* ──────────────────────────────────────────────────────────
    POST /api/waitlist/international
    No auth required — captures international prospect details
    before the platform is available in their country.
 ────────────────────────────────────────────────────────── */
-router.post('/international', async (req, res) => {
+router.post('/international', joinLimiter, async (req, res) => {
   const stripHtml = s => String(s || '').replace(/<[^>]*>/g, '').trim().slice(0, 200);
   const safeName    = stripHtml(req.body.full_name);
   const safeCountry = stripHtml(req.body.country);
@@ -29,18 +42,24 @@ router.post('/international', async (req, res) => {
     return res.status(400).json({ error: 'Country of residence is required.' });
 
   try {
-    await pool.query(
+    /* xmax is 0 on a row this statement inserted and not on one it
+       updated: an address already on the list is confirmed once, not every
+       time somebody submits it again. The answer is the same either way. */
+    const { rows: [saved] } = await pool.query(
       `INSERT INTO international_waitlist (full_name, email, country)
        VALUES ($1, $2, $3)
-       ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name, country = EXCLUDED.country`,
+       ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name, country = EXCLUDED.country
+       RETURNING (xmax = 0) AS is_new`,
       [safeName, req.body.email.trim().toLowerCase(), safeCountry]
     );
     console.log('[waitlist]', JSON.stringify({ email: req.body.email, country: req.body.country }));
-    emailService.sendInternationalWaitlistConfirmation({
-      full_name: safeName,
-      email: req.body.email.trim().toLowerCase(),
-      country: safeCountry,
-    }).catch(() => {});
+    if (saved && saved.is_new) {
+      emailService.sendInternationalWaitlistConfirmation({
+        full_name: safeName,
+        email: req.body.email.trim().toLowerCase(),
+        country: safeCountry,
+      }).catch(() => {});
+    }
     res.json({ success: true });
   } catch (err) {
     console.error('[waitlist] error:', err.message);

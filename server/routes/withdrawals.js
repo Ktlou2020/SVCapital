@@ -38,8 +38,9 @@ router.post('/request', requireAuth, async (req, res) => {
 
     const { amount, bank_account_number, bank_name, notes, sub_account_id,
             payout_currency } = req.body;
-    const numAmount = parseFloat(amount);
-    if (!amount || isNaN(numAmount) || numAmount <= 0) {
+    /* Whole cents, and a number: Infinity is not NaN. */
+    const numAmount = Math.round(parseFloat(amount) * 100) / 100;
+    if (!amount || !Number.isFinite(numAmount) || numAmount <= 0) {
       return res.status(400).json({ error: 'amount must be a positive number.' });
     }
 

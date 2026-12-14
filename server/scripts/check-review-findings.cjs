@@ -26,6 +26,12 @@
  *   client what the sanctions screen said about them; the inverter
  *   diagnostics answered the whole internet.
  *
+ *   TERMS AND AMOUNTS TAKEN FROM THE REQUEST. An investment's rate, term
+ *   and projected return were stored as the client sent them; transfers,
+ *   gifts and withdrawals took fractions of a cent; and two public
+ *   endpoints would send our email, or spend our address-lookup quota, as
+ *   often as anybody asked.
+ *
  * Each section makes the request that used to work and then reads the
  * database, and then makes the request that is supposed to work and sees
  * that it still does.
@@ -58,14 +64,21 @@ process.env.RESEND_API_KEY      = 'check-only-not-a-real-key';
 process.env.PAYSTACK_SECRET_KEY = 'check-only-not-a-real-paystack-key';
 delete process.env.SESSION_BINDING;
 delete process.env.FOXESS_API_KEY;
+delete process.env.GEOAPIFY_API_KEY;
+delete process.env.INVESTMENT_AGREEMENTS_ENABLED;
 
 /* ── Paystack, played by this check ─────────────────────────────────────
    Whatever is in `charges` is what "Paystack" says about a reference. The
    browser's note is in metadata, exactly where the real thing echoes it. */
 const charges = {};
 const asked = [];
+const outbox = [];
 global.fetch = async (url, opts) => {
   const u = String(url);
+  if (/api\.resend\.com/.test(u)) {
+    try { const m = JSON.parse(opts.body); outbox.push({ to: [].concat(m.to)[0], subject: m.subject }); } catch (_) {}
+    return { ok: true, status: 200, json: async () => ({ id: 're_check_' + outbox.length }), text: async () => '' };
+  }
   const m = u.match(/api\.paystack\.co\/transaction\/verify\/(.+)$/);
   if (m) {
     const ref = decodeURIComponent(m[1]);
@@ -130,7 +143,10 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
     /* ── The book ───────────────────────────────────────────────────── */
     hush();
     await db.query(`DELETE FROM paystack_authorizations WHERE investor_id LIKE 'RF-%'`);
-    for (const t of ['transactions', 'testimonials', 'fica_checks', 'support_tickets']) {
+    await db.query(`DELETE FROM international_waitlist WHERE email LIKE '%@rf.example.test'`);
+    await db.query(`DELETE FROM sub_accounts WHERE parent_investor_id LIKE 'RF-%'`);
+    await db.query(`DELETE FROM investment_pools WHERE id LIKE 'RF-POOL-%'`);
+    for (const t of ['transactions', 'testimonials', 'fica_checks', 'support_tickets', 'investments']) {
       await db.query(`DELETE FROM ${t} WHERE investor_id LIKE 'RF-%'`);
     }
     await db.query(`DELETE FROM invest_funnel_events WHERE investor_id LIKE 'RF-%'`);
@@ -198,6 +214,11 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
       '/api/products':        'products',
       '/api/fica':            'fica',
       '/api/auth':            'auth',
+      '/api/tables':          'tables',
+      '/api/gifts':           'gifts',
+      '/api/withdrawals':     'withdrawals',
+      '/api/waitlist':        'waitlist',
+      '/api/address':         'address',
     };
     const app = express();
     /* The raw body, kept the way server/index.js keeps it: the webhook's
@@ -248,6 +269,7 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
     section('a card top-up credits what Paystack took, to whoever paid');
     let before = await wallet(ATK);
     charge('RF-PAY-1', 100, { investor_id: ATK, wallet_credit: 49999 });
+    let r2x;
     let r = await call('POST', '/api/payments/paystack/verify', T.atk, { reference: 'RF-PAY-1' });
     let rows = await ledger('RF-PAY-1');
     ok('R1 paid with a note saying R49 999: the wallet rises by R1',
@@ -564,6 +586,116 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
     r = await call('GET', '/api/fica/status/' + ATK, T.admin);
     ok('  compliance still see all of it', r.status === 200 && /sanctions match/i.test(r.body.investor.fica_manual_reason || '') && r.body.checks[0].sanctions_check_status === 'match',
        JSON.stringify(r.body).slice(0, 300));
+
+    /* ═══ 7. Terms and amounts are the server's ═══════════════════ */
+    section('an investment\'s terms are the pool\'s, whatever the request says');
+    await db.query(`
+      INSERT INTO investment_pools (id, name, product_type, status, annual_rate, term_months,
+                                    start_date, end_date, maturity_date, min_investment)
+      VALUES ('RF-POOL-A', 'Review Pool A', 'short_term', 'open', 0.09, 12, CURRENT_DATE - 5, CURRENT_DATE + 20, CURRENT_DATE + 380, 100),
+             ('RF-POOL-B', 'Review Pool B', 'solar',      'open', 0.12,  6, CURRENT_DATE - 5, CURRENT_DATE + 20, NULL,               100)`);
+    await db.query(`UPDATE investors SET wallet_balance = 5000 WHERE id = ANY($1)`, [[ATK, VIC]]);
+    const invRow = id => one(`SELECT pool_name, product_type, annual_rate::float AS rate, term_months, expected_return::float AS expected,
+                                     amount::float AS amount, TO_CHAR(end_date, 'YYYY-MM-DD') AS end_ymd, TO_CHAR(start_date, 'YYYY-MM-DD') AS start_ymd, status
+                                FROM investments WHERE id = $1`, [id]);
+    const poolDates = await one(`SELECT TO_CHAR(maturity_date, 'YYYY-MM-DD') AS a_matures,
+                                        TO_CHAR((CURRENT_DATE + INTERVAL '6 months')::date, 'YYYY-MM-DD') AS b_matures,
+                                        TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS today FROM investment_pools WHERE id = 'RF-POOL-A'`);
+    before = await wallet(VIC);
+    r = await call('POST', '/api/tables/investments', T.vic, {
+      id: 'RF-INV-1', investor_id: VIC, pool_id: 'RF-POOL-A', amount: 1000,
+      annual_rate: 0.9, expected_return: 99999, term_months: 1, end_date: '2020-01-01',
+      pool_name: 'A Better Pool', product_type: 'whatever', status: 'active', is_reinvestment: false });
+    let iv = await invRow('RF-INV-1');
+    ok('a client\'s investment is placed', r.status === 201 && !!iv && iv.amount === 1000 && (await wallet(VIC)) === before - 1010,
+       `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 160)} wallet ${before} → ${await wallet(VIC)}`);
+    ok('  at the pool\'s rate, not the 90% the request asked for', !!iv && iv.rate === 0.09, JSON.stringify(iv));
+    ok('  for the pool\'s term', !!iv && iv.term_months === 12, JSON.stringify(iv));
+    ok('  with the return that rate and term project — R90 on R1 000, not R99 999', !!iv && iv.expected === 90, JSON.stringify(iv));
+    ok('  maturing when the pool matures, not in 2020', !!iv && iv.end_ymd === poolDates.a_matures && iv.start_ymd === poolDates.today, `${JSON.stringify(iv)} vs ${JSON.stringify(poolDates)}`);
+    ok('  under the pool\'s own name and product', !!iv && iv.pool_name === 'Review Pool A' && iv.product_type === 'short_term', JSON.stringify(iv));
+    r = await call('POST', '/api/tables/investments', T.vic, {
+      id: 'RF-INV-2', investor_id: VIC, pool_id: 'RF-POOL-B', amount: 500, annual_rate: 0.12, expected_return: 30, term_months: 6,
+      pool_name: 'Review Pool B', product_type: 'solar', status: 'active', is_reinvestment: false });
+    iv = await invRow('RF-INV-2');
+    ok('what the portal really sends is stored as it always was', r.status === 201 && !!iv && iv.rate === 0.12 && iv.term_months === 6 && iv.expected === 30 && iv.pool_name === 'Review Pool B',
+       `HTTP ${r.status} ${JSON.stringify(iv)}`);
+    ok('  and a pool with no maturity date of its own matures a term from today', !!iv && iv.end_ymd === poolDates.b_matures, `${iv && iv.end_ymd} vs ${poolDates.b_matures}`);
+    before = await wallet(VIC);
+    r = await call('POST', '/api/tables/investments', T.vic, {
+      id: 'RF-INV-3', investor_id: VIC, amount: 1000, annual_rate: 5, expected_return: 5000, term_months: 1, end_date: poolDates.today, status: 'active' });
+    ok('a client cannot place an investment in no pool at all', r.status === 400 && !(await invRow('RF-INV-3')) && (await wallet(VIC)) === before, `HTTP ${r.status} ${JSON.stringify(r.body)}`);
+    r = await call('POST', '/api/tables/investments', emp('EMP-RF-LEAD', 'admin', 'lead', ['employee', 'admin']), {
+      id: 'RF-INV-4', investor_id: VIC, pool_id: 'RF-POOL-A', amount: 200, annual_rate: 0.2, expected_return: 10, term_months: 3,
+      pool_name: 'Review Pool A', product_type: 'short_term', status: 'active', start_date: poolDates.today });
+    iv = await invRow('RF-INV-4');
+    ok('staff placing a correction still set its terms', r.status === 201 && !!iv && iv.rate === 0.2 && iv.term_months === 3 && iv.expected === 10, `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 160)} ${JSON.stringify(iv)}`);
+
+    section('money moves in whole cents');
+    await db.query(`INSERT INTO sub_accounts (id, parent_investor_id, account_type, name, status, wallet_balance)
+                    VALUES ('RF-SA-1', $1, 'savings', 'Check savings', 'active', 0)`, [VIC]);
+    const saBal = async () => Number((await one(`SELECT wallet_balance FROM sub_accounts WHERE id = 'RF-SA-1'`)).wallet_balance);
+    await db.query(`UPDATE investors SET wallet_balance = 1000 WHERE id = $1`, [VIC]);
+    r = await call('POST', '/api/payments/wallet-transfer', T.vic, { sub_account_id: 'RF-SA-1', amount: '10.004' });
+    const t1 = [await wallet(VIC), await saBal()];
+    r2x = await call('POST', '/api/payments/wallet-transfer', T.vic, { sub_account_id: 'RF-SA-1', amount: 25.996 });
+    const t2 = [await wallet(VIC), await saBal()];
+    ok('a transfer of R10,004 moves R10,00 — out of one balance and into the other', r.status === 200 && t1[0] === 990 && t1[1] === 10, `HTTP ${r.status} ${JSON.stringify(t1)}`);
+    ok('  and R25,996 moves R26,00', r2x.status === 200 && t2[0] === 964 && t2[1] === 36, `HTTP ${r2x.status} ${JSON.stringify(t2)}`);
+    const tx = (await db.query(`SELECT amount::text AS a FROM transactions WHERE investor_id = $1 AND reference LIKE 'WT-%'`, [VIC])).rows.map(x => x.a);
+    ok('  the ledger rows say the same', tx.length >= 2 && tx.every(a => /^\d+(\.\d{1,2})?0*$/.test(a)), JSON.stringify(tx));
+    const odd = [];
+    for (const a of ['Infinity', '1e999', 'NaN', 'abc', -50, 0, null]) {
+      const x = await call('POST', '/api/payments/wallet-transfer', T.vic, { sub_account_id: 'RF-SA-1', amount: a });
+      if (x.status !== 400) odd.push(`${a} → ${x.status}`);
+    }
+    ok('an amount that is not a finite, positive number moves nothing', odd.length === 0 && (await wallet(VIC)) === 964 && (await saBal()) === 36, odd.join(', '));
+
+    r = await call('POST', '/api/gifts/send', T.vic, { recipientEmail: 'rf-atk@rf.example.test', amount: '50.004', message: 'For you' });
+    ok('a gift of R50,004 takes R50,00 from the sender', r.status < 300 && (await wallet(VIC)) === 914, `HTTP ${r.status} ${JSON.stringify(r.body).slice(0, 160)} wallet ${await wallet(VIC)}`);
+    const giftOdd = [];
+    for (const a of ['Infinity', '1e999', 'NaN', -100]) {
+      const x = await call('POST', '/api/gifts/send', T.vic, { recipientEmail: 'rf-atk@rf.example.test', amount: a });
+      if (x.status !== 400) giftOdd.push(`${a} → ${x.status}`);
+    }
+    ok('  and a gift of infinity is refused as not a number, rather than as too much', giftOdd.length === 0 && (await wallet(VIC)) === 914, giftOdd.join(', '));
+
+    const wdOdd = [];
+    for (const a of ['Infinity', '1e999', 'NaN', -100, '0.004']) {
+      const x = await call('POST', '/api/withdrawals/request', T.vic, { amount: a, bank_name: 'Test Bank', bank_account_number: '1234567890' });
+      if (x.status !== 400 || !/positive number/.test(x.body.error || '')) wdOdd.push(`${a} → ${x.status} ${x.body.error}`);
+    }
+    ok('a withdrawal of infinity, or of less than half a cent, is not a withdrawal', wdOdd.length === 0 && (await wallet(VIC)) === 914, wdOdd.join(' | '));
+    const wdSrc = fs.readFileSync(path.join(ROOT, 'server/routes/withdrawals.js'), 'utf8');
+    ok('  and the amount it goes on to use is rounded to the cent first',
+       /const numAmount = Math\.round\(parseFloat\(amount\) \* 100\) \/ 100;\s*if \(!amount \|\| !Number\.isFinite\(numAmount\) \|\| numAmount <= 0\)/.test(wdSrc)
+       && (wdSrc.match(/parseFloat\(amount\)/g) || []).length === 1, 'server/routes/withdrawals.js');
+
+    section('two public doors that cost somebody something each time they open');
+    const join = email => call('POST', '/api/waitlist/international', null, { full_name: 'Pat Example', email, country: 'Kenya' });
+    let sent = outbox.length;
+    r = await join('pat@rf.example.test');
+    await settle(300);
+    ok('joining the international waitlist confirms by email', r.status === 200 && outbox.length === sent + 1 && outbox[outbox.length - 1].to === 'pat@rf.example.test',
+       `HTTP ${r.status}, ${outbox.length - sent} sent`);
+    sent = outbox.length;
+    r = await join('pat@rf.example.test'); const again = await join('PAT@rf.example.test');
+    await settle(300);
+    ok('the same address again gets the same answer and no second email', r.status === 200 && again.status === 200 && outbox.length === sent
+       && (await db.query(`SELECT 1 FROM international_waitlist WHERE email = 'pat@rf.example.test'`)).rowCount === 1, `${r.status}/${again.status}, ${outbox.length - sent} sent`);
+    const j4 = await join('sam@rf.example.test'), j5 = await join('lee@rf.example.test');
+    sent = outbox.length;
+    const j6 = await join('kim@rf.example.test'), j7 = await join('ann@rf.example.test');
+    await settle(300);
+    ok('five an hour from one connection, and then no more', j4.status === 200 && j5.status === 200 && j6.status === 429 && j7.status === 429, [j4, j5, j6, j7].map(x => x.status).join('/'));
+    ok('  the sixth sends nothing and saves nothing', outbox.length === sent
+       && (await db.query(`SELECT 1 FROM international_waitlist WHERE email IN ('kim@rf.example.test', 'ann@rf.example.test')`)).rowCount === 0, `${outbox.length - sent} sent`);
+
+    const look = () => call('GET', '/api/address/autocomplete?q=12+Main+Road', null);
+    const seen = {};
+    for (let i = 0; i < 240; i++) { const x = await look(); seen[x.status] = (seen[x.status] || 0) + 1; }
+    const over = await look();
+    ok('the address lookup answers 240 times in a quarter of an hour, not 2 000', !seen[429] && over.status === 429, `${JSON.stringify(seen)} then ${over.status}`);
 
     loud();
   } catch (err) {

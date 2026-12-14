@@ -207,7 +207,9 @@ ok('the mobile portal\'s per-product list', /_poolPastClose\(p\)\) return false;
 /* ── The server, which is the one that matters ─────────────────────── */
 console.log('\nthe server refuses what the browser would no longer offer');
 ok('the pool is read for status and close date on an investment POST',
-   /past_close[\s\S]{0,200}FROM investment_pools WHERE id = \$1/.test(TABLES),
+   /* The same query now also reads the pool's terms, which is why the window
+      is wider: a client's investment takes its rate and term from here. */
+   /past_close[\s\S]{0,700}FROM investment_pools WHERE id = \$1/.test(TABLES),
    'the browser is not a security boundary');
 
 /* One regex covering condition AND body, deliberately. Asserting the 400

@@ -575,11 +575,11 @@ router.post('/auto-topup', requireAuth, async (req, res) => {
     if (!investorId) return res.status(400).json({ error: 'investorId required' });
 
     const { enabled, amount, day } = req.body;
-    const amountNum = parseFloat(amount);
+    const amountNum = paystackCredit.round2(parseFloat(amount));
     const dayNum    = parseInt(day, 10);
 
     if (enabled) {
-      if (!amountNum || amountNum < 50) return res.status(400).json({ error: 'Minimum auto top-up amount is R50' });
+      if (!Number.isFinite(amountNum) || amountNum < 50) return res.status(400).json({ error: 'Minimum auto top-up amount is R50' });
       if (!dayNum || dayNum < 1 || dayNum > 31) return res.status(400).json({ error: 'Day must be between 1 and 31' });
 
       // Require saved card to enable
@@ -639,9 +639,11 @@ router.post('/wallet-transfer', requireAuth, async (req, res) => {
     if (!investorId) return res.status(400).json({ error: 'investorId required' });
 
     const { sub_account_id, amount } = req.body;
-    const amountNum = parseFloat(amount);
+    /* Whole cents. R10,004 moved between two balances is not R10,00 on
+       both sides once each has been rounded on its own. */
+    const amountNum = paystackCredit.round2(parseFloat(amount));
     if (!sub_account_id) return res.status(400).json({ error: 'sub_account_id required' });
-    if (!amountNum || amountNum < 10) return res.status(400).json({ error: 'Minimum transfer is R10' });
+    if (!Number.isFinite(amountNum) || amountNum < 10) return res.status(400).json({ error: 'Minimum transfer is R10' });
 
     // Verify sub-account belongs to this investor and is active
     const { rows: saRows } = await pool.query(

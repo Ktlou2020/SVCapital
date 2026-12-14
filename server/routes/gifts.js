@@ -20,8 +20,9 @@ router.post('/send', requireAuth, async (req, res) => {
   if (!recipientEmail || !amount) {
     return res.status(400).json({ error: 'recipientEmail and amount are required' });
   }
-  const amt = parseFloat(amount);
-  if (isNaN(amt) || amt < MIN_GIFT) {
+  /* Whole cents, and a number: Infinity is not NaN. */
+  const amt = Math.round(parseFloat(amount) * 100) / 100;
+  if (!Number.isFinite(amt) || amt < MIN_GIFT) {
     return res.status(400).json({ error: `Minimum gift amount is R${MIN_GIFT}` });
   }
 

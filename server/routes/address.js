@@ -2,10 +2,23 @@
 
 const router = require('express').Router();
 const https  = require('https');
+const rateLimit = require('express-rate-limit');
+
+/* Public, and every call is one against a paid quota that is counted by
+   the day. The site-wide limit of 2 000 requests a quarter of an hour would
+   let one address spend it many times over; somebody typing their address
+   makes a few dozen. */
+const lookupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 240,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many address lookups — please type the address in by hand.' },
+});
 
 /* Public endpoint — geocoding only, no sensitive data */
-router.get('/autocomplete', (req, res) => {
-  const q = (req.query.q || '').trim();
+router.get('/autocomplete', lookupLimiter, (req, res) => {
+  const q = String(req.query.q || '').trim().slice(0, 200);
   if (!q || q.length < 3) return res.json({ results: [] });
 
   const apiKey = process.env.GEOAPIFY_API_KEY;

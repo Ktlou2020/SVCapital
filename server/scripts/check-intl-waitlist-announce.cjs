@@ -65,7 +65,8 @@ console.log('\nand there is a way to tell them, which there was not');
      /requireAuth, requireRole\('admin', 'director'\)/.test(ROUTE),
      'server/routes/waitlist.js');
   ok('and the public sign-up endpoint still needs no auth',
-     /router\.post\('\/international', async/.test(ROUTE),
+     /* A rate limit, and nothing that asks who is calling. */
+     /router\.post\('\/international', joinLimiter, async/.test(ROUTE),
      'that one is reached by somebody who has no account by definition');
 }
 

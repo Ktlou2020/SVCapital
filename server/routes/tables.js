@@ -1408,10 +1408,21 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
         required    = Math.round((rawAmount + platformFee) * 100) / 100;
       }
 
+      /* A client invests in a pool. An investment with no pool has no
+         minimum, no closing date and no terms but the ones the request
+         carries; nothing the portal or the app does sends one. */
+      if (req.user.role === 'investor' && !body.pool_id) {
+        return res.status(400).json({ error: 'Unknown pool.' });
+      }
+
       if (body.pool_id) {
         const { rows: pr } = await pool.query(
           `SELECT min_investment, status, end_date,
-                  (end_date IS NOT NULL AND end_date < CURRENT_DATE) AS past_close
+                  (end_date IS NOT NULL AND end_date < CURRENT_DATE) AS past_close,
+                  name, product_type, annual_rate, term_months,
+                  TO_CHAR(maturity_date, 'YYYY-MM-DD') AS maturity_ymd,
+                  TO_CHAR((CURRENT_DATE + make_interval(months => COALESCE(term_months, 0)))::date,
+                          'YYYY-MM-DD') AS term_end_ymd
              FROM investment_pools WHERE id = $1`, [body.pool_id]);
         /* Tested against what reaches the POOL, not against what leaves the
            wallet. The minimum is a rule about the pool, and comparing it to
@@ -1446,6 +1457,33 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
             return res.status(400).json({
               error: 'This pool is no longer open to new investments. Please choose a currently open pool.' });
           }
+        }
+
+        /* THE TERMS ARE THE POOL'S.
+
+           The rate, the term, the maturity date, the projected return, the
+           product and the pool's name all arrived in the request and were
+           stored as sent: the portal copies them off the pool, and anything
+           else could send what it liked. A client could hold an investment
+           in a 9% pool recorded at 90%, maturing tomorrow.
+
+           What a matured investment PAYS is the return posted on the pool,
+           so this was a wrong statement rather than a wrong payout — until
+           the day something pays from the row again, as the monthly
+           interest job did. So for a client the request's terms are not
+           read at all. Staff still set them: a correction is theirs to
+           make. */
+        if (req.user.role === 'investor') {
+          const p    = pr[0];
+          const rate = parseFloat(p.annual_rate) || 0;
+          const term = parseInt(p.term_months, 10) || null;
+          body.pool_name       = p.name;
+          body.product_type    = p.product_type;
+          body.annual_rate     = rate;
+          body.term_months     = term;
+          /* Whole rand, as the portal has always computed and shown it. */
+          body.expected_return = term ? Math.round(poolAmount * rate * (term / 12)) : 0;
+          body.end_date        = p.maturity_ymd || (term ? p.term_end_ymd : null);
         }
       }
 
