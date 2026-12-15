@@ -428,12 +428,20 @@ console.log('\nand it is called a group, without losing the word people search f
   ok('and so does the invitation that is turned away',
      /already a member of this group/.test(INVITES));
 
-  /* The public page is the search-term asset and is deliberately NOT
-     renamed. check-stokvel-public.cjs owns its content; this only holds the
-     decision in place, so a later sweep of the word does not take it. */
-  ok('the marketing page keeps the word people search for',
-     /stokvel/i.test(read('groups.html')),
-     'renaming this page is giving up the one term this market types');
+  /* The public page is the search-term asset. It was deliberately not
+     renamed with the screens; in December 2026 it was — the page is
+     "Group savings accounts" now, for families and friends as much as for
+     stokvels. What is held here is the half of the old decision that still
+     stands: the word this market types is still ON the page, in the
+     description a search engine shows and in the line under the logo, so a
+     later sweep of the word does not take it. check-stokvel-public.cjs
+     owns the rest of its content. */
+  {
+    const pg = read('groups.html');
+    ok('the marketing page keeps the word people search for',
+       /name="description" content="[^"]*\bstokvels\b/i.test(pg) && /class="sv-eyebrow">[^<]*\bstokvels\b/i.test(pg),
+       'taking the word off this page altogether is giving up the one term this market types');
+  }
 }
 
 /* ── Measured ───────────────────────────────────────────────────── */

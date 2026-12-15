@@ -57,7 +57,11 @@ const CSS   = read('css/stokvels.css');
 
 console.log('\nthere is a page, and it is wired up');
 {
-  ok('the page exists and names the product', /Stokvels/.test(PAGE));
+  /* The product is a GROUP ACCOUNT. It was called a stokvel account here
+     until December 2026; a stokvel is one kind of group that uses it, and a
+     page that says only "stokvels" tells a family or a group of friends it
+     is not for them. The word stays where it names that kind of group. */
+  ok('the page exists and names the product', /<title>Group savings accounts/.test(PAGE) && /Open a group account/.test(PAGE));
   ok('it has its own stylesheet', /css\/stokvels\.css/.test(PAGE) && CSS.length > 500);
   ok('it is reachable from the home page', /groups\.html/.test(read('index.html')),
      'a page nothing links to is a page nobody reads');
@@ -177,6 +181,42 @@ function ook_exit(s26) {
    for them. It is at /groups, and the old address — in forwarded messages,
    in search results, in print — is answered for good. */
 (async () => {
+  console.log('\nit is worded for every kind of group, and still names stokvels among them');
+  {
+    const SEEN = visible(read('groups.html'));                         // comments are not copy
+    const body = SEEN.slice(SEEN.indexOf('<body'));
+    const text = body.replace(/<script[\s\S]*?<\/script>/g, ' ').replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;/g, ' ').replace(/\s+/g, ' ');
+    const head = SEEN.slice(0, SEEN.indexOf('<body'));
+    ok('the title, the social cards and the structured data call it "Group savings accounts"',
+       /<title>Group savings accounts &mdash; SV Capital<\/title>/.test(head)
+       && /og:title" content="Group savings accounts/.test(head) && /twitter:title" content="Group savings accounts/.test(head)
+       && (head.match(/"name": "Group savings accounts"/g) || []).length === 2, 'the head of groups.html');
+    ok('nothing in the head still calls the page "Stokvels"', !/content="Stokvels|<title>Stokvels|"name": "Stokvels/.test(head));
+    const old = ['stokvel account', 'your stokvel', 'Getting your stokvel on', 'lend to stokvels', 'most stokvels', 'a stokvel puts up', 'a stokvel actually', 'Stokvel accounts are governed']
+      .filter(ph => text.toLowerCase().includes(ph.toLowerCase()));
+    ok('the product is not called a stokvel account anywhere a reader sees', old.length === 0, old.join(' | '));
+    for (const want of ['A group account on SV Capital', 'Open a group account', 'Getting your group started', 'We do not lend to groups',
+                        'on your group s behalf', 'before you move your group s money', 'Group accounts are governed by our']) {
+      ok(`it says "${want.replace(/ s /g, '’s ')}"`, text.includes(want), text.slice(0, 0));
+    }
+    ok('it tells a new group where the account is opened, in the portal\'s own words',
+       /go to My Accounts, choose Add Account and pick Investment (&amp;|&) Savings Group/.test(body.replace(/<[^>]+>/g, '').replace(/\s+/g, ' '))
+       && /<i class="fa-solid fa-layer-group"><\/i> My Accounts/.test(read('portal/index.html'))
+       && /<i class="fa-solid fa-plus"><\/i> Add Account/.test(read('portal/index.html'))
+       && /<strong>Investment &amp; Savings Group<\/strong>/.test(read('portal/index.html')),
+       'the three labels on this page have to be the three in portal/index.html');
+    /* The word people search for, kept where it is true. */
+    ok('stokvels are named among the groups it is for, where a reader and a search engine both see it',
+       /Group accounts &middot; families, friends, stokvels &amp; clubs/.test(body)
+       && /name="description" content="A group account for families, friends, stokvels and clubs\./.test(head));
+    ok('and the clause of the Terms that governs it is called by its own name',
+       /clause 26 \(&ldquo;Stokvel \(Group\) Accounts&rdquo;\)/.test(body) && /<h2 id="s26">26\. Stokvel \(Group\) Accounts<\/h2>/.test(read('terms.html')));
+    const d = (head.match(/name="description" content="([^"]*)"/) || [])[1] || '';
+    ok('the description is the same in all three places, and within 155 characters',
+       d.length > 60 && d.length <= 155 && head.split(d).length - 1 === 3, `${d.length} characters, ${head.split(d).length - 1} places`);
+    ok('the home page links to it by the new name', /<a href="groups\.html"><i class="fa-solid fa-people-group"><\/i> Group accounts &amp; stokvels<\/a>/.test(read('index.html')));
+  }
+
   console.log('\nit lives at /groups, and the old address still gets there');
   const RAW   = read('groups.html');
   const INDEX = read('server/index.js');

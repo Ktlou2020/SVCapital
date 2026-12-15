@@ -6714,6 +6714,42 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("81. Announce that the public page now says Group accounts", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','staff','fa-people-group', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['groups-page-wording-2026-12',
+         'The public page now says "Group accounts", not "Stokvels"',
+         'WHAT CHANGED. The page at platform.svcapital.co.za/groups was titled "Stokvels" and '
+         + 'called the product a stokvel account throughout. It is now "Group savings accounts", '
+         + 'and the product is a group account — the name it has had in the portal and the app '
+         + 'since November.\u000A\u000A'
+         + 'WHY. The account is for any group that saves together: a family, friends saving for a '
+         + 'trip, an investment club, a stokvel. A page that said only "stokvels" told the others '
+         + 'it was not for them.\u000A\u000A'
+         + 'STOKVELS ARE STILL NAMED. The line under the logo reads "Group accounts · families, '
+         + 'friends, stokvels & clubs", and the description a search engine shows says the same, '
+         + 'so somebody searching for a stokvel account still finds the page.\u000A\u000A'
+         + 'WHAT TO SAY TO A CLIENT. "Group account". To open one: My Accounts → Add Account → '
+         + 'Investment & Savings Group — the page now gives those three names, as they appear on '
+         + 'screen.\u000A\u000A'
+         + 'THE RULES HAVE NOT CHANGED, and nor has the clause of the Terms that governs them: it '
+         + 'is still clause 26, "Stokvel (Group) Accounts". What the page says about the mandate, '
+         + 'notice, fees and risk is word for word what it said before.',
+         'platform.svcapital.co.za/groups. From the home page: the footer, under Get in Touch → '
+         + '"Group accounts & stokvels" (it read "Stokvels & savings groups").']);
+      if (rowCount) console.log('✅ Announced the Group accounts wording.');
+
+      /* Yesterday's notice about the address named the home-page link by
+         what it then said. Brought up to date where nobody has reworded it. */
+      await pool.query(`
+        UPDATE feature_announcements
+           SET where_to_find = replace(where_to_find, '"Stokvels & savings groups"', '"Group accounts & stokvels"')
+         WHERE id = 'groups-page-address-2026-12'`);
+    });
+
     await step("80. Announce that the group accounts page has moved to /groups", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
@@ -6734,7 +6770,7 @@ async function autoSetup() {
          + 'Only the address has changed. The page itself, and everything in the portal and the '
          + 'app, is as it was.',
          'platform.svcapital.co.za/groups — and from the home page: the footer, under Get in '
-         + 'Touch → "Stokvels & savings groups".']);
+         + 'Touch → "Group accounts & stokvels".']);
       if (rowCount) console.log('✅ Announced the /groups address.');
     });
 
