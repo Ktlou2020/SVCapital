@@ -432,7 +432,7 @@ console.log('\nand it is called a group, without losing the word people search f
      renamed. check-stokvel-public.cjs owns its content; this only holds the
      decision in place, so a later sweep of the word does not take it. */
   ok('the marketing page keeps the word people search for',
-     /stokvel/i.test(read('stokvels.html')),
+     /stokvel/i.test(read('groups.html')),
      'renaming this page is giving up the one term this market types');
 }
 

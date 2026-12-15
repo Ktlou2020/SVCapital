@@ -48,7 +48,7 @@ const CONSOLES = ['fund/index.html', 'fund/cattle.html',
                   'fund/solar.html', 'fund/shortterm.html'];
 /* Pages a prospective client should be able to find. */
 const PUBLIC = ['index.html', 'private-clients.html', 'institutional.html',
-                'stokvels.html', 'fund/gridfarmer.html', 'get-app.html',
+                'groups.html', 'fund/gridfarmer.html', 'get-app.html',
                 'terms.html', 'popia.html', 'paia.html', 'complaints.html',
                 'fraud-alerts.html'];
 
@@ -214,7 +214,7 @@ console.log('\nand a description short enough to be read');
 console.log('\nand structured data that describes what is really there');
 {
   for (const p of ['index.html', 'institutional.html', 'private-clients.html',
-                   'stokvels.html', 'fund/gridfarmer.html']) {
+                   'groups.html', 'fund/gridfarmer.html']) {
     const h = read(p);
     const raw = (h.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/i) || [])[1];
     ok(`${p} carries structured data`, !!raw);

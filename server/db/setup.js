@@ -6714,6 +6714,30 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("80. Announce that the group accounts page has moved to /groups", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','staff','fa-people-group', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['groups-page-address-2026-12',
+         'The public page about group accounts is now at /groups',
+         'WHAT CHANGED. The page that explains group accounts was at '
+         + 'platform.svcapital.co.za/stokvels. It is now at platform.svcapital.co.za/groups.\u000A\u000A'
+         + 'WHY. A stokvel is one kind of group that uses these accounts. A family saving for a '
+         + 'wedding, friends saving for a trip and an investment club are others, and an address '
+         + 'that says "stokvels" tells them it is not for them.\u000A\u000A'
+         + 'THE OLD ADDRESS STILL WORKS. Anybody who opens /stokvels — from an old message, a '
+         + 'search result or something printed — is taken to /groups automatically, with any '
+         + 'tracking or referral code on the link kept. Nothing already sent out is broken.\u000A\u000A'
+         + 'USE THE NEW ONE from now on, in posts, emails and anything printed.\u000A\u000A'
+         + 'Only the address has changed. The page itself, and everything in the portal and the '
+         + 'app, is as it was.',
+         'platform.svcapital.co.za/groups — and from the home page: the footer, under Get in '
+         + 'Touch → "Stokvels & savings groups".']);
+      if (rowCount) console.log('✅ Announced the /groups address.');
+    });
+
     await step("79. Announce email confirmation for new accounts", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

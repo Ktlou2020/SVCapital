@@ -405,6 +405,20 @@ app.get('/.well-known/assetlinks.json', (_req, res) =>
   app.get(`/${page}.html`, handler);
 });
 
+/* ─── /stokvels → /groups ────────────────────────────────────────────
+   The page about group accounts was at /stokvels. A stokvel is one kind of
+   group that uses it; a family saving for a wedding and eight friends
+   saving for a trip are others, and an address that says "stokvels" tells
+   them it is not for them. The page is groups.html now.
+
+   The old address is in messages people have forwarded, in search results
+   and in anything printed, so it is answered for good — a permanent
+   redirect, with whatever followed the ? kept. */
+app.get(['/stokvels', '/stokvels.html'], (req, res) => {
+  const q = req.originalUrl.indexOf('?');
+  res.redirect(301, '/groups' + (q >= 0 ? req.originalUrl.slice(q) : ''));
+});
+
 /* ─── Password reset page — must be before the .html redirect middleware ─── */
 // The email link contains /reset-password.html?token=... which the redirect
 // middleware would strip to /reset-password, then fall back to index.html.

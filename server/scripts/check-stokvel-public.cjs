@@ -51,7 +51,7 @@ const visible = html => html.replace(/<!--[\s\S]*?-->/g, '');
    right there. Four assertions failed that way on the first run. */
 const flat = html => visible(html).replace(/\s+/g, ' ');
 
-const PAGE  = flat(read('stokvels.html'));
+const PAGE  = flat(read('groups.html'));
 const TERMS = flat(read('terms.html'));
 const CSS   = read('css/stokvels.css');
 
@@ -59,10 +59,10 @@ console.log('\nthere is a page, and it is wired up');
 {
   ok('the page exists and names the product', /Stokvels/.test(PAGE));
   ok('it has its own stylesheet', /css\/stokvels\.css/.test(PAGE) && CSS.length > 500);
-  ok('it is reachable from the home page', /stokvels\.html/.test(read('index.html')),
+  ok('it is reachable from the home page', /groups\.html/.test(read('index.html')),
      'a page nothing links to is a page nobody reads');
   ok('and it carries the canonical and social tags the other audience pages do',
-     /rel="canonical"[^>]*stokvels\.html/.test(PAGE) && /og:title/.test(PAGE));
+     /rel="canonical"[^>]*groups\.html/.test(PAGE) && /og:title/.test(PAGE));
   ok('the single canonical purple is the only purple on it',
      !/#(?!eda5ff)[0-9a-f]*(?:[89ab][0-9a-f]ff|a5ff)\b/i.test(CSS) || /--sv-accent:\s*#eda5ff/.test(CSS),
      'the platform has one purple and it is #eda5ff');
@@ -171,5 +171,56 @@ function ook_exit(s26) {
      /will not realise an investment before its maturity/.test(s26));
 }
 
-console.log(`\n${pass} passed, ${fail} failed`);
-process.exit(fail ? 1 : 0);
+/* ── The address ────────────────────────────────────────────────────
+   The page was at /stokvels. A stokvel is one kind of group that uses it; a
+   family or a group of friends are others, and the address said it was not
+   for them. It is at /groups, and the old address — in forwarded messages,
+   in search results, in print — is answered for good. */
+(async () => {
+  console.log('\nit lives at /groups, and the old address still gets there');
+  const RAW   = read('groups.html');
+  const INDEX = read('server/index.js');
+  const here  = 'https://platform.svcapital.co.za/groups.html';
+  ok('the page is groups.html, and there is no stokvels.html beside it',
+     fs.existsSync(path.join(ROOT, 'groups.html')) && !fs.existsSync(path.join(ROOT, 'stokvels.html')));
+  ok('everything on the page that states its own address states the new one',
+     !/svcapital\.co\.za\/stokvels/.test(RAW) && (RAW.match(new RegExp(here.replace(/[.]/g, '\\.'), 'g')) || []).length >= 6,
+     'canonical, og:url and the structured data all name it');
+  const strays = ['index.html', 'group-constitution-template.html', 'group-investment-policy-template.html', 'group-notice-fund.html',
+                  'sitemap.xml', 'Dockerfile', 'package.json']
+    .filter(f => /stokvels\.html/.test(read(f).replace(/\/stokvels\.html\s+\/groups\s+301/, '')));
+  ok('nothing links to, lists or ships the old file', strays.length === 0, strays.join(', '));
+  ok('the sitemap lists the new address', read('sitemap.xml').includes(`<loc>${here}</loc>`));
+  ok('the image and the Cloudflare build both carry the page under its new name',
+     /COPY groups\.html\s+\.\//.test(read('Dockerfile')) && / groups\.html /.test(JSON.parse(read('package.json')).scripts['pages:build']));
+  ok('and the Cloudflare build redirects the old address too',
+     /\/stokvels  \/groups  301\\n\/stokvels\.html  \/groups  301/.test(JSON.parse(read('package.json')).scripts['pages:build']));
+
+  /* The server's own redirect, run: lifted out of server/index.js and
+     mounted, rather than described. */
+  const route = (INDEX.match(/app\.get\(\['\/stokvels', '\/stokvels\.html'\], \(req, res\) => \{[\s\S]*?\n\}\);/) || [''])[0];
+  ok('the server answers the old address', route.length > 80, 'no /stokvels route in server/index.js');
+  ok('  before the middleware that would otherwise look for a file called stokvels.html',
+     route.length > 0 && INDEX.indexOf(route) < INDEX.indexOf("if (!req.path.endsWith('.html')) return next();"));
+  if (route) {
+    const express = require(path.join(ROOT, 'server', 'node_modules', 'express'));
+    const http = require('http');
+    const app = express();
+    new Function('app', route)(app);
+    app.use((_q, res) => res.status(404).send('not found'));
+    const srv = await new Promise(r => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+    const get = p => new Promise(res => http.get({ host: '127.0.0.1', port: srv.address().port, path: p },
+      x => { x.resume(); x.on('end', () => res({ status: x.statusCode, to: x.headers.location })); }));
+    const a = await get('/stokvels'), b = await get('/stokvels.html');
+    ok('  /stokvels goes to /groups, permanently', a.status === 301 && a.to === '/groups', `${a.status} → ${a.to}`);
+    ok('  and so does /stokvels.html', b.status === 301 && b.to === '/groups', `${b.status} → ${b.to}`);
+    const c = await get('/stokvels?utm_source=linkedin&ref=AB12');
+    ok('  whatever followed the ? goes with it', c.status === 301 && c.to === '/groups?utm_source=linkedin&ref=AB12', `${c.status} → ${c.to}`);
+    const d = await get('/stokvels/anything'), e = await get('/groups');
+    ok('  nothing else is caught by it', d.status === 404 && e.status === 404, `${d.status} / ${e.status}`);
+    await new Promise(r => srv.close(r));
+  }
+
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})();

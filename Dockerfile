@@ -38,7 +38,7 @@ COPY signup.html          ./
 COPY get-app.html         ./
 COPY institutional.html   ./
 COPY private-clients.html ./
-COPY stokvels.html        ./
+COPY groups.html          ./
 COPY group-constitution-template.html      ./
 COPY group-investment-policy-template.html ./
 COPY group-notice-fund.html ./

@@ -75,7 +75,7 @@ ok('the fee is charged on top', /1% platform fee is charged on top of the amount
 ok('no product is recommended', /does not recommend any investment/.test(PT) && !/cattle|solar/i.test(PT));
 
 console.log('\nlinked only once released');
-const PAGE = read('stokvels.html');
+const PAGE = read('groups.html');
 ok('the public page’s templates section is hidden by default',
    /<section class="sv-sec" id="svTemplates" hidden>/.test(PAGE));
 ok('and shown only when the flag says so',
