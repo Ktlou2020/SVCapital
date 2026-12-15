@@ -45,6 +45,30 @@ side, so reading it on one machine settles it on all of them.
 Fixes to existing behaviour do not need one. A change to where something is,
 what it is called, or what it now does, does.
 
+## Attempted-Hack Alerts
+`server/services/attackAlerts.js` counts refused requests that look like an
+attempt and `server/jobs/attackAlertCron.js` emails
+`directors@svcapital.co.za` when one source has done enough (10 points; the
+weights are in `KINDS`). It reads responses after they have gone and blocks
+nothing.
+
+It already sees, without being told: a **client** session answered 403 on
+`/api/` (staff are never counted), sign-in answered 429, attack strings in an
+address, and 404s for secret files or the server's source. A new route needs
+to say something only in two cases:
+
+| When | Do |
+| --- | --- |
+| The route refuses something only an attacker sends, and the status alone does not say so (a forged signature answered 400). | `attackAlerts.flag(res, kind)` before responding, or `attackAlerts.note({...})` if the response has already gone. |
+| A route under `/api/tables/` refuses a client something they meet in ordinary use (FICA not finished). | `attackAlerts.ordinary(res)` — otherwise it is counted as a forbidden write and emails the directors about an innocent client. |
+
+A staff-only guard that is not `requireRole` or one of the `staffOnly`
+guards should set `res.locals.staffOnly = true` on refusal, so a client
+turned away by it counts as reaching for staff functions.
+
+`check-attack-alerts.cjs` replays the attack of 13 December and the scan of
+15 December against it.
+
 ## Rebuilding the mobile bundle
 Rebuild with `node mobile/scripts/build.js` after any change that reaches the
 app — anything in `mobile/src/`, and anything in `portal/` or the shared

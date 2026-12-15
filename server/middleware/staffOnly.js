@@ -57,8 +57,15 @@ function isStaff(user) {
   return !!user.empId || STAFF_ROLES.has(user.role);
 }
 
+/* Read by services/attackAlerts: a CLIENT turned away by one of these guards
+   was reaching for something that is not for clients. Marking it must never
+   be able to break the refusal itself. */
+function markStaffOnly(res) {
+  if (res && res.locals) res.locals.staffOnly = true;
+}
+
 function requireStaff(req, res, next) {
-  if (!isStaff(req.user)) return res.status(403).json({ error: 'Forbidden.' });
+  if (!isStaff(req.user)) { markStaffOnly(res); return res.status(403).json({ error: 'Forbidden.' }); }
   next();
 }
 
@@ -97,7 +104,7 @@ function requireApp(app) {
     try { allowed = await hasApp(req.user, app); }
     catch (err) { console.error(`[staffOnly] could not decide ${app}:`, err.message); }
     /* Undecided is refused. */
-    if (!allowed) return res.status(403).json({ error: 'Forbidden.' });
+    if (!allowed) { markStaffOnly(res); return res.status(403).json({ error: 'Forbidden.' }); }
     next();
   };
 }
@@ -116,7 +123,7 @@ function requireRoleOrApp(roles, app) {
     let allowed = false;
     try { allowed = await hasApp(req.user, app); }
     catch (err) { console.error(`[staffOnly] could not decide ${app}:`, err.message); }
-    if (!allowed) return res.status(403).json({ error: 'Forbidden.' });
+    if (!allowed) { markStaffOnly(res); return res.status(403).json({ error: 'Forbidden.' }); }
     next();
   };
 }

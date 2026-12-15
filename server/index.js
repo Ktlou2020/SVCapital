@@ -26,6 +26,13 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 /* ─── Trust Railway/proxy headers ─── */
 app.set('trust proxy', 1);
 
+/* ─── Attempted hacks are noticed ───────────────────────────────────────
+   First, so it sees every request, including the ones the guards below
+   refuse. It does nothing to the request: it reads the answer after it has
+   gone, counts what looks like an attempt, and jobs/attackAlertCron emails
+   the directors when one source has done enough. See services/attackAlerts. */
+app.use(require('./services/attackAlerts').observe);
+
 /* ─── Security & Compression ─── */
 app.use(helmet({
   contentSecurityPolicy: {
@@ -608,6 +615,10 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
      this is what notices when one stops writing them. */
   const { startHeartbeatCron } = require('./jobs/heartbeatCron');
   startHeartbeatCron();
+
+  /* Reads what services/attackAlerts has counted and emails the directors. */
+  const { startAttackAlertCron } = require('./jobs/attackAlertCron');
+  startAttackAlertCron();
 
   // Start maturity alert cron (daily 08:00 SAST)
   const { startMaturityCron } = require('./jobs/maturityCron');

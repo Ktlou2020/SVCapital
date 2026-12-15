@@ -368,6 +368,47 @@ CREATE TABLE IF NOT EXISTS platform_incidents (
 CREATE INDEX IF NOT EXISTS platform_incidents_open_idx
   ON platform_incidents(last_seen DESC) WHERE resolved_at IS NULL;
 
+/* ATTEMPTED HACKS — what was refused, counted.
+ *
+ * Not a row per request: a scanner sends a thousand in five seconds. One row
+ * per source (an IP address), kind of attempt, account and hour, with a
+ * count and a few example requests. alert_id is NULL until the row has been
+ * described in an email to the directors; the unique index is over the
+ * unreported rows only, so evidence that arrives after an email starts a
+ * fresh row and is reported in the next one rather than vanishing into a
+ * row somebody has already read about. See services/attackAlerts. */
+CREATE TABLE IF NOT EXISTS attack_attempts (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  account TEXT NOT NULL DEFAULT '',
+  bucket TIMESTAMPTZ NOT NULL,
+  hits INTEGER NOT NULL DEFAULT 1,
+  first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  samples JSONB NOT NULL DEFAULT '[]'::jsonb,
+  user_agent TEXT,
+  host TEXT,
+  alert_id TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS attack_attempts_pending_uidx
+  ON attack_attempts(source, kind, account, bucket) WHERE alert_id IS NULL;
+CREATE INDEX IF NOT EXISTS attack_attempts_seen_idx ON attack_attempts(last_seen DESC);
+
+/* Each email that was sent about them, so the next one can be spaced. */
+CREATE TABLE IF NOT EXISTS attack_alerts (
+  id TEXT PRIMARY KEY,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  serious BOOLEAN NOT NULL DEFAULT false,
+  sources INTEGER NOT NULL DEFAULT 0,
+  score INTEGER NOT NULL DEFAULT 0,
+  recipient TEXT,
+  delivered BOOLEAN NOT NULL DEFAULT true,
+  subject TEXT,
+  body TEXT
+);
+CREATE INDEX IF NOT EXISTS attack_alerts_sent_idx ON attack_alerts(sent_at DESC);
+
 /* WHEN EACH UNATTENDED JOB LAST FINISHED.
  *
  * An error that is reported is the easy half. A cron that simply stops
@@ -6712,6 +6753,43 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("83. Announce the attempted-hack alerts", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-shield-halved', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['attack-alerts-2026-12',
+         'Attempted hacks are now emailed to directors@svcapital.co.za',
+         'WHAT IT DOES. The platform already refused these requests; until now nobody was told. '
+         + 'It now counts them and, when one source has done enough to be worth a person’s '
+         + 'attention, emails directors@svcapital.co.za with who, when, what they tried and what '
+         + 'to do about it.\u000A\u000A'
+         + 'WHAT IT WATCHES FOR.\u000A'
+         + '• A signed-in client trying to change or read records clients cannot, or calling '
+         + 'functions only staff may use — what the attacker of 13 December did.\u000A'
+         + '• A payment notification Paystack did not sign, or an identity-check result Smile ID '
+         + 'did not sign.\u000A'
+         + '• Sign-in attempts refused again and again from one address.\u000A'
+         + '• Scans for secret files, backups and the platform’s source code, and attack strings '
+         + 'in a web address.\u000A\u000A'
+         + 'WHAT AN ALERT MEANS. Somebody tried. Every request in it was refused — it is not a '
+         + 'report that anything was read, changed or taken. An alert marked "aimed at the '
+         + 'platform" names an account and deserves a look the same day; one about an automated '
+         + 'scan is for your information and needs no action.\u000A\u000A'
+         + 'HOW OFTEN. One email describes everything due at that moment. An attack aimed at the '
+         + 'platform is reported within about two minutes and then at most every 15 minutes while '
+         + 'it continues; background scanning at most once an hour. A single stray request is '
+         + 'not reported at all.\u000A\u000A'
+         + 'WHAT IT DOES NOT DO. It blocks nobody and suspends no account — that stays a '
+         + 'decision for a person. A staff member refused a tool they have not been given is '
+         + 'never counted.',
+         'The directors@svcapital.co.za inbox — the subject line begins "Attempted hack '
+         + 'detected". There is nothing to switch on in the console. To act on one that names a '
+         + 'client: Console → Clients → search for the email address in the alert.']);
+      if (rowCount) console.log('✅ Announced the attempted-hack alerts.');
     });
 
     await step("82. Announce that clients are pointed at the platform while the main site is down", async () => {

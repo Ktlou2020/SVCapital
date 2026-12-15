@@ -94,6 +94,10 @@ function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user) return res.status(401).json({ error: 'Unauthorised.' });
     if (!roles.includes(req.user.role)) {
+      /* Read by services/attackAlerts: a CLIENT turned away from a function
+         that is not for clients is worth more than an ordinary refusal.
+         Marking it must never be able to break the refusal itself. */
+      if (!roles.includes('investor') && res.locals) res.locals.staffOnly = true;
       return res.status(403).json({ error: `Forbidden — requires role: ${roles.join(' | ')}.` });
     }
     next();

@@ -443,6 +443,8 @@ router.post('/webhook/smile', async (req, res) => {
 
     if (!smile.verifyWebhook(payload, sigHeader)) {
       console.warn('[Smile Webhook] Invalid signature — ignored.');
+      require('../services/attackAlerts').note({ kind: 'forged_callback', source: req.ip, method: req.method,
+        path: String(req.originalUrl || '').split('?')[0], ua: req.headers['user-agent'], host: req.hostname });
       return;
     }
 

@@ -1749,7 +1749,11 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
          constraint does not allow and nothing in this repository writes.
          See ficaCleared in services/withdrawalAccess. */
       const _ficaRefusal = require('../services/withdrawalAccess').ficaRefusal(ficaRows[0]);
-      if (_ficaRefusal) return res.status(403).json({ error: _ficaRefusal });
+      if (_ficaRefusal) {
+        /* A client who has not finished FICA meets this in ordinary use. */
+        require('../services/attackAlerts').ordinary(res);
+        return res.status(403).json({ error: _ficaRefusal });
+      }
     }
 
     /* An investor added from the console gets a referral code too. Only

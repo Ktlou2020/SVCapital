@@ -1198,6 +1198,14 @@ function sendOpsAlert(to, { subject, body }) {
   });
 }
 
+/* An attempted hack, to the directors. Written and escaped by
+   services/attackAlerts — the paths and account names in it are an
+   attacker's own words — and wrapped here like every other message. */
+function sendSecurityAlert(to, { subject, html, text }) {
+  if (!to) return Promise.resolve(false);
+  return _send({ to, subject, type: 'security_alert', html: _wrap(html), text });
+}
+
 function sendAlert(investor, { subject, message }) {
   const { email, first_name, id } = investor;
   if (!email) return Promise.resolve();
@@ -1812,6 +1820,7 @@ module.exports = {
   sendStokvelInviteCode,
   sendStaffSetupCode,
   sendOpsAlert,
+  sendSecurityAlert,
   sendStokvelArrears,
   sendStokvelMandate,
   sendStokvelInvite,

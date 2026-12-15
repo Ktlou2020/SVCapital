@@ -387,6 +387,8 @@ router.post('/paystack/webhook', async (req, res) => {
   const expectedSig = crypto.createHmac('sha512', secretKey).update(req.rawBody).digest('hex');
   if (expectedSig !== req.headers['x-paystack-signature']) {
     console.warn('[payments/webhook] Invalid Paystack signature — ignoring');
+    /* Somebody other than Paystack is telling us a payment was made. */
+    require('../services/attackAlerts').flag(res, 'forged_webhook');
     return res.status(400).json({ error: 'Invalid signature' });
   }
 
