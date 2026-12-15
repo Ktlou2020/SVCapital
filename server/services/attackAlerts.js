@@ -43,6 +43,9 @@
      what is stored is a count per source, kind and hour — not a row per
      request.
 
+   · Not crying wolf about a test site. Only production emails; see
+     emailsFromHere.
+
    · Not trusting what it prints. Paths, user agents and account names in
      the email are an attacker's own words. They are escaped, and none of
      them goes in the subject line.
@@ -368,10 +371,24 @@ function headline(due) {
   return n === 1 ? 'an automated scan was refused' : `${n} automated scans were refused`;
 }
 
-function environmentTag() {
-  const name = String(process.env.RAILWAY_ENVIRONMENT_NAME || '').trim().toLowerCase();
-  if (!name || name === 'production') return '';
-  return `[${name}] `;
+/* ONLY PRODUCTION EMAILS THE DIRECTORS. Staging and Future Developments are
+   public addresses too and are scanned just as often; an inbox that gets an
+   alert about a test site alongside every alert about the real one is an
+   inbox people stop reading. Everywhere else the attempts are still counted
+   and the alert is still written to attack_alerts — marked undelivered — so
+   the feature can be watched working on staging without anybody being sent
+   anything.
+
+   Railway names the environment for us. The question asked is "is this
+   KNOWN to be somewhere other than production", not "is this known to be
+   production": if the name were ever missing, the failure that matters is
+   production falling silent, so no name means the email goes. */
+function environmentName() {
+  return String(process.env.RAILWAY_ENVIRONMENT_NAME || '').trim().toLowerCase();
+}
+function emailsFromHere() {
+  const name = environmentName();
+  return !name || name === 'production';
 }
 
 /* { subject, text, html } for the sources that are due. */
@@ -380,7 +397,7 @@ function compose(due, { host } = {}) {
   const more  = due.length - shown.length;
   const site  = flat(host || (due.find(s => s.host) || {}).host || 'platform.svcapital.co.za');
   const anySerious = due.some(s => s.serious);
-  const subject = `${environmentTag()}Attempted hack detected — ${headline(due)}`;
+  const subject = `Attempted hack detected — ${headline(due)}`;
 
   const intro = anySerious
     ? `Somebody has tried to get at things on ${site} that they are not allowed to reach.`
@@ -470,7 +487,8 @@ async function sweep({ now = new Date(), send = null } = {}) {
        in this environment — is recorded as undelivered and not retried, or
        it would be tried and logged every minute for a day. */
     const deliver = send || ((t, m) => require('./email').sendSecurityAlert(t, m));
-    const delivered = !!(await deliver(to, mail));
+    const here = emailsFromHere();
+    const delivered = here ? !!(await deliver(to, mail)) : false;
 
     const { rows: made } = await client.query(
       `INSERT INTO attack_alerts (id, sent_at, serious, sources, score, recipient, delivered, subject, body)
@@ -481,9 +499,10 @@ async function sweep({ now = new Date(), send = null } = {}) {
     await client.query(`DELETE FROM attack_attempts WHERE last_seen < $1::timestamptz - ($2 || ' days')::interval`,
       [now, String(KEEP_DAYS)]);
     await client.query('COMMIT');
-    console.log(`[attack-alerts] ${delivered ? 'emailed' : 'COULD NOT EMAIL'} ${to}: `
+    console.log(`[attack-alerts] ${delivered ? `emailed ${to}`
+      : here ? `COULD NOT EMAIL ${to}` : `recorded, not emailed (${environmentName()} — only production emails the directors)`}: `
       + `${due.length} source(s), ${serious ? 'aimed at the platform' : 'scanning'} — "${mail.subject}"`);
-    return { sent: true, delivered, serious, sources: due.length, subject: mail.subject, to, id: made[0].id };
+    return { sent: true, delivered, emailedFromHere: here, serious, sources: due.length, subject: mail.subject, to, id: made[0].id };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -494,7 +513,7 @@ async function sweep({ now = new Date(), send = null } = {}) {
 
 module.exports = {
   observe, classify, note, flush, flag, ordinary, sweep, compose, summarise, dueSources, advice, headline,
-  recipient, environmentTag, esc,
+  recipient, emailsFromHere, environmentName, esc,
   KINDS, THRESHOLD, GATHER_SECONDS, SERIOUS_SPACING_MIN, QUIET_SPACING_MIN, PENDING_HOURS, DEFAULT_RECIPIENT,
   SCANNER_NAME, ATTACK_STRING,
   _buffer: buffer,

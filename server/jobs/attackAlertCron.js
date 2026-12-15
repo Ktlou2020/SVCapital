@@ -30,7 +30,10 @@ function startAttackAlertCron() {
   cron.schedule('* * * * *', async () => {
     await runAttackAlertSweep();
   }, { job: 'attackAlertCron', timezone: 'UTC', maxSilenceMinutes: 30 });
-  console.log(`⏰ Attempted-hack alerts: checked every minute, emailed to ${attackAlerts.recipient()}`);
+  console.log(attackAlerts.emailsFromHere()
+    ? `⏰ Attempted-hack alerts: checked every minute, emailed to ${attackAlerts.recipient()}`
+    : `⏰ Attempted-hack alerts: counted and recorded every minute, NOT emailed — this is `
+      + `${attackAlerts.environmentName()}, and only production emails the directors`);
 }
 
 module.exports = { startAttackAlertCron, runAttackAlertSweep };

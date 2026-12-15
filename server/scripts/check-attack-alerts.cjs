@@ -592,15 +592,54 @@ const DIRECTORS = 'directors@svcapital.co.za';
       ok('and a blank setting falls back to the directors', alerts.recipient() === DIRECTORS);
       delete process.env.SECURITY_ALERT_EMAIL;
     }
+
+    console.log('\nonly production emails the directors');
     {
-      const due = alerts.dueSources([{ id: 'e', source: '10.5.5.5', kind: 'probe', account: '', hits: 10, first_seen: at(0), last_seen: at(0), samples: [], user_agent: '', host: 'svcapital-staging.up.railway.app' }], at(5));
-      process.env.RAILWAY_ENVIRONMENT_NAME = 'staging';
-      const st = alerts.compose(due);
-      ok('an alert from staging says so in the subject', /^\[staging\] Attempted hack detected/.test(st.subject), st.subject);
-      ok('and names the staging site', /svcapital-staging\.up\.railway\.app has been scanned/.test(st.text));
+      /* Staging and Future Developments are scanned as often as production.
+         They count and record; they send nothing. */
+      for (const [name, ip] of [['staging', '10.5.5.1'], ['Future Developments', '10.5.5.2'], ['STAGING ', '10.5.5.3']]) {
+        process.env.RAILWAY_ENVIRONMENT_NAME = name;
+        for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip });
+        const forged = await raw('PUT', '/api/tables/investors/AA-ATK', { ip, token: T.atk, body: { wallet_balance: 1 } });
+        await settle();
+        let stub = 0; const mailsBefore = outbox.length;
+        const viaStub = await alerts.sweep({ now: at(1220), send: async () => { stub++; return true; } });
+        ok(`on "${name.trim()}" the attempts are still refused and counted`, forged.status === 403 && hitsOf(await rowsFor(ip), 'probe') === 10 && hitsOf(await rowsFor(ip), 'forbidden_write') === 1);
+        ok(`on "${name.trim()}" the alert is written down`, viaStub.sent === true && viaStub.serious === true && !!viaStub.id, JSON.stringify(viaStub));
+        ok(`and nothing is sent`, stub === 0 && outbox.length === mailsBefore && viaStub.delivered === false && viaStub.emailedFromHere === false, `stub ${stub}`);
+        const { rows } = await db.query('SELECT delivered, recipient, subject FROM attack_alerts WHERE id = $1', [viaStub.id]);
+        ok('the record says undelivered', rows[0] && rows[0].delivered === false && /^Attempted hack detected/.test(rows[0].subject), JSON.stringify(rows));
+        ok('and the evidence is marked reported, so it is not weighed again every minute', (await rowsFor(ip)).every(r => r.alert_id === viaStub.id));
+        ok('emailsFromHere says no', alerts.emailsFromHere() === false && alerts.environmentName() === name.trim().toLowerCase());
+        /* The platform's own mailer, with no stand-in, sends nothing either. */
+        for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip });
+        await settle();
+        const real = await alerts.sweep({ now: at(1295) });
+        ok('nor does the real mailer', outbox.length === mailsBefore && real.delivered !== true, JSON.stringify(real));
+        await db.query('DELETE FROM attack_alerts WHERE id = ANY($1::text[])', [[viaStub.id, real.id].filter(Boolean)]);
+      }
       process.env.RAILWAY_ENVIRONMENT_NAME = 'production';
-      ok('one from production carries no tag', /^Attempted hack detected/.test(alerts.compose(due).subject));
+      {
+        const ip = '10.5.5.9';
+        for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip });
+        await settle();
+        const before = outbox.length;
+        /* Within a day of the start: evidence older than that is not news. */
+        const out = await alerts.sweep({ now: at(1380) });
+        ok('production does email', alerts.emailsFromHere() === true && out.sent === true && out.delivered === true && outbox.length === before + 1
+          && outbox[outbox.length - 1].to === DIRECTORS, JSON.stringify(out));
+        ok('with no environment tag in the subject', /^Attempted hack detected — /.test(out.subject), out.subject);
+      }
+      process.env.RAILWAY_ENVIRONMENT_NAME = 'Production';
+      ok('however Railway capitalises it', alerts.emailsFromHere() === true);
       delete process.env.RAILWAY_ENVIRONMENT_NAME;
+      /* If the name is ever missing, the failure that matters is production
+         falling silent — so no name means the email goes. Every alert sent
+         earlier in this check was sent with no name set. */
+      ok('and an environment with no name at all emails, rather than fall silent', alerts.emailsFromHere() === true && sent.length >= 5);
+      const CRON = read('server/jobs/attackAlertCron.js');
+      ok('the server says at start-up which it is doing', /attackAlerts\.emailsFromHere\(\)\s*\? `⏰ Attempted-hack alerts: checked every minute, emailed to/.test(CRON)
+        && /NOT emailed — this is /.test(CRON) && /only production emails the directors/.test(CRON));
     }
 
     /* ─────────────────────────────────────────────────────────────── */

@@ -52,6 +52,12 @@ attempt and `server/jobs/attackAlertCron.js` emails
 weights are in `KINDS`). It reads responses after they have gone and blocks
 nothing.
 
+**Only production emails.** Staging and Future Developments count the attempts
+and write the alert to `attack_alerts` marked undelivered, so the feature can
+be watched working there; they send nothing. The test is
+`RAILWAY_ENVIRONMENT_NAME`: any name other than `production` is silent, and
+no name at all emails, so a missing variable cannot silence production.
+
 It already sees, without being told: a **client** session answered 403 on
 `/api/` (staff are never counted), sign-in answered 429, attack strings in an
 address, and 404s for secret files or the server's source. A new route needs
