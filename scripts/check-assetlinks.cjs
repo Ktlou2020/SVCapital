@@ -149,9 +149,53 @@ let hosts = [];
   ok('IT IS RESTRICTED TO PATHS, not the whole host',
      prefixes.length > 0,
      'an unrestricted claim pulls the staff admin console into the app');
-  for (const want of ['/portal', '/get-app', '/signup', '/reset-password'])
+  for (const want of ['/portal', '/get-app', '/signup', '/login'])
     ok(`a client is sent to ${want}, so it opens in the app`,
        prefixes.includes(want), prefixes.join(', '));
+
+  /* PASSWORD RESETS STAY IN THE BROWSER. A claimed link is handed to the
+     app's appUrlOpen handler, and that handler can only switch to a view of
+     the portal: given /reset-password.html?token=… it finds no such view and
+     does nothing. Claimed, a reset email tapped on Android would open the
+     app on its sign-in screen and stop — which is where the person already
+     was. Held from both ends: the manifest does not claim it, and if the
+     handler ever learns to open the reset page this says so. */
+  const RESET_LINKS = ['/reset-password.html', '/reset-password'];
+  for (const link of RESET_LINKS)
+    ok(`a password-reset link (${link}) is NOT pulled into the app`,
+       !prefixes.some(p => link.startsWith(p)), prefixes.join(', '));
+  {
+    const AUTH = read('server/routes/auth.js');
+    const written = [...AUTH.matchAll(/\}(\/[\w.\/-]*)\?token=/g)].map(m => m[1]);
+    ok('and those are the links the server really writes into reset and set-up emails',
+       written.length >= 3 && written.every(w => RESET_LINKS.includes(w)), written.join(', '));
+    ok('none of which any claimed prefix matches',
+       written.every(w => !prefixes.some(p => w.startsWith(p))), `${written.join(', ')} vs ${prefixes.join(', ')}`);
+    /* And the same for every link with a one-time token in it, wherever in
+       the server it is written: a token the app is handed is a token lost. */
+    const tokenLinks = [];
+    for (const dir of ['server/routes', 'server/services']) {
+      for (const f of fs.readdirSync(path.join(ROOT, dir)).filter(x => x.endsWith('.js'))) {
+        for (const m of read(`${dir}/${f}`).matchAll(/\}(\/[\w.\/-]*)\?(?:token|code)=/g)) tokenLinks.push({ file: `${dir}/${f}`, link: m[1] });
+      }
+    }
+    ok('the token-carrying links the server writes were found', tokenLinks.length >= 4 && tokenLinks.some(t => /confirm-email/.test(t.link)),
+       tokenLinks.map(t => t.link).join(', '));
+    const swallowed = tokenLinks.filter(t => prefixes.some(p => t.link.startsWith(p)));
+    ok('NO LINK CARRYING A ONE-TIME TOKEN IS PULLED INTO THE APP', swallowed.length === 0,
+       swallowed.map(t => `${t.link} (${t.file})`).join(', '));
+    const NATIVE = read('mobile/src/js/native.js');
+    const handler = (NATIVE.match(/addListener\('appUrlOpen'[\s\S]*?\}\);/) || [''])[0];
+    ok('the app\'s link handler was found', handler.length > 40, handler.slice(0, 80));
+    ok('and it still only switches views — which is why the reset link must not reach it',
+       /navigate\(view\)/.test(handler) && !/reset-password|location\.(href|assign|replace)/.test(handler),
+       'the handler has changed: if it can now open the reset page with its token, '
+       + 'test that on a phone and then decide whether to claim /reset-password again');
+    /* Every path that IS claimed must be one the app can at least open on:
+       the handler does nothing harmful with them, it brings the app forward. */
+    ok('nothing claimed carries a one-time token the app would swallow',
+       !prefixes.some(p => /reset|confirm|verify|token/.test(p)), prefixes.join(', '));
+  }
   /* The point of restricting it at all. */
   for (const staff of ['/admin', '/team'])
     ok(`AND ${staff} IS LEFT TO THE BROWSER`,
@@ -186,6 +230,44 @@ console.log('\nand every host it claims is one the file is actually published to
   ok('as application/json',
      /assetlinks\.json'[\s\S]{0,400}?'Content-Type': 'application\/json'/.test(srv),
      'Android wants JSON; an HTML error page served with a 200 fails silently');
+
+  /* THE IMAGE HAS TO CARRY IT. The route reads a file; the Dockerfile copies
+     a named list; and for a month the file was not on the list. The route
+     was there, the check above passed, and production answered 404 — to
+     Google's verifier too. Nothing fails when a file is left out of an
+     image: it is simply absent where it matters. */
+  const DOCKER = read('Dockerfile');
+  const stage  = DOCKER.slice(DOCKER.lastIndexOf('\nFROM ')).replace(/^\s*#.*$/gm, '');
+  const copied = [...stage.matchAll(/^COPY\s+(?!--from)(\S+)\s+(\S+)\s*$/gm)].map(m => m[1].replace(/\/$/, ''));
+  ok('the Dockerfile was read', copied.includes('server') && copied.includes('index.html') && copied.length > 15, copied.join(', '));
+  ok('THE RAILWAY IMAGE COPIES IT', copied.includes('.well-known'),
+     'without this the route answers 404 and every claim the manifest makes on this host fails, silently');
+  ok('into the place the route reads it from',
+     /^COPY\s+\.well-known\/\s+\.\/\.well-known\/\s*$/m.test(stage)
+     && /sendFile\(path\.join\(__dirname, '\.\.', '\.well-known', 'assetlinks\.json'\)/.test(srv)
+     && /^WORKDIR \/app\s*$/m.test(stage) && /^COPY server\/\s+\.\/server\/\s*$/m.test(stage));
+
+  /* And the general form of the same mistake: anything server/index.js
+     serves BY NAME from the directory above it must be copied in. */
+  const named = [...srv.matchAll(/path\.join\(__dirname, '\.\.', '([^']+)'(?:, '([^']+)')?/g)].map(m => ({ top: m[1], rest: m[2] }));
+  ok('the files the server serves by name were found', named.length >= 5 && named.some(n => n.top === '.well-known'), named.map(n => n.top).join(', '));
+  const missing = named.filter(n => !copied.includes(n.top));
+  ok('EVERY ONE OF THEM IS IN THE IMAGE', missing.length === 0,
+     missing.map(n => n.top).join(', ') + ' — served by a route in server/index.js, copied by no line of the Dockerfile');
+  const absent = named.filter(n => !has(n.rest ? `${n.top}/${n.rest}` : n.top));
+  ok('and every one of them exists in the repository', absent.length === 0, absent.map(n => `${n.top}/${n.rest || ''}`).join(', '));
+  /* The legal pages are served from a list rather than by a literal name. */
+  const legal = ((srv.match(/\[([^\]]+)\]\.forEach\(page =>/) || [])[1] || '').match(/'([^']+)'/g) || [];
+  const legalMissing = legal.map(x => x.replace(/'/g, '') + '.html').filter(f => !copied.includes(f));
+  ok('the legal pages it serves from a list are in the image too', legal.length >= 4 && legalMissing.length === 0, legalMissing.join(', ') || legal.join(', '));
+
+  /* The guard that refuses everything that is not the website must let it
+     through, and so must the refusal of dot-paths. */
+  const guard   = require(path.join(ROOT, 'server/middleware/notTheWebsite'));
+  const unknown = require(path.join(ROOT, 'server/middleware/unknownAddress'));
+  ok('the website guard counts .well-known as part of the site',
+     guard.THE_WEBSITE.has('.well-known') && !guard.NOT_THE_WEBSITE.has('.well-known'));
+  ok('and the refusal of dot-paths leaves it open', unknown.isHidden('/.well-known/assetlinks.json') === false);
 
   /* Order matters: the .html redirect middleware and the SPA fallback would
      both happily answer this path with a page. */

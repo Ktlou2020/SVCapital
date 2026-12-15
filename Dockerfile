@@ -50,6 +50,14 @@ COPY fraud-alerts.html ./
 COPY robots.txt      ./
 COPY sitemap.xml     ./
 
+# What Android fetches to decide whether the app may open this host's links.
+# server/index.js has had a route for it since November and that route
+# answered 404 on production the whole time, to Google's verifier included:
+# the route reads a file, and nothing here copied the file into the image.
+# check-assetlinks.cjs now holds every file the server serves by name
+# against this list.
+COPY .well-known/ ./.well-known/
+
 # Copy server (with node_modules from build stage)
 COPY server/    ./server/
 COPY --from=build /app/server/node_modules ./server/node_modules

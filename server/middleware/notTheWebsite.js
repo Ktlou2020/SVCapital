@@ -28,7 +28,10 @@
 const path = require('path');
 
 const NOT_THE_WEBSITE = new Set(['server', 'node_modules', '_data', 'scripts', 'ops', 'mobile', 'docs', 'dist']);
-const THE_WEBSITE     = new Set(['assets', 'css', 'js', 'portal', 'admin', 'ifa', 'fund', 'team']);
+/* .well-known holds one file, assetlinks.json, served by its own route in
+   server/index.js. The static handler ignores dot-directories, so being on
+   this list publishes nothing else that might be put there. */
+const THE_WEBSITE     = new Set(['assets', 'css', 'js', 'portal', 'admin', 'ifa', 'fund', 'team', '.well-known']);
 
 /* The first directory a request path names, as the file system will see it.
    null when the path cannot be decoded at all. */

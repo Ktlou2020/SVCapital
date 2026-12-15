@@ -63,10 +63,26 @@
 
             <!-- App link: the platform host, CLIENT PATHS ONLY.
                  This is where every link the app itself writes lives — the
-                 invitation email and SMS, notification links, password
-                 resets, /get-app — so without this filter an invited member
-                 tapping their invitation still lands in a browser, which is
-                 the one thing the invitation was trying to avoid.
+                 invitation email and SMS, notification links, /get-app — so
+                 without this filter an invited member tapping their
+                 invitation still lands in a browser, which is the one thing
+                 the invitation was trying to avoid.
+
+                 /reset-password IS DELIBERATELY NOT HERE. It was, from the
+                 day this filter was written. But a claimed link is handed to
+                 the app's appUrlOpen handler, which only knows how to switch
+                 to a view of the portal: given /reset-password.html?token=…
+                 it does nothing at all. So the moment this host's
+                 assetlinks.json was actually served, every "reset your
+                 password" and "set up your account" email tapped on an
+                 Android phone would have opened the app on its sign-in
+                 screen and gone no further — the one link whose failure
+                 locks somebody out. It went unnoticed only because the file
+                 was never in the server image, so nothing here was ever
+                 verified. Those emails open the browser, where the page
+                 they point at works. Claim it again only together with a
+                 handler that opens the bundled reset page with the token,
+                 tested on a phone.
 
                  It is a SEPARATE filter from the two above on purpose. Within
                  one filter Android combines every host with every path, so
@@ -87,7 +103,6 @@
                 <data android:pathPrefix="/get-app" />
                 <data android:pathPrefix="/signup" />
                 <data android:pathPrefix="/login" />
-                <data android:pathPrefix="/reset-password" />
             </intent-filter>
         </activity>
 

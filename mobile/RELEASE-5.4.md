@@ -121,6 +121,32 @@ Connect**. Submit the build for review from App Store Connect.
 
 ---
 
+## Links that open the app (Android)
+
+From this build the app claims `platform.svcapital.co.za` for four paths:
+`/portal`, `/get-app`, `/signup` and `/login`. A client who has the app and
+taps one of those links — in an invitation, a notification email, an SMS —
+gets the app instead of a browser tab.
+
+- **It only works because the server now publishes
+  `/.well-known/assetlinks.json`.** The route existed since November; the file
+  was never copied into the server image, so production answered 404 and no
+  earlier build's claim on this host could ever have been verified.
+- **Password-reset and account-set-up emails are deliberately NOT claimed.**
+  They open the browser, as they always have. The app's link handler can only
+  switch to a view of the portal; handed a reset link it does nothing, and the
+  person would be left on the sign-in screen with a token they cannot use.
+- **The fingerprint in that file must be the Play signing key's.** If the app
+  is signed by Play App Signing, take the SHA-256 from Play Console → Setup →
+  App signing and compare it with `.well-known/assetlinks.json`. A mismatch
+  fails silently: links simply keep opening the browser.
+- **To confirm on a phone** after installing this build: tap a link to
+  `https://platform.svcapital.co.za/portal/` in an email or message — it
+  should open the app — then request a password reset and tap that link — it
+  should open the browser.
+
+---
+
 ## What has been verified, and what has not
 
 Done here, on the code as committed:
