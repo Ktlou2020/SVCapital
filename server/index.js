@@ -18,7 +18,6 @@ const cors         = require('cors');
 const rateLimit    = require('express-rate-limit');
 const incidents    = require('./services/incidents');
 const path         = require('path');
-const fs           = require('fs');
 
 const app     = express();
 const PORT    = process.env.PORT || 3000;
@@ -476,6 +475,12 @@ app.use('/insights', require('./routes/insights'));
    handler. The reasoning, and the two lists, are in the middleware. */
 app.use(require('./middleware/notTheWebsite').notTheWebsite);
 
+/* ─── Dot-files and dot-directories are not the website either ──────────
+   /.env, /.aws/credentials, /2023/.env, /.ssh/id_rsa: the static handler
+   ignores them, and the catch-all then answered with the landing page and a
+   200. Refused here, for every method. /.well-known/ stays open. */
+app.use(require('./middleware/unknownAddress').hiddenPaths);
+
 /* ─── Redirect legacy .html URLs to clean equivalents ─── */
 // /login.html → /login  |  /fund/index.html → /fund  |  /team/director.html → /team/director
 app.use((req, res, next) => {
@@ -541,22 +546,12 @@ app.use(express.static(STATIC_DIR, {
   }
 }));
 
-/* ─── Fallback: serve .html file for clean URLs, 404 for unknown assets ─── */
-app.get('*', (req, res) => {
-  const ext = path.extname(req.path);
-  if (ext) return res.status(404).send('Not found');
-
-  // /login → login.html  |  /team/director → team/director.html
-  const htmlFile = path.join(STATIC_DIR, req.path + '.html');
-  if (fs.existsSync(htmlFile)) return res.sendFile(htmlFile);
-
-  // /fund or /fund/ → fund/index.html  (express.static handles /fund/ already,
-  // this catches /fund without trailing slash when static doesn't redirect it)
-  const indexFile = path.join(STATIC_DIR, req.path, 'index.html');
-  if (fs.existsSync(indexFile)) return res.sendFile(indexFile);
-
-  res.sendFile(path.join(STATIC_DIR, 'index.html'));
-});
+/* ─── Fallback: the page a clean URL names, or 404 ───────────────────────
+   /login → login.html, /team/director → team/director.html, /fund →
+   fund/index.html. Anything else is NOT FOUND. It used to be the landing
+   page with a 200, which told every scanner that /backup and /.aws/credentials
+   existed. The reasoning is in the middleware. */
+app.get('*', require('./middleware/unknownAddress').pageOrNotFound(STATIC_DIR));
 
 /* ─── Global Error Handler ─── */
 app.use((err, req, res, _next) => {
