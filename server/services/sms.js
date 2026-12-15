@@ -62,7 +62,7 @@ function _send(to, message) {
 }
 
 async function sendDepositConfirmed(phone, firstName, amount) {
-  const msg = `Hi ${firstName}, your SV Capital deposit of ${_fmt(amount)} has been confirmed and added to your wallet. Log in to invest: svcapital.co.za`;
+  const msg = `Hi ${firstName}, your SV Capital deposit of ${_fmt(amount)} has been confirmed and added to your wallet. Log in to invest: ${SMS_BASE_HOST}`;
   return _send(phone, msg).catch(e => console.error('[SMS] deposit confirmed:', e.message));
 }
 
@@ -77,7 +77,7 @@ async function sendWithdrawalRejected(phone, firstName, amount) {
 }
 
 async function sendMaturityAlert(phone, firstName, amount, poolName) {
-  const msg = `Hi ${firstName}, your SV Capital investment in ${poolName} has matured. ${_fmt(amount)} is ready for reinvestment or withdrawal. Log in: svcapital.co.za`;
+  const msg = `Hi ${firstName}, your SV Capital investment in ${poolName} has matured. ${_fmt(amount)} is ready for reinvestment or withdrawal. Log in: ${SMS_BASE_HOST}`;
   return _send(phone, msg).catch(e => console.error('[SMS] maturity alert:', e.message));
 }
 

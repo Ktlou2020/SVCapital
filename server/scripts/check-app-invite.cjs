@@ -141,6 +141,24 @@ console.log('\nand the SMS points at one link that sorts the phone out');
   ok('the host comes from the one definition',
      /SMS_BASE_HOST/.test(SMS) && !/'platform\.svcapital\.co\.za/.test(SMS),
      'this said platform.svcapital.co.za whatever environment sent it');
+  /* Every message that tells a client where to log in. Two of them — the
+     deposit confirmation and the maturity alert — said "svcapital.co.za",
+     the main site, which is hosted elsewhere and on 15 December 2026 was
+     answering "Account Suspended". A text message telling a client their
+     money has arrived must not send them to that. They name the host this
+     application is served at, like the invitation does. */
+  {
+    const bodies = SMS.match(/const msg = `[^`]*`/g) || [];
+    const login  = bodies.filter(b => /Log in/.test(b));
+    ok('the messages that say "Log in" were found', login.length === 2, `${login.length} of ${bodies.length}`);
+    ok('each names the host this application is served at', login.length === 2 && login.every(b => /Log in[^`]*: \$\{SMS_BASE_HOST\}`$/.test(b)),
+       login.map(b => b.slice(-48)).join(' | '));
+    ok('and no message anywhere types a web address of ours by hand',
+       !bodies.some(b => /svcapital\.co\.za/.test(b)) && !/`[^`]*\bsvcapital\.co\.za[^`]*`/.test(SMS.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')),
+       bodies.filter(b => /svcapital\.co\.za/.test(b)).map(b => b.slice(-60)).join(' | '));
+    const { BASE_HOST } = require(path.join(ROOT, 'server/services/appLinks'));
+    ok('which, with nothing set, is the platform and not the main site', BASE_HOST === 'platform.svcapital.co.za' || !!process.env.BASE_URL || !!process.env.RAILWAY_PUBLIC_DOMAIN, BASE_HOST);
+  }
 }
 
 /* ── One set of store URLs ───────────────────────────────────────────── */

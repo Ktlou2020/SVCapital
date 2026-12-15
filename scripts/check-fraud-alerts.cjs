@@ -116,10 +116,21 @@ console.log('\nthe contact details on the page are the platform\'s own');
      www.svcapital.co.za"), so the address is picked out of the text rather
      than expected to be all of it — the first version of this compared the
      whole text, matched only the footer, and let the card point anywhere. */
-  const WWW  = /\bwww\.[\w-]+(?:\.[\w-]+)+/;
-  const site = A.filter(a => WWW.test(a.text));
+  /* Any host of ours, not only a www one: since 15 December 2026 the page
+     gives platform.svcapital.co.za, because the main site was answering
+     "Account Suspended". An email address is not a website. */
+  const WWW  = /\b(?:[\w-]+\.)+svcapital\.co\.za\b/;
+  const site = A.filter(a => !/^mailto:/i.test(a.href) && !/@/.test(a.text) && WWW.test(a.text));
   ok('the website is printed in the channels and again in the footer', site.length >= 2,
-     `found ${site.length} links that print a www address`);
+     `found ${site.length} links that print a web address of ours`);
+  /* The address given must be one that answers. The platform is served by
+     this very application; www.svcapital.co.za is hosted elsewhere and was
+     suspended. When it is restored and put back, change this with it. */
+  ok('and it is the address this application itself is served at',
+     site.length >= 2 && site.every(a => a.text.match(WWW)[0] === 'platform.svcapital.co.za'),
+     site.map(a => a.text.match(WWW)[0]).join(', '));
+  ok('nothing on the page links to the suspended site', !A.some(a => /^https?:\/\/(www\.)?svcapital\.co\.za/i.test(a.href)),
+     A.filter(a => /^https?:\/\/(www\.)?svcapital\.co\.za/i.test(a.href)).map(a => a.href).join(', '));
   const astray = site.filter(a => a.href.replace(/^https:\/\//, '').replace(/\/$/, '') !== a.text.match(WWW)[0]);
   ok('and each one goes to the address it prints', site.length > 0 && astray.length === 0,
      astray.map(a => `prints ${a.text.match(WWW)[0]}, goes to ${a.href}`).join('; '));

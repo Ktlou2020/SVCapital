@@ -6714,6 +6714,37 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("82. Announce that clients are pointed at the platform while the main site is down", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','staff','fa-triangle-exclamation', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['main-site-suspended-2026-12',
+         'svcapital.co.za is showing "Account Suspended" — clients are pointed at the platform instead',
+         'WHAT HAPPENED. On 15 December 2026 the main website, svcapital.co.za, began showing its '
+         + 'hosting provider’s "Account Suspended" page. That site is hosted separately from the '
+         + 'platform. The platform — platform.svcapital.co.za, the portal, the app and this console '
+         + '— is not affected and has been working throughout.\u000A\u000A'
+         + 'WHAT WE CHANGED SO CLIENTS ARE NOT SENT THERE.\u000A'
+         + '• The Fraud Alerts page gave www.svcapital.co.za as our official website, in the '
+         + 'channels list and in the footer. Both now give platform.svcapital.co.za.\u000A'
+         + '• Two text messages — "your deposit has been confirmed" and "your investment has '
+         + 'matured" — told clients to log in at svcapital.co.za. They now give the platform’s '
+         + 'address.\u000A\u000A'
+         + 'WHAT STILL NAMES THE MAIN SITE. The definition of "Website" in the Terms of Use, and '
+         + 'the address printed at the foot of statements and tax documents. Those are wording, '
+         + 'not something a client follows to log in, and were left as they are.\u000A\u000A'
+         + 'IF A CLIENT ASKS. The main website is temporarily unavailable; their account and money '
+         + 'are not on it. They sign in at platform.svcapital.co.za or in the app, as always.\u000A\u000A'
+         + 'WHEN THE MAIN SITE IS BACK, tell whoever maintains the platform, so the Fraud Alerts '
+         + 'page can give www.svcapital.co.za again.',
+         'What clients now see: platform.svcapital.co.za/fraud-alerts → "Stay connected through '
+         + 'our official channels" → Website. The main site itself is restored through its '
+         + 'hosting provider’s client area, not from this console.']);
+      if (rowCount) console.log('✅ Announced the main-site suspension and where clients are pointed.');
+    });
+
     await step("81. Announce that the public page now says Group accounts", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
