@@ -1570,7 +1570,11 @@
       <div class="view" id="view-subaccounts">
         <div class="sa-view-header">
           <div>
-            <div class="sa-view-title">My Accounts</div>
+            <!-- The page title lives in the top bar, which already reads
+                 "My Accounts" for this view (see the titles map in
+                 portal-core). Repeating it here put the same two words
+                 twice, one under the other, and pushed the line that
+                 actually explains the page further down. -->
             <div class="sa-view-sub">Business · Trust · Group · Minor — each with their own wallet, investments and FICA</div>
           </div>
           <button class="btn btn--primary" onclick="openCreateSubAccountModal()">
@@ -2179,7 +2183,7 @@
   <div class="modal modal--lg">
     <div class="modal__header">
       <div>
-        <span class="modal__title">Open a Sub-Account</span>
+        <span class="modal__title" id="saCreateTitle">Open a Sub-Account</span>
         <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px" id="saCreateStepLbl">Step 1 of 3</div>
       </div>
       <button class="modal__close" aria-label="Close" onclick="Modal.close('createSaModal')"><i class="fa-solid fa-xmark"></i></button>
@@ -3003,7 +3007,7 @@
           <div style="font-size:0.72rem;color:#9ca3af;margin-top:4px">JPG, PNG or PDF · Max 10 MB</div>
         </div>
         <input type="file" id="kycFileInput" accept="image/*,.pdf" style="display:none" required onchange="_kycFileSelected(this.files[0])">
-        <div id="kycFileStatus" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(34,197,94,0.07);border:1px solid rgba(34,197,94,0.25);border-radius:8px;display:flex;align-items:center;gap:10px">
+        <div id="kycFileStatus" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(34,197,94,0.07);border:1px solid rgba(34,197,94,0.25);border-radius:8px;align-items:center;gap:10px">
           <i class="fa-solid fa-file-check" style="color:#22c55e;font-size:1rem"></i>
           <span id="kycFileName" style="font-size:0.82rem;color:#1a1a1a;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
           <button onclick="_kycClearFile()" style="background:none;border:none;color:#9ca3af;cursor:pointer;padding:0 4px;font-size:0.8rem">✕</button>
@@ -3074,9 +3078,10 @@ if (window.Capacitor) {
 }
 </script>
 <script src="/js/native.js"></script>
-<script src="../js/portal-core.js?v=101"></script>
-<script src="../js/investor-documents.js?v=13"></script>
-<script src="js/portal.js?v=139"></script>
+<script src="../js/ledger-constants.js?v=1"></script>
+<script src="../js/portal-core.js?v=115"></script>
+<script src="../js/investor-documents.js?v=14"></script>
+<script src="js/portal.js?v=146"></script>
 <!-- sv-intelligence.js hidden -->
 <script>
 // Service worker: web browsers only (not Capacitor). Handles web push notifications.

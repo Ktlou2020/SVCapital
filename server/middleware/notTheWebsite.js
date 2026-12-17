@@ -28,6 +28,11 @@
 const path = require('path');
 
 const NOT_THE_WEBSITE = new Set(['server', 'node_modules', '_data', 'scripts', 'ops', 'mobile', 'docs', 'dist']);
+/* Root files that must never be served, whatever else they are for. test.html
+   is a development harness whose own copy says "demo credentials shown" — on
+   a platform holding FICA documents that copy does not belong on the web.
+   firstSegment() of a root file is its name, so one Set covers it. */
+const NOT_THE_WEBSITE_FILES = new Set(['test.html']);
 /* .well-known holds one file, assetlinks.json, served by its own route in
    server/index.js. The static handler ignores dot-directories, so being on
    this list publishes nothing else that might be put there. */
@@ -46,7 +51,8 @@ function notTheWebsite(req, res, next) {
   const seg = firstSegment(req.path);
   if (seg === null) return res.status(400).send('Bad request');
   if (NOT_THE_WEBSITE.has(seg)) return res.status(404).send('Not found');
+  if (NOT_THE_WEBSITE_FILES.has(seg)) return res.status(404).send('Not found');
   next();
 }
 
-module.exports = { notTheWebsite, firstSegment, NOT_THE_WEBSITE, THE_WEBSITE };
+module.exports = { notTheWebsite, firstSegment, NOT_THE_WEBSITE, NOT_THE_WEBSITE_FILES, THE_WEBSITE };

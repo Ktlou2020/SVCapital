@@ -10,6 +10,32 @@
    "KYC Pending". */
 const _kycVerified = inv => !!inv && (inv.kyc_status === 'approved' || inv.kyc_status === 'verified');
 
+/* ─── Which way the money went ──────────────────────────────────────────────
+   Money LEAVING a client's wallet, by transaction type. The ledger drew its
+   sign from ['investment','reinvestment','withdrawal','fee'] — four of the
+   nine debit types — so a platform_fee rendered as +R5,00 in green against
+   the rule that fees always display as negative, and a gift_sent, stored
+   with a negative amount, rendered as a green credit to the client whose
+   money had just left. The sub-account panel already held the right list;
+   this is that list, in one place, read by both.
+
+   Kept in step with CASH_DEBIT_TYPES in server/services/ledger.js, which is
+   where the same question is answered for statements and balances.
+   check-gifts-console.cjs holds the two to each other. */
+const TXN_OUTFLOW_TYPES = ['withdrawal', 'investment', 'reinvestment', 'fee', 'platform_fee',
+                           'gift_sent', 'stokvel_contribution', 'reversal', 'transfer_out'];
+
+/* ─── One filter option, a family of types ──────────────────────────────────
+   A gift writes gift_sent against the sender and gift_received against the
+   recipient, and a cancellation writes gift_cancelled back. Somebody tracking
+   gifts wants all of them: three separate options would mean three passes to
+   see one gift, and picking the wrong one shows a third of the ledger and
+   reads as none. The dropdown's value is the family name. */
+const TXN_TYPE_FAMILIES = {
+  gift: ['gift_sent', 'gift_received', 'gift_cancelled', 'gift'],
+};
+
+
 /* Escape user-controlled strings before inserting into innerHTML */
 /* A swallowed error should be a decision, not a leftover.
 
@@ -45,7 +71,12 @@ function _staffSession() {
   return (s && s.empId && s.expiresAt > Date.now()) ? s : null;
 }
 
-const _esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+/* Delegates to the canonical escaper in js/api.js (Utils.esc) — this used to
+   be its own copy, and a private copy of an escaper is one weaker variant
+   away from an XSS. The fallback keeps this file loadable on its own. */
+const _esc = (s) => (typeof Utils !== 'undefined' && Utils.esc)
+  ? Utils.esc(s)
+  : String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 
 /* Cache for ticket document data — avoids embedding large base64 in onclick attributes */
 const _ticketDocCache = {};
@@ -478,6 +509,7 @@ function navigate(view, btnEl) {
     'fica-pipeline': 'FICA Pipeline',
     insights: 'Insight Articles',
     handbook: 'Platform Handbook', rewards: 'Rewards',
+    gifts: 'Gifts',
     stokvels: 'Groups',
   };
   document.getElementById('topbarTitle').textContent = titles[view] || view;
@@ -508,11 +540,42 @@ function navigate(view, btnEl) {
     feedback: () => loadFeedback('pending'),
     rewards: loadRewards,
     stokvels: loadStokvels,
+    gifts: loadGifts,
   };
   if (loaders[view]) loaders[view]();
   // Close mobile sidebar after navigation
   closeSidebar();
 }
+
+/* What this product's benchmark actually does, in its own numbers.
+
+   The hint used to say "80% to the client and 20% to SV Capital", which
+   is the common case and wrong for the products seeded with no
+   performance fee at all — and silently wrong for any that is ever set
+   to something else. performance_fee_pct is stored as a decimal (0.20 =
+   20%), and the client's share is the remainder.
+
+   A fee of zero is not a 100/0 split, it is no split: nothing is taken
+   above the benchmark and saying "100% to the client" would imply a
+   mechanism that is not running. */
+function _prodSplitHint() {
+  const el = document.getElementById('prodSplitHint');
+  if (!el) return;
+  const raw = (document.getElementById('prodPerfFee') || {}).value;
+  const fee = parseFloat(raw);
+  if (!Number.isFinite(fee) || fee <= 0) {
+    el.textContent = 'The hurdle for the performance-fee split. This product '
+      + 'charges no performance fee, so nothing is taken above it.';
+    return;
+  }
+  const svc = Math.round(fee * 1000) / 10;          // 0.2 → 20
+  const client = Math.round((100 - svc) * 10) / 10;
+  el.textContent = `The hurdle for the performance-fee split: anything a pool `
+    + `returns above this is split ${client}% to the client and ${svc}% to SV Capital.`;
+}
+document.addEventListener('input', e => {
+  if (e.target && e.target.id === 'prodPerfFee') _prodSplitHint();
+});
 
 /* ─── Mobile Sidebar ─── */
 function toggleSidebar() {
@@ -748,6 +811,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   _registerSortable('transactions', () => { txnPage = 1; renderTxnTable(); });
   _registerSortable('kyc',          () => renderKYCTable());
   _registerSortable('maturity',     () => renderMaturityTable());
+  _registerSortable('gifts',        () => { giftPage = 1; renderGiftTable(); });
   _initSortableTables();
 
   // Restore last active view from session (deep-link fix)
@@ -2363,13 +2427,40 @@ function setupInvestorFilters() {
     const so = sortSel ? sortSel.value : 'date_desc';
     const loginSet = STATE.investorLoginSet || new Set();
     STATE.filters.investors = { q, st, ky, ty, pv, lo, rs, so };
+
+    /* A SUB-ACCOUNT'S NUMBER FINDS THE FAMILY IT BELONGS TO.
+       The sub-account rows already matched their own reference, but the
+       PARENT row did not — so searching SA-D7IHJT, the number printed on
+       the statement a client is holding, returned the sub-account row
+       floating on its own under a heading that said "0 investors", with
+       nothing to say whose it was. Searching the parent's name has always
+       shown both rows; searching the sub-account's number now shows the
+       same two, from the other end.
+
+       Built per run rather than kept on STATE, because the sub-accounts
+       list is reloaded underneath this and a cached index would answer
+       for accounts that have since been renamed or closed. It is a walk
+       over a few thousand rows behind a 250ms debounce. */
+    const parentsWithMatchingSub = new Set();
+    if (q) {
+      for (const sa of (STATE.subAccounts || [])) {
+        if (!sa.parent_investor_id) continue;
+        if ((sa.sa_reference || '').toLowerCase().includes(q)
+            || (sa.name || '').toLowerCase().includes(q)
+            || (sa.id || '').toLowerCase().includes(q)) {
+          parentsWithMatchingSub.add(sa.parent_investor_id);
+        }
+      }
+    }
+
     filteredInvestors = STATE.investors.filter(inv => {
       const name = `${inv.first_name||''} ${inv.last_name||''}`.toLowerCase();
       const matchQ  = !q  || name.includes(q)
                           || (inv.email||'').toLowerCase().includes(q)
                           || (inv.id||'').toLowerCase().includes(q)
                           || (inv.phone||'').includes(q)
-                          || (inv.id_number||'').includes(q);
+                          || (inv.id_number||'').includes(q)
+                          || parentsWithMatchingSub.has(inv.id);
       const matchSt = st === 'archived' ? (inv.status === 'archived' || inv.status === 'suspended')
         : st ? inv.status === st
         : true;
@@ -2578,7 +2669,13 @@ function viewSubAccount(saId) {
       <div class="info-row"><span class="info-row__label">Sub-Account FICA</span><span class="info-row__value" style="color:${saKycColor};font-weight:700"><i class="fa-solid ${saKycIcon}" style="margin-right:5px"></i>${saKycStatus.charAt(0).toUpperCase()+saKycStatus.slice(1)}</span></div>
       <div class="info-row"><span class="info-row__label">Parent FICA</span><span class="info-row__value" style="color:${ficaColor};font-weight:700"><i class="fa-solid ${ficaIcon}" style="margin-right:5px"></i>${_ficaDisplayLabel(ficaNorm)}</span></div>
       <div class="info-row"><span class="info-row__label">Bank Documents</span><span class="info-row__value" style="color:${bankColor};font-weight:700">${bankLabel}</span></div>
-      <div class="info-row"><span class="info-row__label">Wallet Balance</span><span class="info-row__value td-gold fw-700">${Utils.rand(parseFloat(sa.wallet_balance)||0)}</span></div>
+      <div class="info-row"><span class="info-row__label">Wallet Balance</span><span class="info-row__value td-gold fw-700">
+        ${Utils.rand(parseFloat(sa.wallet_balance)||0)}
+        ${sa.status === 'closed' ? '' : `<button class="btn btn--success btn--sm"
+          style="padding:3px 10px;font-size:0.72rem;margin-left:10px"
+          onclick='openManualCreditModal(${_esc(JSON.stringify(sa.parent_investor_id))}, ${_esc(JSON.stringify(parentName))}, ${_esc(JSON.stringify({ id: sa.id, name: sa.name, balance: sa.wallet_balance }))})'><i
+          class="fa-solid fa-plus" style="margin-right:4px"></i>Add Funds</button>`}
+      </span></div>
       <div class="info-row"><span class="info-row__label">Total Invested</span><span class="info-row__value fw-700">${Utils.rand(totalInvested)}</span></div>
       <div class="info-row"><span class="info-row__label">Investments</span><span class="info-row__value">${activeInv} active / ${invCount} total</span></div>
       <div class="info-row" style="align-items:flex-start">
@@ -2678,7 +2775,7 @@ function viewSubAccount(saId) {
           <tbody>${saTxnRows.map(t => {
             /* Same sign rule the statements use, so this list and a statement
                cannot disagree about which way the money went. */
-            const out = ['withdrawal','investment','reinvestment','fee','platform_fee','gift_sent'].includes(t.type);
+            const out = TXN_OUTFLOW_TYPES.includes(t.type);
             return `<tr style="border-top:1px solid var(--border)">
             <td style="padding:7px 9px"><span class="badge badge--gray">${_esc(t.type)}</span></td>
             <td style="padding:7px 9px;text-align:right;font-weight:700;color:${out ? '#ef4444' : '#22c55e'}">${out ? '-' : ''}${Utils.rand(Math.abs(parseFloat(t.amount) || 0))}</td>
@@ -3642,7 +3739,7 @@ async function viewInvestor(id) {
         <tbody>${txns.length ? txns.map(t => `
           <tr>
             <td>${Utils.statusBadge(t.type)}</td>
-            <td class="${['investment','reinvestment','withdrawal','fee'].includes(t.type)?'td-red':'td-green'} fw-700">${['investment','reinvestment','withdrawal','fee'].includes(t.type)?'-':'+'}${Utils.rand(Math.abs(parseFloat(t.amount)||0))}</td>
+            <td class="${TXN_OUTFLOW_TYPES.includes(t.type)?'td-red':'td-green'} fw-700">${TXN_OUTFLOW_TYPES.includes(t.type)?'-':'+'}${Utils.rand(Math.abs(parseFloat(t.amount)||0))}</td>
             <td>${Utils.statusBadge(t.status)}</td>
             <td class="td-muted" style="font-size:0.78rem;font-family:monospace">${_esc(t.reference)||'—'}</td>
             <td class="td-muted" style="font-size:0.78rem;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${_esc(t.description||t.notes)||'—'}</td>
@@ -3862,7 +3959,7 @@ async function viewInvestor(id) {
       </div>
     </div>
     <table class="data-table">
-      <thead><tr><th>Name</th><th>Type</th><th>Wallet</th><th>Invested</th><th>KYC</th><th></th></tr></thead>
+      <thead><tr><th>Name</th><th>Account No.</th><th>Type</th><th>Wallet</th><th>Invested</th><th>KYC</th><th></th></tr></thead>
       <tbody>
         ${invSubAccounts.map(sa => {
           const saInvs = invsts.filter(i => i.sub_account_id === sa.id);
@@ -3871,6 +3968,14 @@ async function viewInvestor(id) {
           const kycCls = sa.kyc_status === 'approved' ? 'badge--green' : sa.kyc_status === 'under_review' ? 'badge--yellow' : 'badge--grey';
           return `<tr>
             <td style="font-weight:600">${_esc(sa.name)}</td>
+            <!-- The number the client quotes and staff are asked for. It
+                 was on the sub-account's own screen and on the investor
+                 list, and missing from the one table that lists a
+                 client's sub-accounts together — so the way to read it
+                 off was to open each one in turn. Monospaced and in the
+                 same gold as the parent's account number above, because
+                 it is the same kind of thing. -->
+            <td style="font-family:monospace;font-size:0.76rem;color:#ffe86a;font-weight:700;white-space:nowrap">${_esc(sa.sa_reference || '—')}</td>
             <td style="font-size:0.78rem;text-transform:capitalize">${(sa.account_type||'').replace(/_/g,' ')}</td>
             <td style="font-weight:700;font-variant-numeric:tabular-nums">${Utils.rand(sa.wallet_balance)}</td>
             <td style="font-weight:700;font-variant-numeric:tabular-nums">${Utils.rand(invested)}</td>
@@ -4563,28 +4668,17 @@ function _exportRewardsCSV() {
   Toast.success(`Exported ${rows.length} row${rows.length === 1 ? '' : 's'}`);
 }
 
-async function depositToInvestor(investorId, investorName, currentBalance) {
-  const amtStr = prompt(`Add funds to ${investorName}'s wallet.\nCurrent balance: ${Utils.rand(currentBalance)}\n\nEnter amount (R):`);
-  if (!amtStr) return;
-  const amount = parseFloat(amtStr);
-  if (!amount || amount <= 0) { Toast.error('Invalid amount'); return; }
-  try {
-    // Creating a completed deposit transaction triggers the server-side wallet
-    // credit hook atomically — do NOT also update wallet_balance directly or
-    // the balance is credited twice.
-    await API.transactions.create({
-      id:          Utils.genId('TXN'),
-      investor_id: investorId,
-      type:        'deposit',
-      amount,
-      status:      'completed',
-      reference:   `ADMIN-DEP-${Date.now()}`,
-      description: `Admin manual deposit — wallet top-up for ${investorName}`,
-    });
-    Toast.success(`${Utils.rand(amount)} added to ${investorName}'s wallet`);
-    Modal.close('investorDetailModal');
-    await loadInvestors();
-  } catch (e) { Toast.error('Failed to add funds'); }
+/* THE SAME ENDPOINT THE RECONCILIATION SCREEN USES, which it did not
+   before. This posted a completed deposit row to the tables API, which
+   credits the right wallet but runs NO AML ASSESSMENT and writes no
+   wallet.manual_credit audit entry — so the console had two ways to put
+   money into a wallet by hand, and the one on the investor list, reached
+   through a browser prompt() with no notes field and no confirmation,
+   was the unwatched one. On a platform where the largest deposits arrive
+   by bank transfer and are credited by hand, that is the path the rules
+   most need to see. Both now go through /api/admin/manual-credit. */
+function depositToInvestor(investorId, investorName) {
+  openManualCreditModal(investorId, investorName);
 }
 
 async function _recalcInvestorWallet(investorId, investorName, btn) {
@@ -5977,7 +6071,7 @@ function renderKYCTable() {
       <td><input type="checkbox" class="kyc-cb" value="${k.id}" ${!canSelect ? 'disabled' : ''} ${_kycSelected.has(k.id) ? 'checked' : ''} onchange="toggleKycRow('${k.id}', this.checked)" style="${canSelect ? 'cursor:pointer;width:16px;height:16px;accent-color:#fec24f' : 'opacity:0.3;width:16px;height:16px'}"></td>
       <td><div class="td-strong clip">${kName} ${notesIndicator}</div><div class="td-muted clip">${k.investor_id}</div>${_isSubAcctDoc ? `<div style="margin-top:3px"><span style="font-size:0.62rem;font-weight:700;color:#eda5ff;background:rgba(237,165,255,0.1);border:1px solid rgba(237,165,255,0.25);border-radius:4px;padding:1px 5px"><i class="fa-solid fa-layer-group" style="margin-right:3px;font-size:0.58rem"></i>Sub Account</span></div>` : ''}</td>
       <td>${docTypeCell}</td>
-      <td class="td-muted clip">${k.file_name || 'Not uploaded'}</td>
+      <td class="td-muted clip">${_esc(k.file_name || 'Not uploaded')}</td>
       <td>${Utils.statusBadge(k.status)}</td>
       <td class="td-muted">${Utils.date(k.submitted_at || k.submitted_date || k.created_at)}${kExpLabel}</td>
       <td>
@@ -7269,7 +7363,7 @@ function renderProductsGrid() {
             <div style="width:36px;height:36px;border-radius:10px;background:${p.color || '#656565'}22;color:${p.color || '#656565'};display:flex;align-items:center;justify-content:center;flex-shrink:0"><i class="fa-solid ${p.icon || 'fa-box'}"></i></div>
             <div>
               <div class="pool-card__name">${p.label || p.product_type}</div>
-              <div class="pool-card__partner">${p.product_type}${p.partner_name ? ' · ' + p.partner_name : ''}</div>
+              <div class="pool-card__partner">${p.product_type}${_esc(p.partner_name ? ' · ' + p.partner_name : '')}</div>
             </div>
           </div>
           ${p.is_active ? '<span class="badge badge--green">Active</span>' : '<span class="badge badge--gray">Hidden</span>'}
@@ -7282,7 +7376,7 @@ function renderProductsGrid() {
         <div style="font-size:0.7rem;color:var(--text-dim);margin-top:6px">${avgSub}</div>
         <div style="font-size:0.72rem;color:var(--text-muted);margin-top:8px">
           <i class="fa-solid ${p.factsheet_url ? 'fa-file-pdf' : 'fa-file-circle-xmark'}" style="color:${p.factsheet_url ? '#ef4444' : 'var(--text-muted)'}"></i>
-          ${p.factsheet_url ? (p.factsheet_name || 'Factsheet loaded') : 'No factsheet'}
+          ${_esc(p.factsheet_url ? (p.factsheet_name || 'Factsheet loaded') : 'No factsheet')}
           ${p.display_on_homepage ? ' · <i class="fa-solid fa-house"></i> on home page' : ''}
         </div>
         <div class="pool-card__actions">
@@ -7363,6 +7457,7 @@ function editProduct(id) {
   document.getElementById('prodSort').value        = p.sort_order || 0;
   document.getElementById('prodBenchmark').value   = p.benchmark_rate || '';
   document.getElementById('prodPerfFee').value     = p.performance_fee_pct || '';
+  _prodSplitHint();
   document.getElementById('prodPartner').value     = p.partner_name || '';
   document.getElementById('prodSector').value      = p.sector || '';
   /* Postgres BOOLEAN comes back as true/false through the JSON API, but a
@@ -7383,7 +7478,7 @@ function editProduct(id) {
   const ff = document.getElementById('prodFactsheetFile'); if (ff) ff.value = '';
   document.getElementById('prodFactsheetCurrent').innerHTML = p.factsheet_url
     ? `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-         <span style="font-size:0.82rem;color:var(--text-muted)">Current: <strong>${p.factsheet_name || 'factsheet'}</strong> — uploading a new file replaces it.</span>
+         <span style="font-size:0.82rem;color:var(--text-muted)">Current: <strong>${_esc(p.factsheet_name || 'factsheet')}</strong> — uploading a new file replaces it.</span>
          <button class="btn btn--danger btn--sm" type="button" onclick="removeProductFactsheet('${p.id}')"><i class="fa-solid fa-trash"></i> Remove</button>
        </div>`
     : '<span style="font-size:0.82rem;color:var(--text-muted)">No factsheet loaded yet.</span>';
@@ -7770,7 +7865,7 @@ function renderPoolsGrid() {
         <div class="pool-card__header">
           <div>
             <div class="pool-card__name">${_esc(p.name)}</div>
-            <div class="pool-card__partner">${p.partner_name}</div>
+            <div class="pool-card__partner">${_esc(p.partner_name)}</div>
           </div>
           <div class="flex-center gap-8">
             <span class="badge ${pi.badgeClass}"><i class="fa-solid ${pi.icon}"></i> ${pi.label}</span>
@@ -7986,7 +8081,7 @@ async function viewPoolInvestors(poolId) {
             ${investors.map(r => {
               const name = `${r.first_name||''} ${r.last_name||''}`.trim() || r.investor_id;
               const acctCell = r.sub_account_id
-                ? `<div style="font-size:0.72rem;font-weight:700;color:#eda5ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${r.sub_account_id}">${r.sub_account_name||'Sub Account'}</div><div style="font-size:0.62rem;color:var(--text-muted);font-family:monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.sub_account_type||''}</div>`
+                ? `<div style="font-size:0.72rem;font-weight:700;color:#eda5ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${r.sub_account_id}">${_esc(r.sub_account_name||'Sub Account')}</div><div style="font-size:0.62rem;color:var(--text-muted);font-family:monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${r.sub_account_type||''}</div>`
                 : `<span style="font-family:monospace;font-size:0.75rem;color:var(--gold)">${r.investor_id}</span>`;
               const isCancelled = r.investment_status === 'cancelled';
               // Returns are posted on the pool (actual_rate); they are not written back
@@ -8003,7 +8098,7 @@ async function viewPoolInvestors(poolId) {
                  Only ids go into the attribute; a pool name could contain a
                  quote and would terminate it. */
               return `<tr style="cursor:pointer;${isCancelled ? 'opacity:0.5;' : ''}" onclick="viewInvestmentDetail('${r.investment_id}','${_currentPoolId}','pool');Modal.close('poolInvestorsModal')">
-                <td><div class="td-strong clip">${name}</div><div class="td-muted clip" style="font-size:0.7rem">${r.email||''}</div></td>
+                <td><div class="td-strong clip">${_esc(name)}</div><div class="td-muted clip" style="font-size:0.7rem">${_esc(r.email||'')}</div></td>
                 <td class="clip">${acctCell}</td>
                 <td class="td-gold fw-700 clip">${Utils.rand(r.amount)}</td>
                 <td class="clip" style="font-size:0.78rem;color:#f97316">${r.upfront_fee > 0 ? Utils.rand(r.upfront_fee) : '—'}</td>
@@ -10256,7 +10351,10 @@ function renderTxnTable() {
     return;
   }
 
-  const typeColors = { deposit: 'green', withdrawal: 'red', investment: 'blue', reinvestment: 'purple', return: 'gold', payout: 'green', matured_funds: 'green', fee: 'orange', referral_bonus: 'purple', transfer_in: 'green', transfer_out: 'red' };
+  const typeColors = { deposit: 'green', withdrawal: 'red', investment: 'blue', reinvestment: 'purple', return: 'gold', payout: 'green', matured_funds: 'green', fee: 'orange', platform_fee: 'orange', referral_bonus: 'purple', transfer_in: 'green', transfer_out: 'red',
+    /* A gift leaves one wallet and arrives in another, so the pair reads the
+       way a transfer does; a cancellation is the money coming back. */
+    gift_sent: 'red', gift_received: 'green', gift_cancelled: 'green' };
 
   body.innerHTML = page.map(t => {
     const isPendingDeposit = t.type === 'deposit' && t.status === 'pending';
@@ -10283,7 +10381,7 @@ function renderTxnTable() {
         : ''}</td>
       <td><div class="td-strong clip">${invName}</div></td>
       <td><span class="badge badge--${typeColors[t.type] || 'gray'}">${t.type?.replace(/_/g, ' ') || '—'}</span></td>
-      <td class="${['investment','reinvestment','withdrawal','fee'].includes(t.type)?'td-red':'td-green'} fw-700">${['investment','reinvestment','withdrawal','fee'].includes(t.type)?'-':'+'}${Utils.rand(Math.abs(parseFloat(t.amount)||0))}</td>
+      <td class="${TXN_OUTFLOW_TYPES.includes(t.type)?'td-red':'td-green'} fw-700">${TXN_OUTFLOW_TYPES.includes(t.type)?'-':'+'}${Utils.rand(Math.abs(parseFloat(t.amount)||0))}</td>
       <td>${statusCell}</td>
       <td class="td-muted clip" style="font-size:0.75rem">${_esc(t.reference || '—')}${t.reference ? `<button class="copy-btn" onclick='copyToClipboard(${_esc(JSON.stringify(t.reference))},this)' title="Copy reference"><i class="fa-regular fa-copy"></i></button>` : ''}</td>
       <td class="td-muted" style="font-size:0.75rem"><div class="clip">${_esc(t.description || '—')}</div>${proofLink}</td>
@@ -10348,7 +10446,7 @@ function applyTxnFilters(opts) {
        unrelated id on the row — an operator holding one of the two strings
        should not have to know which one they are holding. */
     const mq = !q || `${invName} ${t.reference || ''} ${t.description || ''} ${t.id || ''}`.toLowerCase().includes(q);
-    const mt = !tp || t.type === tp;
+    const mt = !tp || (TXN_TYPE_FAMILIES[tp] ? TXN_TYPE_FAMILIES[tp].includes(t.type) : t.type === tp);
     /* A row with no status reads as pending everywhere else in the console,
        so it has to filter as pending here too — otherwise the queue count on
        the dashboard and the queue you can actually see disagree. */
@@ -10676,6 +10774,258 @@ async function saveNewTicket(btn) {
       await loadSupport();
     } catch (e) { Toast.error('Failed to create ticket: ' + (e.message || 'unknown')); }
   });
+}
+
+/* ═════════════════════════════════════════════
+   GIFTS
+
+   A gift was only ever visible as two rows in the Transaction Ledger that
+   nothing joined — gift_sent against the sender and, if it was claimed,
+   gift_received against the recipient. The gift itself, who sent it to whom
+   and whether it ever arrived, was on no screen at all.
+
+   FOUR STATES, NOT THREE. The table stores 'pending' for a gift waiting on
+   a claim AND for one whose claim link stopped working, because nothing
+   sweeps expires_at. Only one of the two is anybody's problem, so the server
+   derives a lapsed flag (routes/gifts.js, in SQL, on the database's clock)
+   and the console treats it as a state of its own: counted, badged, and the
+   one thing the nav badge points at.
+   ═════════════════════════════════════════════ */
+let giftRows = [], giftFiltered = [], giftTotals = null, giftPage = 1, giftTruncated = false;
+const GIFT_PG_SIZE = 25;
+
+/* The state a gift is really in, in one word.
+
+   LAPSED AND EXPIRED ARE NOT THE SAME THING, and collapsing them would have
+   been the whole point of this screen pointed at the wrong rows.
+
+   'lapsed' is derived: status is still 'pending', the expiry date has gone
+   by, and the money left a LIVE wallet on this platform when the gift was
+   sent. That is somebody to contact.
+
+   'expired' is stored, and only the Firebase import writes it (see
+   server/scripts/import-firebase-gifts.js, EXPIRED → expired). That script
+   writes no transactions and touches no wallet — the rows are history from
+   the system before this one, closed there. Reading them as lapsed would
+   have sent staff chasing money that never left an SV wallet, with a
+   confident figure beside it. They are shown, and they are not counted as
+   anybody's problem. */
+function _giftState(g) {
+  if (!g) return 'awaiting';
+  if (g.status === 'claimed')   return 'claimed';
+  if (g.status === 'cancelled') return 'cancelled';
+  if (g.status === 'expired')   return 'expired';
+  if (g.status === 'pending')   return g.lapsed ? 'lapsed' : 'awaiting';
+  return g.status;
+}
+
+const GIFT_STATES = {
+  claimed:   ['badge--green',  'Claimed',   'The money is in the recipient’s wallet.'],
+  awaiting:  ['badge--orange', 'Waiting',   'Sent to somebody with no account yet. The claim link still works.'],
+  lapsed:    ['badge--red',    'Lapsed',    'Never claimed and past the expiry date. The money has left the sender’s wallet and belongs to nobody.'],
+  cancelled: ['badge--gray',   'Cancelled', 'The sender cancelled it and the money went back to their wallet.'],
+  expired:   ['badge--gray',   'Expired (imported)', 'Imported from the previous system, where it had already expired. No wallet on this platform was debited for it.'],
+};
+
+function _giftStateBadge(g) {
+  const s = _giftState(g);
+  const row = GIFT_STATES[s];
+  if (!row) return `<span class="badge badge--gray">${_esc(s)}</span>`;
+  return `<span class="badge ${row[0]}" title="${_esc(row[2])}">${row[1]}</span>`;
+}
+
+/* Who sent it and who it went to. A recipient with no account has no name on
+   investors, only the email the sender typed — which is the only thing
+   identifying them, so it is what the column falls back to. */
+const _giftFrom = g => [g.sender_first, g.sender_last].filter(Boolean).join(' ').trim()
+                       || g.sender_id || '—';
+const _giftTo   = g => [g.recipient_first, g.recipient_last].filter(Boolean).join(' ').trim()
+                       || (g.recipient_name || '').trim() || g.recipient_email || '—';
+const _giftSent = g => g.sent_at || g.created_at;
+const _giftAmt  = g => Math.abs(parseFloat(g.amount) || 0);
+
+const GIFT_SORT = {
+  _sent:   g => { const t = new Date(_giftSent(g)).getTime(); return isNaN(t) ? null : t; },
+  _from:   g => _giftFrom(g).toLowerCase(),
+  _to:     g => _giftTo(g).toLowerCase(),
+  _amount: g => _giftAmt(g),
+  _state:  g => _giftState(g),
+};
+
+async function loadGifts() {
+  const body = document.getElementById('giftBody');
+  try {
+    const res = await API._fetch('GET', 'gifts/admin', null, { limit: 2000 });
+    giftRows      = (res && res.data) || [];
+    giftTotals    = (res && res.totals) || null;
+    giftTruncated = !!(res && res.truncated);
+    _giftStats();
+    applyGiftFilters();
+  } catch (e) {
+    console.error('[gifts]', e);
+    Toast.error('Could not load gifts' + (e && e.message ? ` — ${e.message}` : ''));
+    if (body) body.innerHTML = _emptyRow('fa-triangle-exclamation', 'Gifts could not be loaded',
+      (e && e.message) || 'The server did not answer.', 7);
+  }
+}
+
+/* The cards and the nav badge.
+
+   THE FIGURES COME FROM THE SERVER'S AGGREGATE, not from giftRows. The list
+   is capped at 2 000; a card summing the rows it was handed would report a
+   total that quietly shrank as the table outgrew the cap, and it would look
+   like a number rather than a bug. */
+function _giftStats() {
+  const t = giftTotals || {};
+  const n = v => Number(v) || 0;
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  set('gift-total',          Utils.rand(n(t.total)));
+  set('gift-count',          n(t.gifts));
+  set('gift-claimed',        Utils.rand(n(t.claimed_amount)));
+  set('gift-claimed-count',  n(t.claimed));
+  set('gift-awaiting',       Utils.rand(n(t.awaiting_amount)));
+  set('gift-awaiting-count', n(t.awaiting));
+  set('gift-lapsed',         Utils.rand(n(t.lapsed_amount)));
+  set('gift-lapsed-count',   n(t.lapsed));
+
+  const lapsed = n(t.lapsed);
+  const badge = document.getElementById('giftBadge');
+  if (badge) { badge.textContent = lapsed; badge.style.display = lapsed ? '' : 'none'; }
+
+  /* WHAT TO DO ABOUT IT, not just how much of it there is. Staff cannot
+     cancel a gift: DELETE /api/gifts/:id is scoped to the sender, so only the
+     client who sent it can get the money back, from their own portal. A
+     number with no action beside it is a number people stop reading. */
+  const notice = document.getElementById('giftLapsedNotice');
+  if (notice) {
+    if (!lapsed) { notice.style.display = 'none'; notice.innerHTML = ''; }
+    else {
+      notice.style.display = 'block';
+      notice.innerHTML = `<div style="border:1px solid rgba(249,115,22,0.35);background:rgba(249,115,22,0.07);border-radius:10px;padding:12px 14px;display:flex;gap:11px;align-items:flex-start">
+        <i class="fa-solid fa-triangle-exclamation" style="color:#f97316;margin-top:2px"></i>
+        <div style="font-size:0.82rem;line-height:1.55">
+          <strong>${Utils.rand(n(t.lapsed_amount))} across ${lapsed} gift${lapsed === 1 ? '' : 's'} has left a client’s wallet and was never claimed.</strong>
+          The claim link stopped working on the expiry date and nothing refunds these on its own.
+          The sender gets the money back by opening <em>Send a Gift</em> in their own portal and
+          using <em>Cancel &amp; Refund</em> — staff cannot do it for them, so these are clients to contact.
+          <button class="btn btn--ghost btn--sm" style="margin-left:8px" onclick="setGiftFilter('lapsed')">Show them</button>
+        </div></div>`;
+    }
+  }
+}
+
+/* Used by the stat cards and by the notice above, so a figure and the rows
+   behind it are always one click apart. */
+function setGiftFilter(state) {
+  const sel = document.getElementById('giftStateFilter');
+  if (!sel) return;
+  sel.value = state;
+  applyGiftFilters();
+}
+
+function applyGiftFilters() {
+  const q     = (document.getElementById('giftSearch')?.value || '').trim().toLowerCase();
+  const state = document.getElementById('giftStateFilter')?.value || '';
+
+  giftFiltered = giftRows.filter(g => {
+    /* The recipient's email is searchable because for a recipient with no
+       account it is the only handle anybody has on them. */
+    const hay = `${_giftFrom(g)} ${_giftTo(g)} ${g.recipient_email || ''} ${g.sender_email || ''} ${g.id || ''}`.toLowerCase();
+    if (q && !hay.includes(q)) return false;
+    if (state && _giftState(g) !== state) return false;
+    return true;
+  });
+
+  giftPage = 1;
+  renderGiftTable();
+}
+
+function renderGiftTable() {
+  const body = document.getElementById('giftBody');
+  if (!body) return;
+
+  const ordered = _sortState.gifts?.key
+    ? _sortRows('gifts', giftFiltered, GIFT_SORT)
+    : giftFiltered;
+
+  const pages = Math.ceil(ordered.length / GIFT_PG_SIZE) || 1;
+  if (giftPage > pages) giftPage = pages;
+  const page = ordered.slice((giftPage - 1) * GIFT_PG_SIZE, giftPage * GIFT_PG_SIZE);
+
+  if (!page.length) {
+    body.innerHTML = giftRows.length
+      ? _emptyRow('fa-filter-circle-xmark', 'No matching gifts', 'Try clearing the search or the state filter.', 7)
+      : _emptyRow('fa-gift', 'No gifts yet', 'A gift appears here the moment one client sends another money from their wallet.', 7);
+  } else {
+    body.innerHTML = page.map(g => {
+      const state = _giftState(g);
+      const to    = _giftTo(g);
+      const email = (g.recipient_email || '').trim();
+      /* An account, or an email and nothing else. The difference decides
+         whether the money moved or is still in the air, so it is on the row
+         rather than something to work out from the state badge. */
+      const toSub = g.recipient_id
+        ? (email && email.toLowerCase() !== to.toLowerCase() ? _esc(email) : 'Has an account')
+        : `${_esc(email) || '—'} · no account yet`;
+      /* Claimed: when. Still waiting, or lapsed: when the link stops or
+         stopped working. Cancelled: neither applies. */
+      const when = state === 'claimed'
+        ? (g.claimed_at ? `Claimed ${Utils.date(g.claimed_at)}` : 'Claimed')
+        : state === 'cancelled'
+          ? '—'
+          : g.expires_at
+            ? `${state === 'lapsed' ? 'Expired' : 'Expires'} ${Utils.date(g.expires_at)}`
+            : '—';
+      const msg = (g.message || '').trim();
+      return `<tr>
+        <td style="padding-left:14px" class="td-muted">${Utils.date(_giftSent(g))}</td>
+        <td><div class="td-strong clip">${_esc(_giftFrom(g))}</div>
+            <div class="td-muted clip" style="font-size:0.7rem">${_esc(g.sender_id || '')}</div></td>
+        <td><div class="td-strong clip">${_esc(to)}</div>
+            <div class="td-muted clip" style="font-size:0.7rem">${toSub}</div></td>
+        <td class="fw-700">${Utils.rand(_giftAmt(g))}</td>
+        <td>${_giftStateBadge(g)}</td>
+        <td class="td-muted" style="font-size:0.75rem">${_esc(when)}</td>
+        <td class="td-muted" style="font-size:0.75rem"><div class="clip" title="${_esc(msg)}">${_esc(msg) || '—'}</div></td>
+      </tr>`;
+    }).join('');
+  }
+
+  const footer = document.getElementById('giftFooter');
+  if (footer) {
+    footer.textContent = `${ordered.length} of ${giftRows.length} gift${giftRows.length === 1 ? '' : 's'}`
+      + (giftTruncated ? ' — showing the most recent 2 000; the figures above cover every gift' : '');
+  }
+  _setRefreshLabel('giftRefreshed', 'gifts');
+
+  const pag = document.getElementById('giftPagination');
+  if (pag) pag.innerHTML = [
+    giftPage > 1 ? `<button class="page-btn" onclick="giftPage--;renderGiftTable()">&#8249; Prev</button>`
+                 : `<button class="page-btn" disabled style="opacity:0.35">&#8249; Prev</button>`,
+    `<span class="page-btn active" style="cursor:default;min-width:60px;text-align:center">${giftPage} / ${pages}</span>`,
+    giftPage < pages ? `<button class="page-btn" onclick="giftPage++;renderGiftTable()">Next &#8250;</button>`
+                     : `<button class="page-btn" disabled style="opacity:0.35">Next &#8250;</button>`,
+  ].join('');
+}
+
+/* The rows on screen, not the whole table: somebody who filtered to the
+   lapsed gifts wants a list of people to ring, not every gift ever sent. */
+function exportGiftsCSV() {
+  if (!giftRows.length) { Toast.error('Load gifts first'); return; }
+  const rows = giftFiltered.length ? giftFiltered : giftRows;
+  const headers = ['Gift ID', 'Sent', 'Time', 'From', 'From ID', 'To', 'To email', 'To ID',
+                   'Amount', 'State', 'Claimed', 'Expires', 'Message'];
+  const out = [headers, ...rows.map(g => [
+    g.id, Utils.csvDate(_giftSent(g)), Utils.csvTime(_giftSent(g)),
+    _giftFrom(g), g.sender_id || '',
+    _giftTo(g), g.recipient_email || '', g.recipient_id || '',
+    _giftAmt(g), (GIFT_STATES[_giftState(g)] || [, _giftState(g)])[1],
+    g.claimed_at ? Utils.csvDate(g.claimed_at) : '',
+    g.expires_at ? Utils.csvDate(g.expires_at) : '',
+    (g.message || '').trim(),
+  ])];
+  _downloadCSV(out, `gifts-${new Date().toISOString().slice(0, 10)}.csv`);
+  Toast.success(`Exported ${rows.length} gift${rows.length === 1 ? '' : 's'}`);
 }
 
 async function loadSupport() {
@@ -11471,9 +11821,18 @@ async function loadAnalytics(force) {
     const now = Date.now();
     const thirtyDays = 30 * 86400000;
     const newInvestors = STATE.investors.filter(i => now - new Date(i.date_joined) < thirtyDays).length;
-    const referred = STATE.investors.filter(i => i.referred_by).length;
     document.getElementById('an-monthlynew').textContent = newInvestors;
-    document.getElementById('an-referrals').textContent = referred;
+    /* The count comes from the server. It was counted here, from STATE.investors
+       — which holds however many clients this session has loaded, so on a book
+       larger than one page the card understated the referrals it was reporting.
+       The cached figure is shown at once and corrected when the answer arrives;
+       if it never does, the card says so rather than keep a number it cannot
+       stand behind. */
+    const refEl = document.getElementById('an-referrals');
+    refEl.textContent = STATE.investors.filter(i => i.referred_by).length;
+    API._fetch('GET', 'referrals/admin', null, { summary: 1 })
+      .then(r => { refEl.textContent = Number(r.totals.referred); refEl.title = ''; })
+      .catch(() => { refEl.title = 'Counted from the clients loaded in this session — the full count could not be fetched.'; });
 
     /* Achieved, not contracted. This averaged annual_rate — the benchmark —
        and presented it as the cattle return, which is the projected figure the
@@ -12547,7 +12906,7 @@ function renderInvestFunnel(data, panel) {
         const conv = r.opened > 0 ? Math.round(r.confirmed / r.opened * 100) : 0;
         const col  = conv >= 60 ? '#22c55e' : conv >= 30 ? '#fec24f' : '#ef4444';
         return `<tr>
-          <td style="padding:6px 8px;font-size:0.78rem;color:var(--text)">${r.product_type || '—'}</td>
+          <td style="padding:6px 8px;font-size:0.78rem;color:var(--text)">${_esc(r.product_type || '—')}</td>
           <td style="padding:6px 8px;font-size:0.78rem;text-align:right">${r.opened.toLocaleString()}</td>
           <td style="padding:6px 8px;font-size:0.78rem;text-align:right">${r.confirmed.toLocaleString()}</td>
           <td style="padding:6px 8px;font-size:0.78rem;font-weight:700;color:${col};text-align:right">${conv}%</td>
@@ -12796,7 +13155,7 @@ function renderSignupFriction(data, panel) {
     ? top_errors.slice(0, 6).map(e => `
         <tr>
           <td style="padding:6px 8px;font-size:0.75rem;color:var(--text-muted);white-space:nowrap">Step ${e.step}</td>
-          <td style="padding:6px 8px;font-size:0.75rem;color:var(--text);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${e.error_message}">${e.error_message}</td>
+          <td style="padding:6px 8px;font-size:0.75rem;color:var(--text);max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${_esc(e.error_message)}">${_esc(e.error_message)}</td>
           <td style="padding:6px 8px;font-size:0.75rem;font-weight:700;color:#ef4444;text-align:right">${e.count}</td>
         </tr>`).join('')
     : '<tr><td colspan="3" style="padding:12px;font-size:0.78rem;color:var(--text-muted);text-align:center">No errors recorded yet</td></tr>';
@@ -12806,7 +13165,7 @@ function renderSignupFriction(data, panel) {
     ? top_error_fields.slice(0, 6).map(f => `
         <tr>
           <td style="padding:6px 8px;font-size:0.75rem;color:var(--text-muted);white-space:nowrap">Step ${f.step}</td>
-          <td style="padding:6px 8px;font-size:0.75rem;font-weight:600;color:var(--text)">${f.field_name}</td>
+          <td style="padding:6px 8px;font-size:0.75rem;font-weight:600;color:var(--text)">${_esc(f.field_name)}</td>
           <td style="padding:6px 8px;font-size:0.75rem;font-weight:700;color:#f97316;text-align:right">${f.count}</td>
         </tr>`).join('')
     : '<tr><td colspan="3" style="padding:12px;font-size:0.78rem;color:var(--text-muted);text-align:center">No field data yet</td></tr>';
@@ -12856,7 +13215,7 @@ function renderSignupFriction(data, panel) {
       </div>` : ''}
       <div style="background:rgba(255,130,21,0.08);border-radius:8px;padding:10px 12px">
         <div style="font-size:0.65rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;margin-bottom:3px">Top Error</div>
-        <div style="font-size:0.82rem;font-weight:700;color:#f97316;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">${top_errors[0]?.error_message?.slice(0, 40) || '—'}</div>
+        <div style="font-size:0.82rem;font-weight:700;color:#f97316;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:140px">${_esc(top_errors[0]?.error_message?.slice(0, 40) || '—')}</div>
         <div style="font-size:0.65rem;color:var(--text-muted)">${top_errors[0] ? top_errors[0].count + ' occurrences' : 'no errors yet'}</div>
       </div>
     </div>
@@ -13066,10 +13425,35 @@ async function loadSettings() {
   }
 }
 
+/* Which table holds THIS session's second factor.
+   The console is reachable through two doors and they run on different identity
+   tables: /team/login.html is email + PIN against `employees`, /login.html is
+   email + password against `users`. A second factor is only any use on the door
+   you actually come through, so this reuses the same test that decides which
+   login page you are sent back to — the door you would return to is the door
+   whose authenticator you enrol here. */
+function _tfaBase() {
+  return _staffSession() ? '/api/auth/staff-2fa' : '/api/auth/2fa';
+}
+
 async function tfa_loadStatus() {
   try {
-    const res = await fetch('/api/auth/2fa/status', { credentials: 'include' });
-    const { enabled } = await res.json();
+    const res = await fetch(`${_tfaBase()}/status`, { credentials: 'include' });
+    const { enabled, recoveryCodesLeft } = await res.json();
+    const door = document.getElementById('tfa-which-door');
+    if (door) {
+      door.innerHTML = _staffSession()
+        ? '<i class="fa-solid fa-circle-info"></i> This protects the <strong>staff PIN login</strong> — the email and 6-digit PIN at <code>/team/login.html</code>, which is how you signed in.'
+        : '<i class="fa-solid fa-circle-info"></i> This protects the <strong>email and password login</strong> at <code>/login.html</code>, which is how you signed in.';
+    }
+    const codes = document.getElementById('tfa-codes-left');
+    if (codes) {
+      /* Recovery codes are the only way back in without the phone, so the count
+         is worth showing: at zero, losing the phone means asking another admin. */
+      codes.textContent = (enabled && typeof recoveryCodesLeft === 'number')
+        ? `${recoveryCodesLeft} unused recovery code${recoveryCodesLeft === 1 ? '' : 's'} left`
+        : '';
+    }
     const badge = document.getElementById('tfa-status-badge');
     const enableBtn = document.getElementById('tfa-enable-btn');
     const disableBtn = document.getElementById('tfa-disable-btn');
@@ -13078,35 +13462,123 @@ async function tfa_loadStatus() {
       badge.style.background = enabled ? 'rgba(34,197,94,.15)' : 'rgba(239,68,68,.12)';
       badge.style.color = enabled ? '#22c55e' : '#ef4444';
     }
-    if (enableBtn) enableBtn.style.display = enabled ? 'none' : '';
-    if (disableBtn) disableBtn.style.display = enabled ? '' : 'none';
+    /* With two-factor required on staff accounts there is nothing to switch
+       off: an account with no authenticator cannot be signed into, so the
+       only sensible action on an enrolled account is changing phones. The
+       Disable button is therefore never shown to staff, and the server
+       refuses the call as well — a hidden button is not a control. */
+    const replaceBtn = document.getElementById('tfa-replace-btn');
+    const note = document.getElementById('tfa-required-note');
+    const staff = !!_staffSession();
+    const mandatory = staff || ['admin', 'director'].includes(Auth?.getUser?.()?.role);
+    /* There is no in-console enrolment for staff any more: setting up an
+       authenticator happens at the sign-in screen, because that is the only
+       moment a staff member can be without one. Offering a Set Up button here
+       would point at an endpoint that no longer exists, so for a staff session
+       it stays hidden and the note explains where setup lives. */
+    const canEnrolHere = !staff;
+    if (enableBtn) enableBtn.style.display = (!enabled && canEnrolHere) ? '' : 'none';
+    if (replaceBtn) replaceBtn.style.display = (enabled && mandatory) ? '' : 'none';
+    if (disableBtn) disableBtn.style.display = (enabled && !mandatory) ? '' : 'none';
+    if (note) {
+      note.style.display = (mandatory || (!enabled && staff)) ? '' : 'none';
+      note.innerHTML = (!enabled && staff)
+        ? '<i class="fa-solid fa-circle-info" style="margin-right:4px"></i> Set up at the staff sign-in screen — sign out and in again to do it.'
+        : '<i class="fa-solid fa-lock" style="margin-right:4px"></i> Required on staff accounts — it cannot be switched off.';
+    }
+    _tfaMode = 'enable';
     tfaCancelSetup();
     tfaCancelDisable();
   } catch (e) { console.error('[tfa_loadStatus]', e); }
 }
 
-async function tfaStartSetup() {
+/* Which of the two things step 1 is doing: a first enrolment, or swapping the
+   secret for a new phone. They share the QR screen and differ in what they
+   submit, so one flag beats two near-identical screens. */
+let _tfaMode = 'enable';
+
+async function tfaStartReplace() {
+  _tfaMode = 'replace';
   try {
-    const res = await fetch('/api/auth/2fa/setup', { method: 'POST', credentials: 'include' });
+    const res = await fetch(`${_tfaBase()}/setup`, { method: 'POST', credentials: 'include' });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Could not start');
+    _tfa2FASecret = d.secret;
+    _tfaRenderQr(d.uri, d.secret);
+    document.getElementById('tfa-current-wrap').style.display = '';
+    document.getElementById('tfa-new-code-label').style.display = '';
+    const btn = document.getElementById('tfa-confirm-btn');
+    if (btn) btn.innerHTML = '<i class="fa-solid fa-check"></i> Switch to this phone';
+    document.getElementById('tfa-current-code').value = '';
+    setTimeout(() => document.getElementById('tfa-current-code')?.focus(), 100);
+  } catch (e) { Toast.error('Could not start: ' + e.message); }
+}
+
+function _tfaRenderQr(uri, secret) {
+  const container = document.getElementById('tfa-qr-container');
+  if (container) {
+    container.innerHTML = '';
+    if (typeof QRCode !== 'undefined') {
+      new QRCode(container, { text: uri, width: 164, height: 164, correctLevel: QRCode.CorrectLevel.M });
+    } else {
+      container.innerHTML = '<div style="font-size:0.72rem;color:#7a92a8;padding:10px">QR library not loaded — use the key below</div>';
+    }
+  }
+  const keyEl = document.getElementById('tfa-manual-key');
+  if (keyEl) keyEl.textContent = secret.match(/.{1,4}/g).join(' ');
+  document.getElementById('tfa-step-0').style.display = 'none';
+  document.getElementById('tfa-step-1').style.display = '';
+  document.getElementById('tfa-step-2').style.display = 'none';
+  document.getElementById('tfa-code-input').value = '';
+}
+
+/* One button, two jobs — whichever step 1 was opened for. */
+function tfaConfirmStep1() {
+  return _tfaMode === 'replace' ? tfaConfirmReplace() : tfaVerifyEnable();
+}
+
+async function tfaConfirmReplace() {
+  const current = (document.getElementById('tfa-current-code')?.value || '').replace(/\s/g, '');
+  const code    = (document.getElementById('tfa-code-input')?.value || '').replace(/\s/g, '');
+  if (current.length !== 6) { Toast.error('Enter the code from your current authenticator'); return; }
+  if (code.length !== 6) { Toast.error('Enter the code from the new authenticator'); return; }
+  if (!_tfa2FASecret) { Toast.error('Setup expired — please start again'); tfaCancelSetup(); return; }
+  try {
+    const res = await fetch(`${_tfaBase()}/replace`, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currentCode: current, secret: _tfa2FASecret, code }),
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || 'Failed');
+    /* New phone, new recovery codes: the old ones were issued beside a secret
+       that no longer opens anything. */
+    _tfaShowCodes(d.recoveryCodes || []);
+    Toast.success('Moved to the new phone');
+  } catch (e) { Toast.error(e.message || 'Could not switch'); }
+}
+
+function _tfaShowCodes(codes) {
+  const el = document.getElementById('tfa-recovery-codes');
+  if (el) el.innerHTML = codes.map(c => `<div style="padding:3px 6px;background:rgba(0,0,0,.25);border-radius:4px;text-align:center">${c}</div>`).join('');
+  document.getElementById('tfa-step-1').style.display = 'none';
+  document.getElementById('tfa-step-2').style.display = '';
+}
+
+async function tfaStartSetup() {
+  _tfaMode = 'enable';
+  const cw = document.getElementById('tfa-current-wrap');
+  const nl = document.getElementById('tfa-new-code-label');
+  if (cw) cw.style.display = 'none';
+  if (nl) nl.style.display = 'none';
+  const btn = document.getElementById('tfa-confirm-btn');
+  if (btn) btn.innerHTML = '<i class="fa-solid fa-check"></i> Verify &amp; Enable';
+  try {
+    const res = await fetch(`${_tfaBase()}/setup`, { method: 'POST', credentials: 'include' });
     if (!res.ok) throw new Error((await res.json()).error || 'Setup failed');
     const { secret, uri } = await res.json();
     _tfa2FASecret = secret;
-    // render QR
-    const container = document.getElementById('tfa-qr-container');
-    if (container) {
-      container.innerHTML = '';
-      if (typeof QRCode !== 'undefined') {
-        new QRCode(container, { text: uri, width: 164, height: 164, correctLevel: QRCode.CorrectLevel.M });
-      } else {
-        container.innerHTML = '<div style="font-size:0.72rem;color:#7a92a8;padding:10px">QR library not loaded — use the key below</div>';
-      }
-    }
-    const keyEl = document.getElementById('tfa-manual-key');
-    if (keyEl) keyEl.textContent = secret.match(/.{1,4}/g).join(' ');
-    document.getElementById('tfa-step-0').style.display = 'none';
-    document.getElementById('tfa-step-1').style.display = '';
-    document.getElementById('tfa-step-2').style.display = 'none';
-    document.getElementById('tfa-code-input').value = '';
+    _tfaRenderQr(uri, secret);
     setTimeout(() => document.getElementById('tfa-code-input')?.focus(), 100);
   } catch (e) { Toast.error('Failed to start setup: ' + e.message); }
 }
@@ -13126,7 +13598,7 @@ async function tfaVerifyEnable() {
   if (code.length !== 6) { Toast.error('Enter the 6-digit code from your authenticator app'); return; }
   if (!_tfa2FASecret) { Toast.error('Setup session expired — please start again'); tfaCancelSetup(); return; }
   try {
-    const res = await fetch('/api/auth/2fa/enable', {
+    const res = await fetch(`${_tfaBase()}/enable`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ secret: _tfa2FASecret, token: code }),
@@ -13173,7 +13645,7 @@ async function tfaConfirmDisable() {
   const code = (document.getElementById('tfa-disable-code')?.value || '').replace(/\s/g, '');
   if (code.length !== 6) { Toast.error('Enter the 6-digit code from your authenticator app'); return; }
   try {
-    const res = await fetch('/api/auth/2fa/disable', {
+    const res = await fetch(`${_tfaBase()}/disable`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: code }),
@@ -13216,8 +13688,16 @@ async function signOutAllDevices() {
   try {
     const res = await fetch('/api/auth/signout-all', { method: 'POST', credentials: 'include' });
     if (!res.ok) throw new Error((await res.json()).error || 'Failed');
-    Toast.success('All sessions revoked — redirecting to login…');
-    setTimeout(() => { window.location.href = '/login.html'; }, 1500);
+    /* This used to leave the browser's own copy of the session in place and
+       send staff to the client login page. The session it was pressed from is
+       one of the ones that has just ended, so it is cleared here too, and the
+       person goes back to the door they came in by. */
+    const staff = !!_staffSession();
+    try {
+      ['svc_token', 'svc_user', 'staffSession'].forEach(k => localStorage.removeItem(k));
+    } catch (_) {}
+    Toast.success('Signed out of every device — redirecting to sign in…');
+    setTimeout(() => { window.location.href = staff ? '/team/login.html' : '/login.html'; }, 1500);
   } catch (e) { Toast.error('Failed: ' + e.message); }
 }
 
@@ -13297,7 +13777,7 @@ function renderIFATable(filterStatus = '', searchQ = '') {
           </div>
         </div>
       </td>
-      <td class="td-strong clip">${ifa.company_name || '—'}</td>
+      <td class="td-strong clip">${_esc(ifa.company_name || '—')}</td>
       <td><span class="clip" style="font-family:monospace;font-size:0.78rem;color:var(--text-muted)">${ifa.license_number || '—'}</span></td>
       <td>
         <span class="badge badge--blue" style="cursor:pointer" onclick="viewIFA('${ifa.id}')">
@@ -13906,7 +14386,7 @@ function setupGlobalSearch() {
               </div>
               <div style="min-width:0">
                 <div style="font-size:0.82rem;font-weight:700;color:var(--text)">${_esc(item.title)}</div>
-                <div style="font-size:0.72rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${item.sub}</div>
+                <div style="font-size:0.72rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${_esc(item.sub)}</div>
               </div>
             </div>`;
         }).join('');
@@ -16193,6 +16673,393 @@ async function loadPushAnalytics() {
   }
 }
 
+/* ═══════════════════════════════════════════════════════════
+   REFERRED INVESTORS — who was referred, and by whom
+
+   Opened from the Referred Investors card on Analytics, which used to show a
+   number and, pressed, open the whole client list. Two views of one answer
+   from GET /api/referrals/admin:
+
+     Referred clients   one row per client who signed up with a code, and the
+                        investor that code belongs to
+     By referrer        one row per investor whose code was used, most
+                        referrals first — who is actually bringing people in
+
+   Everything a person typed goes through _esc, and nothing typed is put in an
+   inline handler: rows carry data-ref-* attributes and one listener on the
+   panel reads them. A surname with an apostrophe in it broke five buttons in
+   this console once.
+   ═══════════════════════════════════════════════════════════ */
+const REFERRALS = { data: null, tab: 'clients', q: '', referrerId: null };
+
+function _refName(p) {
+  return [p.firstName, p.lastName].filter(Boolean).join(' ').trim() || '—';
+}
+
+/* The rows each tab shows for the current search and filter — one function,
+   so that the table and the CSV cannot disagree about what "these" are. */
+function _refRows(tab) {
+  const d = REFERRALS.data;
+  if (!d) return [];
+  const q = REFERRALS.q.trim().toLowerCase();
+  const has = (...parts) => !q || parts.some(p => String(p || '').toLowerCase().includes(q));
+  if (tab === 'referrers') {
+    return d.referrers.filter(r => has(_refName(r), r.id, r.email, r.code));
+  }
+  return d.referrals.filter(x =>
+    (!REFERRALS.referrerId || (x.referrer && x.referrer.id === REFERRALS.referrerId))
+    && has(_refName(x), x.id, x.email, x.codeUsed,
+           x.referrer && _refName(x.referrer), x.referrer && x.referrer.id, x.referrer && x.referrer.email));
+}
+
+function _refPct(n, of) {
+  return of > 0 ? Math.round((n / of) * 100) + '%' : '—';
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Card payments, reconciled against Paystack.
+
+   Until December 2026 a card top-up could be credited for more than the
+   card was charged. That is closed; this is how to find out whether it was
+   ever used — and, from now on, a way to see at any time that every card
+   credit matches a payment. It asks Paystack for the period's charges and
+   sets each beside the wallet credit recorded for it. It changes nothing.
+   ═══════════════════════════════════════════════════════════ */
+const CARD_RECON = { report: null, from: '', to: '' };
+const CARD_RECON_LABEL = {
+  credited_more_than_paid: 'Credited more than was paid',
+  credited_to_another:     'Credited to a different account',
+  reference_not_plain:     'Reference is not a plain reference',
+  same_payment_twice:      'One payment credited twice',
+  not_found_at_paystack:   'No such charge at Paystack',
+  not_in_rand:             'Charged in another currency',
+  paid_not_credited:       'Paid, and not credited',
+};
+
+function openCardReconcile() {
+  Modal.open('cardReconcileModal');
+  const day = d => d.toISOString().slice(0, 10);
+  const now = new Date();
+  if (!CARD_RECON.to)   CARD_RECON.to   = day(now);
+  if (!CARD_RECON.from) CARD_RECON.from = day(new Date(now.getTime() - 89 * 86400000));
+  _cardReconRender();
+}
+
+function _cardReconRender(state) {
+  const body = document.getElementById('cardReconcileBody');
+  if (!body) return;
+  const r = CARD_RECON.report;
+  const head = `
+    <p style="font-size:0.86rem;color:var(--text-muted);line-height:1.6;margin:0 0 14px">
+      Every successful card charge Paystack has for the period, set beside the wallet credit recorded for it.
+      A clean result is no findings, and credits a little under what was paid — the difference is the gateway fee.
+      Nothing is changed by running this.</p>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px">
+      <label style="font-size:0.74rem;color:var(--text-muted)">From<br>
+        <input type="date" id="cardReconFrom" class="form-input" value="${_esc(CARD_RECON.from)}" style="width:160px"></label>
+      <label style="font-size:0.74rem;color:var(--text-muted)">To<br>
+        <input type="date" id="cardReconTo" class="form-input" value="${_esc(CARD_RECON.to)}" style="width:160px"></label>
+      <button class="btn btn--primary btn--sm" id="cardReconRun" onclick="runCardReconcile()"${state === 'running' ? ' disabled' : ''}>
+        <i class="fa-solid ${state === 'running' ? 'fa-spinner fa-spin' : 'fa-play'}"></i> ${state === 'running' ? 'Asking Paystack…' : 'Run'}
+      </button>
+      ${r && r.findings.length ? `<button class="btn btn--secondary btn--sm" id="cardReconCsv" onclick="exportCardReconcileCSV()">
+        <i class="fa-solid fa-file-csv"></i> Export CSV</button>` : ''}
+    </div>`;
+  if (state && state !== 'running') {
+    body.innerHTML = head + `<div id="cardReconError" style="padding:14px 16px;border:1px solid var(--border);border-radius:12px;color:var(--text-muted)">
+      <div style="font-weight:700;margin-bottom:4px">The reconciliation could not be run.</div>
+      <div style="font-size:0.84rem">${_esc(state)}</div></div>`;
+    return;
+  }
+  if (!r) { body.innerHTML = head; return; }
+
+  const wrong = Number(r.wrong) || 0;
+  const tile = (label, value, sub) => `
+    <div style="flex:1 1 160px;padding:12px 14px;border:1px solid var(--border);border-radius:12px">
+      <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted)">${_esc(label)}</div>
+      <div style="font-size:1.2rem;font-weight:800;margin-top:2px">${_esc(value)}</div>
+      ${sub ? `<div style="font-size:0.74rem;color:var(--text-muted);margin-top:2px">${_esc(sub)}</div>` : ''}
+    </div>`;
+  const verdict = wrong
+    ? `<div id="cardReconVerdict" data-wrong="${wrong}" style="padding:12px 16px;border-radius:12px;border:1px solid #ef4444;margin-bottom:14px">
+         <strong>${wrong} card credit${wrong === 1 ? '' : 's'} that ${wrong === 1 ? 'needs' : 'need'} looking at.</strong>
+         <span style="color:var(--text-muted)"> Each is listed below with what Paystack says about it.</span></div>`
+    : `<div id="cardReconVerdict" data-wrong="0" style="padding:12px 16px;border-radius:12px;border:1px solid #10b981;margin-bottom:14px">
+         <strong>Nothing wrong found.</strong>
+         <span style="color:var(--text-muted)"> Every card credit in this period matches a payment Paystack took, for no more than was paid.</span></div>`;
+  const rows = r.findings.map(f => `
+    <tr data-kind="${_esc(f.kind)}">
+      <td><strong>${_esc(CARD_RECON_LABEL[f.kind] || f.kind)}</strong>
+          <div style="font-size:0.74rem;color:var(--text-muted)">${_esc(f.note || '')}</div></td>
+      <td>${_esc(f.investor || f.investor_id || '—')}
+          <div style="font-size:0.74rem;color:var(--text-muted)">${_esc(f.investor && f.investor_id ? f.investor_id : (f.email || ''))}</div></td>
+      <td style="text-align:right;white-space:nowrap">${f.credited == null ? '—' : _esc(Utils.rand(f.credited))}</td>
+      <td style="text-align:right;white-space:nowrap">${f.paid == null ? '—' : _esc(Utils.rand(f.paid))}</td>
+      <td style="font-size:0.78rem">${_esc(f.reference || '—')}
+          ${f.paystack_reference && f.paystack_reference !== f.reference
+            ? `<div style="color:var(--text-muted)">Paystack: ${_esc(f.paystack_reference)}</div>` : ''}</td>
+      <td style="font-size:0.78rem;white-space:nowrap">${_esc(String(f.credited_at || f.paid_at || '').slice(0, 10) || '—')}</td>
+    </tr>`).join('');
+  body.innerHTML = head + verdict + `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+      ${tile('Card credits', String(r.totals.credits), 'to wallets, in the period')}
+      ${tile('Credited', Utils.rand(r.totals.credited))}
+      ${tile('Paystack charges', String(r.totals.charges), 'successful, in the period')}
+      ${tile('Paid', Utils.rand(r.totals.paid))}
+      ${tile('Credited over what was paid', Utils.rand(r.totals.excess), wrong ? 'across the findings below' : 'none')}
+    </div>
+    ${r.cutShort ? `<div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px">Paystack has more charges in this period than one run reads. Run it over shorter periods to cover them all.</div>` : ''}
+    ${r.notLooked ? `<div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px">${_esc(String(r.notLooked))} credit(s) fell outside what one run looks up one by one. Run a shorter period to cover them.</div>` : ''}
+    ${r.findings.length ? `<div style="overflow-x:auto"><table class="table" id="cardReconTable" style="min-width:860px">
+      <thead><tr><th>Finding</th><th>Client</th><th style="text-align:right">Credited</th><th style="text-align:right">Paid</th><th>Reference</th><th>Date</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>` : ''}`;
+}
+
+async function runCardReconcile() {
+  const from = (document.getElementById('cardReconFrom') || {}).value || '';
+  const to   = (document.getElementById('cardReconTo') || {}).value || '';
+  CARD_RECON.from = from; CARD_RECON.to = to; CARD_RECON.report = null;
+  _cardReconRender('running');
+  try {
+    CARD_RECON.report = await API._fetch('GET', 'payments/paystack/reconcile', null, { from, to });
+    _cardReconRender();
+  } catch (err) {
+    _cardReconRender((err && err.message) || 'Unknown error');
+  }
+}
+
+function exportCardReconcileCSV() {
+  const r = CARD_RECON.report;
+  if (!r || !r.findings.length) { Toast.info('There is nothing to export.'); return; }
+  const cell = v => {
+    let s = v == null ? '' : String(v);
+    /* A cell that starts with =, +, - or @ is a formula to a spreadsheet. */
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const head = ['Finding', 'Client', 'Client ID', 'Email', 'Our reference', 'Credited (R)', 'Credited at',
+                'Paystack reference', 'Paid (R)', 'Paid at', 'Payer email', 'What it means'];
+  const lines = [head].concat(r.findings.map(f => [
+    CARD_RECON_LABEL[f.kind] || f.kind, f.investor, f.investor_id, f.email, f.reference,
+    f.credited == null ? '' : Number(f.credited).toFixed(2), f.credited_at || '',
+    f.paystack_reference, f.paid == null ? '' : Number(f.paid).toFixed(2), f.paid_at || '', f.payer_email, f.note]));
+  const blob = new Blob(['\ufeff' + lines.map(l => l.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url;
+  a.download = `card-payment-reconciliation-${r.period.from}-to-${r.period.to}.csv`;
+  a.click(); URL.revokeObjectURL(url);
+  Toast.success(`${r.findings.length} finding${r.findings.length === 1 ? '' : 's'} exported`);
+}
+
+async function openReferralsPanel() {
+  Modal.open('referralsModal');
+  const body = document.getElementById('referralsBody');
+  if (!body) return;
+  REFERRALS.tab = 'clients'; REFERRALS.q = ''; REFERRALS.referrerId = null;
+  body.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-dim)"><i class="fa-solid fa-spinner fa-spin"></i> Loading referrals…</div>';
+  try {
+    REFERRALS.data = await API._fetch('GET', 'referrals/admin');
+  } catch (err) {
+    REFERRALS.data = null;
+    body.innerHTML = `<div style="text-align:center;padding:32px;color:var(--text-muted)">
+      <div style="font-weight:700;margin-bottom:6px">The referral list could not be loaded.</div>
+      <div style="font-size:0.82rem;margin-bottom:14px">${_esc((err && err.message) || 'Unknown error')}</div>
+      <button class="btn btn--outline btn--sm" data-ref-act="reload">Try again</button></div>`;
+    _refBind(body);
+    return;
+  }
+  /* The card may have been drawn from a partial cache; this is the real count. */
+  const card = document.getElementById('an-referrals');
+  if (card) card.textContent = Number(REFERRALS.data.totals.referred);
+  _refRender();
+}
+
+function _refBind(body) {
+  if (body._refBound) return;
+  body._refBound = true;
+  body.addEventListener('click', e => {
+    const t = e.target.closest('[data-ref-act]');
+    if (!t) return;
+    const act = t.dataset.refAct;
+    if (act === 'reload')      openReferralsPanel();
+    else if (act === 'tab')    { REFERRALS.tab = t.dataset.refTab; if (REFERRALS.tab === 'referrers') REFERRALS.referrerId = null; _refRender(); }
+    else if (act === 'csv')    _refExportCSV();
+    else if (act === 'clear')  { REFERRALS.referrerId = null; _refRender(); }
+    else if (act === 'theirs') { REFERRALS.referrerId = t.dataset.refId; REFERRALS.tab = 'clients'; REFERRALS.q = ''; _refRender(); }
+    else if (act === 'open')   _refOpenInvestor(t.dataset.refId);
+  });
+  body.addEventListener('input', e => {
+    if (e.target.id !== 'referralsSearch') return;
+    REFERRALS.q = e.target.value;
+    _refRenderTable();
+  });
+}
+
+/* A client's record opens from the list the console already holds. One that
+   is not loaded — the list is paged — is not silently ignored: the operator
+   is told where to find it. */
+function _refOpenInvestor(id) {
+  if (STATE.investors.some(i => i.id === id)) {
+    Modal.close('referralsModal');
+    viewInvestor(id);
+  } else {
+    Toast.info(`${id} is not among the clients loaded in this session. Search for it under Clients.`);
+  }
+}
+
+function _refRender() {
+  const body = document.getElementById('referralsBody');
+  const d = REFERRALS.data;
+  if (!body || !d) return;
+  _refBind(body);
+  const t = d.totals;
+  const tile = (label, value, sub) => `
+    <div style="flex:1 1 160px;border:1px solid var(--border);border-radius:10px;padding:12px 14px">
+      <div style="font-size:0.66rem;font-weight:800;text-transform:uppercase;letter-spacing:.08em;color:var(--text-muted)">${label}</div>
+      <div style="font-size:1.35rem;font-weight:800;margin-top:2px">${value}</div>
+      <div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px">${sub}</div>
+    </div>`;
+  const tabBtn = (key, label, n) => `
+    <button type="button" class="btn btn--sm ${REFERRALS.tab === key ? 'btn--primary' : 'btn--outline'}"
+            data-ref-act="tab" data-ref-tab="${key}" aria-pressed="${REFERRALS.tab === key}">${label} (${n})</button>`;
+
+  if (!t.referred) {
+    body.innerHTML = `<div style="text-align:center;padding:40px;color:var(--text-muted)">
+      <div style="font-weight:700;margin-bottom:6px">Nobody has signed up with a referral code yet.</div>
+      <div style="font-size:0.82rem">When a client joins using an investor's code or link, they will be listed here with the investor who referred them.</div></div>`;
+    return;
+  }
+
+  body.innerHTML = `
+    <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px">
+      ${tile('Referred clients', Number(t.referred), `signed up with a referral code`)}
+      ${tile('Have invested', Number(t.invested), `${_refPct(t.invested, t.referred)} of those referred`)}
+      ${tile('Capital they invested', Utils.rand(t.capitalInvested), `new capital, reinvestments excluded`)}
+      ${tile('Investors who referred', Number(t.referrers), `at least one client each`)}
+    </div>
+    ${t.unmatched ? `
+    <div id="referralsOrphans" style="border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:0.8rem;color:var(--text-muted)">
+      <strong style="color:var(--text)">${Number(t.unmatched)} of these used a code that matches no other investor</strong>
+      — a mistyped code, or one from a campaign. They are in the list, marked as unmatched.
+      <span style="display:block;margin-top:4px">${d.unmatchedCodes.slice(0, 8).map(c =>
+        `<span class="badge badge--orange" style="margin:2px 4px 2px 0">${_esc(c.code)} × ${Number(c.count)}</span>`).join('')}${
+        d.unmatchedCodes.length > 8 ? ` and ${d.unmatchedCodes.length - 8} more` : ''}</span>
+    </div>` : ''}
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
+      ${tabBtn('clients', 'Referred clients', Number(t.referred))}
+      ${tabBtn('referrers', 'By referrer', Number(t.referrers))}
+      <div class="tbl-search" style="flex:1 1 220px;min-width:180px"><i class="fa-solid fa-magnifying-glass"></i><input type="text" id="referralsSearch" placeholder="Search a name, email, client number or code…" autocomplete="off" /></div>
+      <button type="button" class="btn btn--outline btn--sm" data-ref-act="csv"><i class="fa-solid fa-file-csv" style="margin-right:6px"></i>Export CSV</button>
+    </div>
+    <div id="referralsTable"></div>`;
+  const search = document.getElementById('referralsSearch');
+  if (search) search.value = REFERRALS.q;
+  _refRenderTable();
+}
+
+function _refRenderTable() {
+  const host = document.getElementById('referralsTable');
+  const d = REFERRALS.data;
+  if (!host || !d) return;
+  const rows = _refRows(REFERRALS.tab);
+  const th = (label, right) => `<th style="text-align:${right ? 'right' : 'left'};padding:8px 10px;font-size:0.68rem;text-transform:uppercase;letter-spacing:.06em;color:var(--text-muted);white-space:nowrap">${label}</th>`;
+  const td = (inner, right) => `<td style="padding:9px 10px;vertical-align:top;${right ? 'text-align:right;white-space:nowrap' : ''}">${inner}</td>`;
+  const person = p => `
+    <button type="button" data-ref-act="open" data-ref-id="${_esc(p.id)}" title="Open this client's record"
+            style="background:none;border:0;padding:0;font:inherit;font-weight:700;color:var(--text);cursor:pointer;text-align:left">${_esc(_refName(p))}</button>
+    <div style="font-size:0.72rem;color:var(--text-muted)">${_esc(p.id)}${p.email ? ' · ' + _esc(p.email) : ''}</div>`;
+  const empty = `<div style="text-align:center;padding:28px;color:var(--text-dim);font-size:0.85rem">Nothing matches that search.</div>`;
+
+  let filterNote = '';
+  if (REFERRALS.tab === 'clients' && REFERRALS.referrerId) {
+    const r = d.referrers.find(x => x.id === REFERRALS.referrerId);
+    filterNote = `<div id="referralsFilterNote" style="font-size:0.8rem;color:var(--text-muted);margin-bottom:8px">
+      Showing the ${rows.length} client${rows.length === 1 ? '' : 's'} referred by <strong style="color:var(--text)">${_esc(r ? _refName(r) : REFERRALS.referrerId)}</strong>.
+      <button type="button" class="btn btn--outline btn--sm" data-ref-act="clear" style="margin-left:8px">Show everyone</button></div>`;
+  }
+
+  if (REFERRALS.tab === 'referrers') {
+    host.innerHTML = !rows.length ? empty : `
+      <div style="overflow-x:auto;max-height:52vh;overflow-y:auto;border:1px solid var(--border);border-radius:10px">
+      <table id="referralsReferrersTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:720px">
+        <thead style="position:sticky;top:0;background:var(--dark-2)"><tr style="border-bottom:1px solid var(--border)">
+          ${th('Investor')}${th('Their code')}${th('Referred', true)}${th('Invested', true)}${th('Conversion', true)}${th('Capital from referrals', true)}${th('Latest referral')}${th('')}
+        </tr></thead>
+        <tbody>${rows.map(r => `
+          <tr data-referrer-id="${_esc(r.id)}" style="border-bottom:1px solid var(--border)">
+            ${td(person(r))}
+            ${td(`<code>${_esc(r.code)}</code>`)}
+            ${td(`<strong>${Number(r.referred)}</strong>`, true)}
+            ${td(Number(r.invested), true)}
+            ${td(_refPct(r.invested, r.referred), true)}
+            ${td(Utils.rand(r.capitalInvested), true)}
+            ${td(Utils.date(r.lastReferralAt))}
+            ${td(`<button type="button" class="btn btn--outline btn--sm" data-ref-act="theirs" data-ref-id="${_esc(r.id)}">See who</button>`, true)}
+          </tr>`).join('')}
+        </tbody>
+      </table></div>`;
+    return;
+  }
+
+  host.innerHTML = filterNote + (!rows.length ? empty : `
+    <div style="overflow-x:auto;max-height:52vh;overflow-y:auto;border:1px solid var(--border);border-radius:10px">
+    <table id="referralsClientsTable" style="width:100%;border-collapse:collapse;font-size:0.82rem;min-width:760px">
+      <thead style="position:sticky;top:0;background:var(--dark-2)"><tr style="border-bottom:1px solid var(--border)">
+        ${th('Referred client')}${th('Joined')}${th('Status')}${th('Invested', true)}${th('Referred by')}
+      </tr></thead>
+      <tbody>${rows.map(x => `
+        <tr data-referred-id="${_esc(x.id)}" style="border-bottom:1px solid var(--border)">
+          ${td(person(x))}
+          ${td(Utils.date(x.joinedAt))}
+          ${td(Utils.statusBadge(x.status) + (x.archived ? ' <span class="badge badge--gray">Archived</span>' : ''))}
+          ${td(x.invested ? `<strong>${Utils.rand(x.capitalInvested)}</strong><div style="font-size:0.72rem;color:var(--text-muted)">${Number(x.investments)} investment${x.investments === 1 ? '' : 's'}</div>`
+                          : '<span style="color:var(--text-muted)">Not yet</span>', true)}
+          ${td(x.referrer
+            ? person(x.referrer) + `<div style="font-size:0.72rem;color:var(--text-muted)">code <code>${_esc(x.codeUsed)}</code></div>`
+            : `<span class="badge badge--orange">Unmatched</span><div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px">typed <code>${_esc(x.codeUsed)}</code>, which matches no other investor's code</div>`)}
+        </tr>`).join('')}
+      </tbody>
+    </table></div>`);
+}
+
+/* What is on screen, as a file — the current tab, with the current search and
+   filter applied. A cell that begins with = + - or @ is prefixed so that a
+   spreadsheet reads it as text: these are names and codes people typed. */
+function _refCSV(tab) {
+  const cell = v => {
+    let s = v == null ? '' : String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const day = v => (v ? new Date(v).toISOString().slice(0, 10) : '');
+  const rows = _refRows(tab);
+  const lines = tab === 'referrers'
+    ? [['Referrer', 'Client number', 'Email', 'Referral code', 'Clients referred', 'Of whom invested', 'Capital from referrals', 'Latest referral'],
+       ...rows.map(r => [_refName(r), r.id, r.email, r.code, r.referred, r.invested, Number(r.capitalInvested).toFixed(2), day(r.lastReferralAt)])]
+    : [['Referred client', 'Client number', 'Email', 'Joined', 'Status', 'Archived', 'Has invested', 'Investments', 'Capital invested', 'First invested',
+        'Code used', 'Referred by', 'Referrer client number', 'Referrer email'],
+       ...rows.map(x => [_refName(x), x.id, x.email, day(x.joinedAt), x.status || '', x.archived ? 'yes' : 'no', x.invested ? 'yes' : 'no',
+                         x.investments, Number(x.capitalInvested).toFixed(2), day(x.firstInvestedAt), x.codeUsed,
+                         x.referrer ? _refName(x.referrer) : 'UNMATCHED', x.referrer ? x.referrer.id : '', x.referrer ? x.referrer.email : ''])];
+  return { text: lines.map(l => l.map(cell).join(',')).join('\n'), count: rows.length };
+}
+
+function _refExportCSV() {
+  const tab = REFERRALS.tab;
+  const { text, count } = _refCSV(tab);
+  if (!count) { Toast.info('There is nothing in this view to export.'); return; }
+  /* The BOM is what makes Excel read the file as UTF-8, so that a name with
+     an accent in it survives being opened. */
+  const blob = new Blob(['﻿' + text], { type: 'text/csv;charset=utf-8;' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url;
+  a.download = `${tab === 'referrers' ? 'referrers' : 'referred-clients'}-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click(); URL.revokeObjectURL(url);
+  Toast.success(`${count} row${count === 1 ? '' : 's'} exported`);
+}
+
 async function openPushSubscribersModal() {
   Modal.open('pushSubscribersModal');
   const body = document.getElementById('pushSubscribersBody');
@@ -16770,13 +17637,33 @@ async function loadInsights() {
    can emit, so the two cannot drift into disagreeing. */
 
 const INS_ALIGN = ['ta-left', 'ta-center', 'ta-right'];
-const INS_BLOCKS = ['P', 'H2', 'H3', 'BLOCKQUOTE', 'LI', 'UL', 'OL'];
+/* The blocks the caret can be "in", and the ones _insReadEditor accepts at
+   the top level without wrapping them in a paragraph.
+
+   THE TABLE TAGS ARE HERE FOR BOTH REASONS. Without them a table sitting
+   at the top level counted as stray inline content and was wrapped —
+   storing `<p><table>…</table></p>`, which a browser reparses by closing
+   the paragraph first, so the page showed a table and the stored markup
+   was something no two parsers need agree on. And with them, the caret in
+   a cell reports that cell, so the alignment buttons line up a column of
+   money, which is the one place in an article alignment earns its keep. */
+const INS_BLOCKS = ['P', 'H2', 'H3', 'BLOCKQUOTE', 'LI', 'UL', 'OL',
+                    'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD'];
+/* The class a button link wears. One value, matching BUTTON_CLASS in
+   services/articleMarkup.js — a class from a fixed list cannot carry a url
+   or a declaration, which is the whole reason a button is allowed at all. */
+const INS_BTN_CLASS = 'ins-btn';
+/* Which blocks may carry an alignment class, matching ALIGNABLE on the
+   server. Cells are in it because a column of money reads wrong
+   ragged-left. */
+const INS_ALIGNABLE = ['p', 'h2', 'h3', 'li', 'blockquote', 'th', 'td'];
 /* What survives the normaliser. Kept in step with articleMarkup.js by the
    check rather than by memory. */
 const INS_KEEP = {
   P: 'p', H2: 'h2', H3: 'h3', UL: 'ul', OL: 'ol', LI: 'li',
   BLOCKQUOTE: 'blockquote', STRONG: 'strong', B: 'strong', EM: 'em', I: 'em',
   U: 'u', A: 'a', BR: 'br',
+  TABLE: 'table', THEAD: 'thead', TBODY: 'tbody', TR: 'tr', TH: 'th', TD: 'td',
 };
 
 function _insEditor() { return document.getElementById('insBodyRich'); }
@@ -16808,9 +17695,20 @@ function _insNormalise(node, out) {
       _insNormalise(child, inner);
       /* Scheme-checked here too, so a bad link is visibly dropped in the
          editor rather than silently at publish. */
-      out.push(/^(https?:\/\/[^/]|mailto:|\/(?!\/))/i.test(href.trim())
-        ? `<a href="${_esc(href.trim())}">${inner.join('')}</a>`
-        : inner.join(''));
+      if (!/^(https?:\/\/[^/]|mailto:|\/(?!\/))/i.test(href.trim())) {
+        out.push(inner.join(''));
+        return;
+      }
+      /* THE CLASS COMES FIRST, because the server matches a button by the
+         exact shape `<a class="ins-btn" href="…">`. Emitting the href
+         first would publish the button as an ordinary link — the words and
+         the destination would survive and only the look would be lost,
+         which is the kind of difference nobody notices until the page is
+         live. */
+      const isBtn = child.classList && child.classList.contains(INS_BTN_CLASS);
+      out.push(isBtn
+        ? `<a class="${INS_BTN_CLASS}" href="${_esc(href.trim())}">${inner.join('')}</a>`
+        : `<a href="${_esc(href.trim())}">${inner.join('')}</a>`);
       return;
     }
     /* Alignment travels as a class from the fixed set. execCommand writes
@@ -16824,9 +17722,12 @@ function _insNormalise(node, out) {
     const body = inner.join('');
     /* An empty block is what a stray newline leaves behind; it would publish
        as a gap nobody typed. Lists keep theirs — an empty bullet is a bullet
-       the author is about to fill in. */
-    if (!body.trim() && keep !== 'li' && keep !== 'ul' && keep !== 'ol') return;
-    const open = cls && ['p', 'h2', 'h3', 'li', 'blockquote'].includes(keep)
+       the author is about to fill in — and so does every part of a table: an
+       empty cell is a cell, and dropping one shifts every cell after it into
+       the wrong column. */
+    const KEEP_EMPTY = ['li', 'ul', 'ol', 'table', 'thead', 'tbody', 'tr', 'th', 'td'];
+    if (!body.trim() && !KEEP_EMPTY.includes(keep)) return;
+    const open = cls && INS_ALIGNABLE.includes(keep)
       ? `<${keep} class="${cls}">` : `<${keep}>`;
     out.push(`${open}${body}</${keep}>`);
   });
@@ -16998,6 +17899,155 @@ function _insClearFormat() {
   _insSync();
 }
 
+/* ── A button ──────────────────────────────────────────────────────────
+   A link wearing a class, never a <button>: the article pages carry no
+   script, so a real button would be a control that does nothing. The class
+   is fixed and the url goes through the same check an ordinary link does,
+   here and again on the server. */
+function _insAddButton() {
+  const el = _insEditor();
+  if (!el) return;
+  const sel = window.getSelection();
+  const selected = sel && !sel.isCollapsed && el.contains(sel.anchorNode)
+    ? String(sel.toString()).trim() : '';
+  const label = (prompt('What should the button say?', selected || 'Find out more') || '').trim();
+  if (!label) return;
+  const href = (prompt('Where should it go? (https://…, mailto:… or /a-page)', 'https://') || '').trim();
+  if (!href) return;
+  if (!/^(https?:\/\/[^/]|mailto:|\/(?!\/))/i.test(href)) {
+    Toast.show('That link is not allowed — use https://, mailto: or a path beginning with /.', 'error');
+    return;
+  }
+  /* Its own paragraph, so the button sits on a line rather than inside a
+     sentence, and the alignment buttons can then centre it. */
+  _insInsertHTML(`<p><a class="${INS_BTN_CLASS}" href="${_esc(href)}">${_esc(label)}</a></p><p><br></p>`,
+                 { block: true });
+}
+
+/* ── A table ───────────────────────────────────────────────────────────
+   Built here rather than left to the browser: execCommand has no table
+   command, and a table pasted from elsewhere arrives carrying widths,
+   colours and colspans that the gate drops — leaving an author with a
+   table that looked right in the box and is wrecked on the page.
+
+   The header row is a real thead, because a table whose first row is only
+   bold text reads as data to a screen reader and to anything else parsing
+   the page. */
+function _insAddTable() {
+  const rows = parseInt(prompt('How many rows of data? (not counting the header)', '3'), 10);
+  const cols = parseInt(prompt('How many columns?', '3'), 10);
+  if (!Number.isFinite(rows) || !Number.isFinite(cols)) return;
+  const r = Math.min(Math.max(rows, 1), 30);
+  const c = Math.min(Math.max(cols, 1), 8);
+  if (r !== rows || c !== cols) {
+    Toast.show(`Using ${r} row${r === 1 ? '' : 's'} and ${c} column${c === 1 ? '' : 's'} — `
+             + 'a table bigger than that does not fit an article column.', 'info');
+  }
+  /* headRow / bodyRows, not head / body. These hold markup this function
+     generated, so escaping them would print the tags — but `body` is on
+     check-markup-interpolation's list of names that usually carry what a
+     client typed, and it was right to stop on it. The names now say which
+     kind of thing they are. */
+  const headRow = `<tr>${Array.from({ length: c }, (_, i) => `<th>Column ${i + 1}</th>`).join('')}</tr>`;
+  const bodyRows = Array.from({ length: r }, () =>
+    `<tr>${Array.from({ length: c }, () => '<td>&nbsp;</td>').join('')}</tr>`).join('');
+  _insInsertHTML(`<table><thead>${headRow}</thead><tbody>${bodyRows}</tbody></table><p><br></p>`,
+                 { block: true });
+}
+
+/* One way in for both, so the caret handling and the sync live in one
+   place.
+
+   A TABLE GOES AFTER THE CURRENT BLOCK, NOT INSIDE IT. execCommand drops
+   what it is given at the caret, and the caret is almost always inside a
+   paragraph — which put the table in the DOM as `p > table` and stored it
+   as `<p><table>…</table></p>`. A browser reparsing that closes the
+   paragraph before the table, so the page still showed a table and the
+   stored markup was something no parser agrees on. Block-level insertions
+   are therefore placed as siblings, by hand.
+
+   Inline insertions still go through execCommand, because there the caret
+   position is the whole point. */
+function _insInsertHTML(html, opts) {
+  const el = _insEditor();
+  if (!el) return;
+  el.focus();
+  const asBlock = !!(opts && opts.block);
+  const sel = window.getSelection();
+  const inside = sel && sel.rangeCount && el.contains(sel.anchorNode);
+
+  if (asBlock) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const nodes = Array.from(tmp.childNodes);
+    /* THE EDITOR'S OWN CHILD, not the nearest block. With the caret in a
+       table cell the nearest block is that cell, and inserting a table
+       after it would put one table inside another's row. Walking up to
+       the editor's direct child puts the new block between paragraphs,
+       wherever the caret happened to be. */
+    let block = null;
+    if (inside) {
+      let n = sel.anchorNode;
+      while (n && n.parentNode && n.parentNode !== el) n = n.parentNode;
+      block = n && n.parentNode === el ? n : null;
+    }
+    /* After the block the caret is in; otherwise at the end. Either way a
+       sibling of it, never a child. */
+    if (block && block.parentNode) {
+      let at = block;
+      nodes.forEach(n => { at.parentNode.insertBefore(n, at.nextSibling); at = n; });
+    } else {
+      nodes.forEach(n => el.appendChild(n));
+    }
+    /* An empty paragraph the author started in, left above a table they
+       have just inserted, is a blank line nobody asked for. */
+    if (block && block.tagName === 'P' && !block.textContent.trim()
+        && !block.querySelector('img,table')) block.remove();
+    _insSync();
+    return;
+  }
+
+  let done = false;
+  if (inside) { try { done = document.execCommand('insertHTML', false, html); } catch (_) { done = false; } }
+  if (!done) el.insertAdjacentHTML('beforeend', html);
+  _insSync();
+}
+
+/* ── Preview ───────────────────────────────────────────────────────────
+   RENDERED BY THE SERVER, not by this file. The normaliser above exists so
+   the editing box looks roughly like the result; the gate in
+   services/articleMarkup.js is what decides what a reader actually gets,
+   and the two are allowed to disagree. A preview drawn here would show the
+   author what the editor thinks — which is already on screen — and hide
+   exactly the differences preview is for. */
+async function previewInsight() {
+  _insSync();
+  const body = (document.getElementById('insBody')?.value || '').trim();
+  const host = document.getElementById('insPreviewBody');
+  if (!host) return;
+  if (!body) { Toast.show('Write something first.', 'error'); return; }
+
+  document.getElementById('insPreviewTitle').textContent =
+    (document.getElementById('insTitle')?.value || '').trim() || 'Untitled article';
+  const exc = (document.getElementById('insExcerpt')?.value || '').trim();
+  const lede = document.getElementById('insPreviewLede');
+  if (lede) { lede.textContent = exc; lede.style.display = exc ? '' : 'none'; }
+
+  host.innerHTML = '<div class="text-muted" style="padding:18px">Rendering…</div>';
+  Modal.open('insPreviewModal');
+  try {
+    const res = await API._fetch('POST', 'admin/insights/preview', { body });
+    /* The server's answer is the published markup, so it goes in as HTML.
+       It has already been through the gate that escapes everything and
+       restores an allowlist — which is the only reason this is not the
+       same mistake as trusting the editor. */
+    host.innerHTML = (res && res.html) || '<p class="text-muted">Nothing to show.</p>';
+  } catch (err) {
+    host.innerHTML = `<div style="padding:18px;color:#ef4444">Could not render the preview`
+      + `${err && err.message ? ' — ' + _esc(err.message) : ''}.</div>`;
+  }
+}
+
 /* Wired once, on the toolbar rather than per button, so the handlers survive
    the modal being opened and closed. mousedown + preventDefault keeps the
    selection: a click would blur the editor first and the command would have
@@ -17009,14 +18059,18 @@ function _insInitEditor() {
   bar.dataset.wired = '1';
 
   bar.addEventListener('mousedown', e => {
-    const b = e.target.closest('[data-ins-cmd],[data-ins-block],[data-ins-align],[data-ins-link],[data-ins-clear]');
+    const b = e.target.closest('[data-ins-cmd],[data-ins-block],[data-ins-align],[data-ins-link],'
+                             + '[data-ins-button],[data-ins-table],[data-ins-preview],[data-ins-clear]');
     if (!b) return;
     e.preventDefault();
-    if (b.dataset.insCmd)        _insExec(b.dataset.insCmd);
-    else if (b.dataset.insBlock) _insSetBlock(b.dataset.insBlock);
-    else if (b.dataset.insAlign) _insSetAlign(b.dataset.insAlign);
-    else if (b.dataset.insLink)  _insAddLink();
-    else if (b.dataset.insClear) _insClearFormat();
+    if (b.dataset.insCmd)          _insExec(b.dataset.insCmd);
+    else if (b.dataset.insBlock)   _insSetBlock(b.dataset.insBlock);
+    else if (b.dataset.insAlign)   _insSetAlign(b.dataset.insAlign);
+    else if (b.dataset.insLink)    _insAddLink();
+    else if (b.dataset.insButton)  _insAddButton();
+    else if (b.dataset.insTable)   _insAddTable();
+    else if (b.dataset.insPreview) previewInsight();
+    else if (b.dataset.insClear)   _insClearFormat();
   });
 
   /* Paragraphs, not divs. Without this the browser wraps each line in a div,
@@ -20313,35 +21367,71 @@ function renderReconcTable(keepPage) {
     </div>`;
 }
 
-function openManualCreditModal(investorId, investorName) {
+/* `sub` names a sub-account to credit instead of the parent's own wallet:
+   { id, name, balance }. The two are separate pots, and the modal says
+   WHICH ONE it is about rather than leaving the operator to infer it from
+   whichever screen they opened it from — this is the only control on the
+   console that puts money into a wallet by hand. */
+function openManualCreditModal(investorId, investorName, sub) {
   document.getElementById('manualCreditInvestorId').value = investorId;
-  document.getElementById('manualCreditInvestorName').textContent = investorName;
+  document.getElementById('manualCreditSubAccountId').value = sub ? sub.id : '';
+  document.getElementById('manualCreditInvestorName').textContent =
+    sub ? `${sub.name} — sub-account of ${investorName}` : investorName;
+
+  const target = document.getElementById('manualCreditTarget');
+  if (target) {
+    target.innerHTML = sub
+      ? `<i class="fa-solid fa-layer-group" style="margin-right:6px;color:#eda5ff"></i>`
+        + `Crediting the <strong>${_esc(sub.name)}</strong> sub-account wallet`
+        + (sub.balance != null
+            ? ` · currently ${_esc(Utils.rand(parseFloat(sub.balance) || 0))}` : '')
+        + `. The parent wallet is not touched.`
+      : `<i class="fa-solid fa-wallet" style="margin-right:6px;color:#fec24f"></i>`
+        + `Crediting <strong>${_esc(investorName)}</strong>'s own wallet. `
+        + `Any sub-account wallets are separate and are not touched.`;
+    target.style.display = '';
+  }
   document.getElementById('manualCreditAmount').value = '';
   document.getElementById('manualCreditNotes').value = '';
   Modal.open('manualCreditModal');
 }
 
 async function submitManualCredit() {
-  const investorId = document.getElementById('manualCreditInvestorId').value;
+  const investorId   = document.getElementById('manualCreditInvestorId').value;
+  const subAccountId = document.getElementById('manualCreditSubAccountId').value || null;
   const amount = parseFloat(document.getElementById('manualCreditAmount').value);
   const notes = document.getElementById('manualCreditNotes').value.trim();
-  if (!investorId || isNaN(amount) || amount <= 0) { Toast.error('Enter a valid positive amount'); return; }
+  if ((!investorId && !subAccountId) || isNaN(amount) || amount <= 0) {
+    Toast.error('Enter a valid positive amount'); return;
+  }
   const name = document.getElementById('manualCreditInvestorName').textContent;
   if (!await Confirm.ask(`Credit R${amount.toFixed(2)} to ${name}?`, { body: notes || 'No notes provided.', confirmLabel: 'Credit Wallet' })) return;
   try {
     const res = await fetch('/api/admin/manual-credit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ investorId, amount, notes: notes || null }),
+      body: JSON.stringify({ investorId, subAccountId, amount, notes: notes || null }),
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error || 'Request failed');
     Toast.success(`Wallet credited R${amount.toFixed(2)} successfully`);
     Modal.close('manualCreditModal');
-    // Refresh investor data so reconciliation reflects the new balance
-    const inv = STATE.investors.find(i => i.id === investorId);
-    if (inv) inv.wallet_balance = (parseFloat(inv.wallet_balance) || 0) + amount;
-    renderReconcTable();
+    /* THE BALANCE THE SERVER MOVED, not whichever one is nearer to hand.
+       The response says which wallet it credited; adding the amount to
+       the investor regardless would leave the console showing a parent
+       wallet that grew by money that went to a sub-account. */
+    if (json.credited_to === 'sub_account' && json.sub_account_id) {
+      const sa = (STATE.subAccounts || []).find(a => a.id === json.sub_account_id);
+      if (sa) sa.wallet_balance = (parseFloat(sa.wallet_balance) || 0) + amount;
+    } else {
+      const inv = STATE.investors.find(i => i.id === (json.investor_id || investorId));
+      if (inv) inv.wallet_balance = (parseFloat(inv.wallet_balance) || 0) + amount;
+    }
+    if (json.aml_flagged) {
+      Toast.warning(`An AML review has been raised: ${json.aml_reason || 'see compliance'}`);
+    }
+    if (typeof renderReconcTable === 'function'
+        && document.getElementById('reconcFooter')) renderReconcTable();
   } catch (e) {
     Toast.error('Credit failed: ' + (e.message || 'unknown error'));
   }
@@ -20470,7 +21560,7 @@ function renderInterestPreview(data) {
     <tr style="border-bottom:1px solid var(--border)${item.status === 'unmatched' ? ';opacity:.6' : ''}">
       <td style="padding:6px 8px;font-size:0.78rem;font-family:monospace;color:var(--text)">${item.account_reference}</td>
       <td style="padding:6px 8px;font-size:0.78rem;color:var(--text)">${item.client_name_pim}</td>
-      <td style="padding:6px 8px;font-size:0.78rem;color:var(--text-muted)">${item.platform_name || '—'}${matchBadge(item.match_type)}</td>
+      <td style="padding:6px 8px;font-size:0.78rem;color:var(--text-muted)">${_esc(item.platform_name || '—')}${matchBadge(item.match_type)}</td>
       <td style="padding:6px 8px;font-size:0.78rem;text-align:right;color:var(--text)">${item.pim_balance != null ? fmt(item.pim_balance) : '—'}</td>
       <td style="padding:6px 8px;font-size:0.78rem;text-align:right;color:var(--text-muted)">${item.platform_balance != null ? fmt(item.platform_balance) : '—'}</td>
       <td style="padding:6px 8px;font-size:0.78rem;text-align:right;font-weight:700;color:${item.interest_amount > 0 ? '#22c55e' : item.interest_amount < 0 ? '#ef4444' : 'var(--text-muted)'}">${item.interest_amount != null ? fmt(item.interest_amount) : '—'}</td>
@@ -21274,8 +22364,8 @@ async function loadFeedback(filter = 'all') {
           </div>
         </div>
         <p style="margin:14px 0 0;font-size:0.88rem;line-height:1.6;font-style:italic;color:var(--text-body)">"${_esc(r.body)}"</p>
-        ${r.product_label ? `<div style="font-size:0.75rem;color:var(--text-muted);margin-top:6px">Product label: ${r.product_label}</div>` : ''}
-        ${r.rejection_reason ? `<div style="font-size:0.75rem;color:#ef4444;margin-top:6px">Rejection reason: ${r.rejection_reason}</div>` : ''}
+        ${r.product_label ? `<div style="font-size:0.75rem;color:var(--text-muted);margin-top:6px">Product label: ${_esc(r.product_label)}</div>` : ''}
+        ${r.rejection_reason ? `<div style="font-size:0.75rem;color:#ef4444;margin-top:6px">Rejection reason: ${_esc(r.rejection_reason)}</div>` : ''}
         ${r.status === 'pending' ? `
         <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
           <button class="btn btn--sm" style="background:#10b981;color:#fff;border:none" onclick="reviewFeedback('${r.id}','approved')">✓ Approve &amp; Publish</button>
@@ -21840,38 +22930,165 @@ async function loadFailedLogins() {
 /* ═══════════════════════════════════════════════
    STAFF PERMISSIONS (RBAC)
    ═══════════════════════════════════════════════ */
+/* THE STAFF TABLE IS BUILT FROM `employees`.
+
+   It was built from `users` filtered to the staff roles, with the employee
+   record joined on by email — and on production no `users` row holds a staff
+   role at all: everybody who works here signs in on the `employees` table.
+   So the table that was supposed to show who had set up an authenticator, and
+   to carry the button that clears one, listed nobody it applied to. It was
+   announced as the place to look. It was not.
+
+   Employees first, then. A `users` row with a staff role is still listed —
+   that is the email-and-password door, and an account there is something a
+   director should be able to see — but it is the exception, joined on where
+   the same person has both, and shown on its own where they have only that. */
+function _staffSignInCell(emp) {
+  if (!emp) return '<span class="td-muted" style="font-size:0.72rem" title="No staff record — this account signs in with an email and password only">n/a</span>';
+  if ((emp.status || 'active') !== 'active') return '<span class="badge badge--grey" style="font-size:0.68rem">Inactive</span>';
+  return emp.totp_enabled
+    ? '<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> Authenticator</span>'
+    : '<span class="badge" style="font-size:0.68rem;background:rgba(245,158,11,.15);color:#f59e0b;border:1px solid rgba(245,158,11,.35)"><i class="fa-solid fa-triangle-exclamation"></i> Not set up</span>';
+}
+
+/* Takes the record, not a display name, so a person's own words reach markup
+   in exactly one place and are escaped as they go in. */
+function _staffActionsCell(emp) {
+  if (!emp || (emp.status || 'active') !== 'active') return '';
+  const id  = _esc(JSON.stringify(emp.id));
+  const who = _esc(JSON.stringify([emp.first_name, emp.last_name].filter(Boolean).join(' ') || emp.email || 'this person'));
+  const btn = (fn, icon, label, tone) =>
+    `<button class="btn btn--sm" style="margin:0 4px 4px 0;${tone}" onclick='${fn}(${id}, ${who}, this)'><i class="fa-solid ${icon}"></i> ${label}</button>`;
+  const amber = 'background:rgba(249,115,22,.15);color:#f97316;border:1px solid rgba(249,115,22,.3)';
+  const plain = 'background:rgba(255,255,255,.06);color:var(--text);border:1px solid var(--border)';
+  return (emp.totp_enabled
+      ? btn('adminResetStaff2FA', 'fa-shield-xmark', 'Clear authenticator', amber)
+      : btn('adminIssueSetupCode', 'fa-key', 'Setup code', plain))
+    + btn('adminRevokeStaffSessions', 'fa-right-from-bracket', 'Sign out', plain);
+}
+
+async function _staffPost(path, body) {
+  const res = await fetch(path, {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+/* Clearing somebody's authenticator — the last resort when the phone and all
+   eight recovery codes are gone. The server refuses this on your own account,
+   and ends their sessions as it does it. */
+async function adminResetStaff2FA(employeeId, name, btn) {
+  if (!await Confirm.ask(`Clear the authenticator for ${name}?`, {
+    body: 'Only do this if they have lost their phone AND their recovery codes. '
+        + 'They are signed out everywhere and cannot sign in again until they set up a new one — issue them a setup code afterwards. This is recorded in the audit log.',
+    confirmLabel: 'Clear authenticator',
+  })) return;
+  if (btn) btn.disabled = true;
+  try {
+    await _staffPost('/api/admin/reset-staff-2fa', { employeeId });
+    Toast.success(`Authenticator cleared for ${name} — issue them a setup code`);
+    await loadStaffPermissions();
+  } catch (e) {
+    Toast.error('Could not clear it: ' + e.message);
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* A one-time code, read to the person. It is what gets somebody in who has
+   forgotten their PIN or whose setup email never arrived. Shown once: only a
+   hash is kept, and the audit log records that one was issued, not what it was. */
+async function adminIssueSetupCode(employeeId, name, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const d = await _staffPost('/api/admin/staff-setup-code', { employeeId });
+    await Confirm.ask(`Setup code for ${name}: ${d.code}`, {
+      body: `Read it to them now. It works once, for ${d.expiresInMinutes} minutes. They enter it at the staff sign-in page, `
+          + 'set up Google Authenticator and choose a new PIN. It is not shown again — issue another if it is lost.',
+      confirmLabel: 'Done',
+    });
+  } catch (e) {
+    Toast.error('Could not issue a code: ' + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* Ends every session the person has open — a lost laptop, or somebody who has
+   left. The token on that machine cannot be recalled, so the server stops
+   honouring it. */
+async function adminRevokeStaffSessions(employeeId, name, btn) {
+  if (!await Confirm.ask(`Sign ${name} out of every device?`, {
+    body: 'Every session they have open ends now, on every device. They sign in again with their authenticator. This is recorded in the audit log.',
+    confirmLabel: 'Sign out everywhere',
+  })) return;
+  if (btn) btn.disabled = true;
+  try {
+    const d = await _staffPost('/api/admin/revoke-staff-sessions', { employeeId });
+    if (d.self) { window.location.href = '/team/login.html'; return; }
+    Toast.success(`${name} has been signed out everywhere`);
+  } catch (e) {
+    Toast.error('Could not sign them out: ' + e.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loadStaffPermissions() {
   const el = document.getElementById('staffPermissionsBody');
   if (!el) return;
   el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i></div>';
   try {
-    const res = await API.list('users', { limit: 200 });
-    const staff = (res.data || []).filter(u => ['admin','director','fund_manager','ifa','staff'].includes(u.role));
-    if (!staff.length) {
+    const [empRes, userRes] = await Promise.all([
+      API.list('employees', { limit: 500 }),
+      API.list('users', { limit: 200 }).catch(() => ({ data: [] })),
+    ]);
+    const key = v => String(v || '').toLowerCase().trim();
+    const staffUsers = (userRes.data || []).filter(u => ['admin','director','fund_manager','ifa','staff'].includes(u.role));
+    const userByEmail = new Map(staffUsers.map(u => [key(u.email), u]));
+
+    const rows = (empRes.data || []).map(emp => ({ emp, user: userByEmail.get(key(emp.email)) || null }));
+    const seen = new Set(rows.map(r => key(r.emp.email)));
+    staffUsers.forEach(u => { if (!seen.has(key(u.email))) rows.push({ emp: null, user: u }); });
+
+    if (!rows.length) {
       el.innerHTML = '<div style="text-align:center;padding:32px;color:var(--text-muted);font-size:0.85rem">No staff accounts found</div>';
       return;
     }
-    const roleColor = { admin:'#eda5ff', director:'#ef4444', fund_manager:'#fec24f', ifa:'#22c55e', staff:'#60a5fa', investor:'#7a92a8' };
+    /* Whoever cannot sign in yet comes first: that is the list somebody opens
+       this table to find. */
+    const rank = r => !r.emp ? 3 : (r.emp.status || 'active') !== 'active' ? 2 : r.emp.totp_enabled ? 1 : 0;
+    rows.sort((a, b) => rank(a) - rank(b)
+      || key((a.emp || a.user).first_name).localeCompare(key((b.emp || b.user).first_name)));
+
+    const notSetUp = rows.filter(r => rank(r) === 0).length;
     el.innerHTML = `<div style="overflow-x:auto">
       <table class="data-table">
-        <thead><tr><th>Name / Email</th><th>Role</th><th>Status</th><th>2FA</th><th>Last Login</th></tr></thead>
-        <tbody>${staff.map(u => {
-          const color = roleColor[u.role] || '#7a92a8';
-          const name = [u.first_name, u.last_name].filter(Boolean).join(' ') || u.email;
+        <thead><tr><th>Name / Email</th><th>Role</th><th title="How this person signs in at /team/login.html">Staff sign-in</th><th title="Second factor on the email + password login at /login.html, where the account has one">Password login 2FA</th><th>Actions</th></tr></thead>
+        <tbody>${rows.map(r => {
+          const p = r.emp || r.user;
+          const display = [p.first_name, p.last_name].filter(Boolean).join(' ') || p.email;
+          const roleText = r.emp ? (r.emp.role || '—') : r.user.role;
+          const pw = !r.user ? '<span class="td-muted" style="font-size:0.72rem" title="No email + password account">n/a</span>'
+            : r.user.totp_enabled ? '<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> On</span>'
+            : '<span class="badge badge--grey" style="font-size:0.68rem">Off</span>';
           return `<tr>
             <td>
-              <div class="td-strong">${_esc(name)}</div>
-              <div class="td-muted" style="font-size:0.72rem">${_esc(u.email)}</div>
+              <div class="td-strong">${_esc(display)}</div>
+              <div class="td-muted" style="font-size:0.72rem">${_esc(p.email)}</div>
             </td>
-            <td><span class="badge" style="background:${color}22;color:${color};border:1px solid ${color}44">${_esc(u.role)}</span></td>
-            <td>${Utils.statusBadge(u.status || 'active')}</td>
-            <td>${u.totp_enabled ? '<span class="badge badge--green" style="font-size:0.68rem"><i class="fa-solid fa-shield-check"></i> On</span>' : '<span class="badge badge--grey" style="font-size:0.68rem">Off</span>'}</td>
-            <td class="td-muted" style="font-size:0.78rem">${u.last_login ? Utils.date(u.last_login) : '—'}</td>
+            <td class="td-muted" style="font-size:0.8rem">${_esc(roleText)}</td>
+            <td>${_staffSignInCell(r.emp)}</td>
+            <td>${pw}</td>
+            <td>${_staffActionsCell(r.emp)}</td>
           </tr>`;
         }).join('')}</tbody>
       </table>
     </div>
-    <div style="margin-top:12px;font-size:0.75rem;color:var(--text-muted)">${staff.length} staff account${staff.length!==1?'s':''}</div>`;
+    <div style="margin-top:12px;font-size:0.75rem;color:var(--text-muted)">${rows.length} staff account${rows.length!==1?'s':''}${notSetUp ? ` · <strong style="color:#f59e0b">${notSetUp} cannot sign in yet</strong> — no authenticator set up` : ' · everyone active has an authenticator'}</div>`;
   } catch (e) { el.innerHTML = `<div style="color:#ef4444;padding:16px;font-size:0.82rem">Failed to load staff: ${_esc(e.message)}</div>`; }
 }
 
@@ -22901,7 +24118,14 @@ async function _poolReturnApply(year) {
       ${r.paid} distribution(s) paid — ${Utils.rand(r.total)}</span>` +
       (r.failures && r.failures.length
         ? `<div style="color:#ef4444;margin-top:6px">${r.failures.length} failed and were left for the daily job:
-           ${_esc(r.failures.map(f => f.investor).join(', '))}</div>` : '');
+           ${_esc(r.failures.map(f => f.investor).join(', '))}</div>` : '') +
+      /* Every admin is emailed the list of who was credited. Said here so the
+         director knows the others have been told — and, when the mail could
+         not be sent, that they have not. */
+      ((r.paid || (r.failures && r.failures.length))
+        ? `<div id="poolReturnsNotified" style="color:var(--text-muted);margin-top:6px">${Number(r.admins_notified) > 0
+            ? `The list of clients credited has been emailed to ${Number(r.admins_notified)} admin user${Number(r.admins_notified) === 1 ? '' : 's'}.`
+            : 'The email to the admin users could not be sent — the credits themselves are not affected.'}</div>` : '');
     Toast.success(`${r.paid} distribution(s) paid`);
     await _renderPoolReturns();
     if (STATE.transactions && STATE.transactions.length) await loadTransactions();
@@ -22964,7 +24188,7 @@ async function loadNoticeFundAdmin() {
   const live = !!(res && res.live);
   const fund = f => `<div style="border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:10px">
       <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
-        <div><strong>${_esc(f.name)}</strong> <span class="text-muted" style="font-size:0.78rem">${_esc(f.id)} &middot; ${_esc(String(f.notice_days))} days&rsquo; notice &middot; from ${Utils.rand(f.min_deposit)}</span></div>
+        <div><strong>${_esc(f.name)}</strong> <span class="text-muted" style="font-size:0.78rem">${_esc(f.id)} &middot; ${_esc(String(f.notice_days))} days&rsquo; notice</span></div>
         <div style="display:flex;gap:6px;align-items:center">
           <span class="badge">${_esc(f.status)}</span>
           ${f.status !== 'open' ? `<button class="btn btn--secondary btn--sm" onclick="setNoticeFundStatus('${_esc(f.id)}','open')">Open to new money</button>` : ''}
@@ -22994,6 +24218,19 @@ async function loadNoticeFundAdmin() {
              Relabelled from "at price" because price is no longer shown. -->
         <div><div class="text-muted" style="font-size:0.72rem;text-transform:uppercase">At cost / at value</div>
           <strong>${Utils.rand(f.cost)} / ${f.value == null ? '—' : Utils.rand(f.value)}</strong></div>
+      </div>
+      <!-- THE MINIMUM, EDITABLE. It was asked for once on the create form
+           and then printed as text for ever: changing it meant an UPDATE
+           typed against the database by hand. It governs money not yet in,
+           so raising it never disturbs what a group already holds — but it
+           does stop a group topping up below the new figure, which is the
+           part people do not expect, so the row says so. -->
+      <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:4px 0 2px">
+        <div><label class="text-muted" style="font-size:0.75rem;display:block">Minimum in at a time (R)</label>
+          <input type="number" step="0.01" min="0" id="nfMin-${_esc(f.id)}" class="input input--sm"
+                 style="width:150px" value="${_esc(String(Number(f.min_deposit) || 0))}"></div>
+        <button class="btn btn--secondary btn--sm" onclick="setNoticeFundMinimum('${_esc(f.id)}')">Save minimum</button>
+        <span class="text-muted" style="font-size:0.74rem;max-width:460px">Currently ${Utils.rand(f.min_deposit)}. Tested against the amount reaching the fund, so the 1% fee is on top of it. Applies to new money only — it does not touch what a group already holds, and it does stop a group adding less than this.</span>
       </div>
       ${(f.needs_actual || []).length ? `<div style="margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid #f59e0b;font-size:0.8rem">
         <i class="fa-solid fa-triangle-exclamation" style="color:#f59e0b"></i>
@@ -23136,6 +24373,30 @@ function useFacilityRate(fundId, which, rate, month) {
   sel.value = [...sel.options].find(o => String(o.value).slice(0, 7) === want).value;
   if (inp) { inp.disabled = false; inp.value = String(pct); inp.focus(); }
   Toast.show(`${pct}% filled in. Press Post actual to make it final.`, 'info');
+}
+
+/* Saving the minimum. Confirmed rather than applied straight off: it is a
+   figure a group is held to, and the number typed is easy to get wrong by
+   a factor of ten — R15 000 and R150 000 differ by one keystroke. */
+async function setNoticeFundMinimum(id) {
+  const el = document.getElementById('nfMin-' + id);
+  if (!el) return;
+  const raw = String(el.value || '').trim();
+  const min = parseFloat(raw);
+  if (raw === '' || !Number.isFinite(min) || min < 0) {
+    Toast.show('Enter the minimum as a number, 0 or more.', 'error');
+    return;
+  }
+  if (!confirm(`Set the minimum to ${Utils.rand(min)}?\n\n`
+             + 'Groups adding money to the fund will have to put in at least '
+             + 'this much at a time, on top of which the 1% platform fee is '
+             + 'charged. What any group already holds is unaffected.')) return;
+  try {
+    const res = await API._fetch('PATCH', 'admin/notice-funds/' + id, { min_deposit: min });
+    const saved = res && res.data ? Number(res.data.min_deposit) : min;
+    Toast.show(`Minimum is now ${Utils.rand(saved)}.`, 'success');
+  } catch (err) { Toast.show(err.message || 'Could not change the minimum.', 'error'); }
+  loadNoticeFundAdmin();
 }
 
 async function createNoticeFund() {

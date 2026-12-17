@@ -4,6 +4,27 @@
 
 'use strict';
 
+/* ─── The retired root service worker leaves quietly ────────────────────
+   The root sw.js cached every document cache-first, including the admin
+   shell — a browser could be served week-old portal HTML with no
+   revalidation — and nothing registered it any more. A worker already
+   installed on somebody's phone does not vanish because the file is gone
+   from the repository: it keeps serving its cache until its scope is
+   unregistered. This shim, on every page that loads main.js, finds a
+   controlling worker whose script was the root /sw.js and unregisters it.
+   The portal's and the fund console's own workers (/portal/sw.js,
+   /fund/sw.js) are push workers and are left alone. */
+if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+  navigator.serviceWorker.getRegistrations().then(regs => {
+    for (const r of regs) {
+      const u = String((r.active && r.active.scriptURL) || '');
+      if (u.endsWith('/sw.js') && !u.includes('/portal/') && !u.includes('/fund/')) {
+        r.unregister().catch(() => {});
+      }
+    }
+  }).catch(() => {});
+}
+
 /* ─── Investment Products Data ─── */
 const PRODUCTS = {
   cattle: {
@@ -1093,8 +1114,28 @@ async function _applyLiveProductAverages() {
      calculator came out at 5/12 of what the product pays; a seven-year solar
      rate came out at seven TIMES it. */
   const avgByType = {}, annualByType = {}, prodByType = {};
+  /* THE TARGET, kept apart from the hurdle, because they are not the
+     same number and the card was showing one under the other's name.
+
+       open_target_rate  the annual_rate of a pool you can invest in
+                         today: what it AIMS to return. The admin console
+                         holds it per pool.
+       benchmark_rate    the hurdle. Anything a pool earns ABOVE it is
+                         split 80 to the client, 20 to SV Capital. Not a
+                         return, not a target, and not a promise.
+
+     The solar card read "Avg. Return 12.00%" with no matured pool
+     anywhere behind it — 12% being the hurdle, the only figure the page
+     could reach. Two maps rather than one so a family never averages a
+     pool's target together with a product's hurdle: pools first, and
+     the hurdle only where the family has no open pool at all. */
+  const poolTargetByType = {}, benchByType = {};
   products.forEach(p => {
     prodByType[p.product_type] = p;
+    const o = parseFloat(p.open_target_rate);
+    if (Number.isFinite(o) && o > 0) poolTargetByType[p.product_type] = o;
+    const b = parseFloat(p.benchmark_rate);
+    if (Number.isFinite(b) && b > 0) benchByType[p.product_type] = b;
     const c = parseInt(p.matured_pool_count) || 0;
     if (!(c > 0)) return;
     const a = p.avg_actual_rate != null ? parseFloat(p.avg_actual_rate) : null;
@@ -1102,6 +1143,43 @@ async function _applyLiveProductAverages() {
     const y = p.avg_annual_rate != null ? parseFloat(p.avg_annual_rate) : null;
     if (y != null && !isNaN(y)) annualByType[p.product_type] = y;
   });
+
+  /* The product types a home-page key stands for.
+
+     NOT JUST THE DECLARED LIST. The lists below name the types that
+     existed when they were written, so a product added since — one typed
+     simply `solar` rather than `solar_7yr` — belonged to no family: its
+     "Show on home page" switched nothing, and its colour and copy were
+     read from a product that may not even be there. A type that IS the
+     key, or begins with the key and an underscore, is part of that
+     family too. The declared list stays, because 'smme' is in the short
+     family and no name match would find it.
+
+     READ FROM homeMap, NOT calcKeyMap. The two name the same families,
+     and calcKeyMap is a `const` declared further down for the calculator
+     tabs — so reaching for it here runs in its temporal dead zone, where
+     even `typeof` throws rather than answering "undefined". That would
+     have taken the whole home page down on load. homeMap is initialised
+     just below and before anything calls this. */
+  const _declaredTypes = k => (homeMap[k] && homeMap[k].types) || [];
+  const familyTypes = homeKey => {
+    const byName = Object.keys(prodByType)
+      .filter(t => t === homeKey || t.startsWith(homeKey + '_'));
+    return Array.from(new Set(_declaredTypes(homeKey).concat(byName)));
+  };
+
+  /* WHICH PRODUCT'S COLOUR AND COPY THE CARD WEARS. `primary` names one
+     type, and a family whose primary is not in the API — because the
+     product was replaced by one with a different type — left the card
+     with the page's hand-written defaults and none of the admin's
+     colour. The declared primary still wins when it exists, so nothing
+     moves for a family that has one; otherwise the first product in the
+     family that is actually there speaks for it. */
+  const primaryFor = key => {
+    const declared = homeMap[key] && homeMap[key].primary;
+    if (declared && prodByType[declared]) return declared;
+    return familyTypes(key).find(t => prodByType[t]) || declared;
+  };
 
   // Map each home-page product key → the product_type(s) it represents.
   // `primary` is the single product whose admin-managed copy backs the modal.
@@ -1124,18 +1202,50 @@ async function _applyLiveProductAverages() {
   /* One selection rule, applied to whichever of the two averages is being
      asked for, so the figure the card shows and the figure the calculator
      works from describe the same pools. */
+  /* familyTypes, NOT homeMap[key].types. The declared list names the
+     types that existed when it was written, and the one product that
+     replaced solar_7yr/6yr/5yr is typed simply `solar` — so its figures
+     were in none of the lists this selected over, and the card averaged
+     an empty set. The family rule already decides what the card shows
+     and hides; it decides what the card counts too. */
   const forHome = (key, src) => {
-    const vals = (homeMap[key].types || []).map(t => src[t]).filter(v => v != null);
+    const vals = familyTypes(key).map(t => src[t]).filter(v => v != null);
     if (!vals.length) return null;
     if (key === 'solar') return Math.max(...vals);           // headline shows best
     return vals.reduce((s, v) => s + v, 0) / vals.length;
   };
   const avgForHome    = key => forHome(key, avgByType);
   const annualForHome = key => forHome(key, annualByType);
+  /* Pools the family is raising now, else the family's hurdle. Never a
+     mixture of the two. */
+  const targetForHome = key => {
+    const fromPools = forHome(key, poolTargetByType);
+    return fromPools != null ? fromPools : forHome(key, benchByType);
+  };
+
+  /* 96 months is eight years, and the tile has room for the shorter of
+     the two readings. Months below two years, because "1 yrs" reads
+     worse than "12 mo" and a five-month pool has no years to state. */
+  const _termYears = months => {
+    const m = parseInt(months, 10);
+    return (Number.isFinite(m) && m >= 24 && m % 12 === 0) ? m / 12 : null;
+  };
+  const fmtTermShort = months => {
+    const y = _termYears(months);
+    if (y != null) return `${y} yrs`;
+    const m = parseInt(months, 10);
+    return (Number.isFinite(m) && m > 0) ? `${m} mo` : null;
+  };
+  const fmtTermLong = months => {
+    const y = _termYears(months);
+    if (y != null) return `${y} Years (${parseInt(months, 10)} Months)`;
+    const m = parseInt(months, 10);
+    return (Number.isFinite(m) && m > 0) ? `${m} Months` : null;
+  };
 
   Object.keys(homeMap).forEach(key => {
     const rate = avgForHome(key);
-    const prod = prodByType[homeMap[key].primary];
+    const prod = prodByType[primaryFor(key)];
 
     // 1) Average return (auto-calculated) — card + modal + calculator
     if (rate != null) {
@@ -1198,25 +1308,90 @@ async function _applyLiveProductAverages() {
         };
         const minEl = statVal(/min/i);
         if (minEl && prod.min_investment != null) minEl.textContent = fmtR(prod.min_investment);
-        /* Solar is three products behind one card, so its term is a range the
-           card states for itself — the same exception the modal makes. */
+        /* THE TERM. Solar was excepted here because one card stood for
+           three products and said "5\u20137 yrs" for all of them. One
+           product replaced the three, so the exception stopped
+           protecting a range and started hiding the only term there is.
+           It is gone; the tier row below is what goes instead when a
+           family has one product. */
         const termEl = statVal(/term/i);
-        if (termEl && prod.term_months != null && key !== 'solar') {
-          termEl.textContent = `${prod.term_months} mo`;
-        }
-        /* The rate only when there is no achieved average to prefer: a
-           product with no matured pool has nothing to average, and its
-           target — the figure the admin console holds — is what the label
-           beside it ("Target Share") is already promising. */
+        const termTxt = fmtTermShort(prod.term_months);
+        if (termEl && termTxt) termEl.textContent = termTxt;
+
+        /* THE FIGURE, and what the card calls it. Three numbers were
+           being used interchangeably under one label:
+
+             achieved   avg_actual_rate, over pools that have ENDED.
+                        A real average, and the only thing "Avg. Return"
+                        can honestly sit above.
+             target     the open pool's annual_rate. What it aims at.
+             hurdle     benchmark_rate. Where the 80/20 split starts.
+
+           The achieved average wherever there is one. Otherwise the
+           target, with the label corrected to say so — a card that
+           calls a target an average is claiming investors were paid it. */
         const rateEl = card.querySelector('.stat__value--gold');
-        if (rateEl && rate == null && prod.benchmark_rate != null) {
-          rateEl.textContent = (parseFloat(prod.benchmark_rate) * 100).toFixed(2) + '%';
+        const rateStat = rateEl && rateEl.closest('.stat');
+        if (rateEl && rate == null) {
+          const target = targetForHome(key);
+          if (target != null) {
+            rateEl.textContent = (target * 100).toFixed(2) + '%';
+            const lblEl = rateStat && rateStat.querySelector('.stat__label');
+            if (lblEl && /avg/i.test(lblEl.textContent || '')) {
+              lblEl.textContent = 'Target Return';
+            }
+          }
+        }
+        /* "p.a. (7yr)" names a term no product on this card has any
+           more. The term is in the tile beside it, so the qualifier goes
+           rather than be given a fresh number to go stale. */
+        const unitEl = rateStat && rateStat.querySelector('.stat__unit');
+        if (unitEl && /\(\s*\d+\s*yr/i.test(unitEl.textContent || '')) {
+          unitEl.textContent = 'p.a.';
+        }
+
+        /* THE TIER ROW: "5 Years 6.41% / 6 Years 15.53% / 7 Years
+           21.40%", hand-written, for three products that are no longer
+           sold. A family with one product has one term and one target,
+           both already in the tiles above; the rows beneath were
+           quoting pools that closed. Shown only where there really is
+           more than one product to compare. */
+        const tiersEl = card.querySelector('.product-card__tiers');
+        if (tiersEl && familyTypes(key).filter(t => prodByType[t]).length < 2) {
+          tiersEl.hidden = true;
+          tiersEl.style.display = 'none';
+        }
+
+        /* THE PARTNER, from the product record. The name AND the click
+           together: the button's handler looks the partner up by the
+           name passed to it, so renaming the label alone would open the
+           previous partner's profile. A name with no profile behind it
+           opens nothing at all, so the button stops pretending to be
+           one and the icon goes with it. */
+        const partnerBtn = card.querySelector('.product-card__partner');
+        const partnerEl  = partnerBtn && partnerBtn.querySelector('.pcp-name');
+        if (partnerEl && prod.partner_name
+            && prod.partner_name !== partnerEl.textContent.trim()) {
+          const name = prod.partner_name;
+          partnerEl.textContent = name;
+          const hasProfile = typeof PARTNER_PROFILES !== 'undefined'
+            && !!PARTNER_PROFILES[name];
+          partnerBtn.removeAttribute('onclick');
+          const icon = partnerBtn.querySelector('i');
+          if (hasProfile) {
+            partnerBtn.onclick = () => _showPartnerModal(name);
+            partnerBtn.setAttribute('aria-label', `About ${name}`);
+          } else {
+            partnerBtn.onclick = null;
+            partnerBtn.style.cursor = 'default';
+            if (icon) icon.style.display = 'none';
+          }
         }
       }
     }
 
     // 2) Apply API color to product card elements on the homepage
-    const primaryType = homeMap[key].primary;
+    const primaryType = primaryFor(key);
     const apiColor = prodByType[primaryType]?.color;
     if (apiColor) {
       const card = document.querySelector(`.product-card[data-product="${key}"]`);
@@ -1243,8 +1418,30 @@ async function _applyLiveProductAverages() {
       if (Array.isArray(m.stats)) {
         const minSt  = m.stats.find(s => /min/i.test(s.label));
         if (minSt && prod.min_investment != null)  minSt.val  = fmtR(prod.min_investment);
+        const famCount = familyTypes(key).filter(t => prodByType[t]).length;
         const termSt = m.stats.find(s => /term/i.test(s.label));
-        if (termSt && prod.term_months != null && key !== 'solar') termSt.val = `${prod.term_months} Months`;
+        const termLong = fmtTermLong(prod.term_months);
+        if (termSt && termLong) {
+          termSt.val = termLong;
+          /* "Terms: 8 Years" \u2014 the plural was for the three solar
+             products the one product replaced. */
+          if (famCount < 2 && /^terms$/i.test(termSt.label)) termSt.label = 'Term';
+        }
+        /* THE MODAL IS ONE CLICK FROM THE CARD AND MUST NOT CONTRADICT
+           IT. The achieved average is written in further up wherever
+           there is one. Where there is not, the card now shows the
+           target, so this shows the same target under the same name
+           rather than the figure somebody typed into the page \u2014 which
+           is how the modal came to offer 21.40% beside a card the admin
+           console had moved to 15%. */
+        const retSt = m.stats.find(s => /return|share/i.test(s.label));
+        if (retSt && avgForHome(key) == null) {
+          const target = targetForHome(key);
+          if (target != null) {
+            retSt.val = (target * 100).toFixed(2) + '%' + (key === 'short' ? '' : ' p.a.');
+            if (/avg/i.test(retSt.label)) retSt.label = 'Target Return';
+          }
+        }
       }
     }
   });
@@ -1263,10 +1460,24 @@ async function _applyLiveProductAverages() {
     short:    'short',
   };
 
-  // A home key is visible only if at least one of its product_types has display_on_homepage === true
+  /* A home key is visible when at least one product in its family asks to
+     be on the home page.
+
+     THE FAMILY IS NOT JUST THE HARDCODED LIST. calcKeyMap names the
+     product types that existed when it was written — solar_7yr, solar_6yr,
+     solar_5yr — so a solar product added since could set "Show on home
+     page" and change nothing: there is no card bound to it, and the Solar
+     card only listens to those three. The toggle was a control with no
+     effect, which is the hardest kind of bug to see from the console.
+
+     Any type that IS the key, or begins with the key and an underscore,
+     now counts as part of that family. It can only ever make a card
+     visible that a product asked to show, so it cannot reveal something
+     nobody opted into. The listed types stay, because 'smme' belongs to
+     the short family and no prefix would find it. */
   const homeVisible = {};
   Object.keys(calcKeyMap).forEach(homeKey => {
-    homeVisible[homeKey] = calcKeyMap[homeKey].some(t => {
+    homeVisible[homeKey] = familyTypes(homeKey).some(t => {
       const p = prodByType[t];
       return p && !!p.display_on_homepage;
     });
@@ -1287,6 +1498,41 @@ async function _applyLiveProductAverages() {
     card.style.display    = '';
     card.classList.toggle('product-card--hp-hidden', !visible);
   });
+
+  /* ── A switch with nowhere to act says so ─────────────────────────
+     The cards on this page are hand-written markup, each with its own
+     copy, figures and calculator; this script only shows and hides
+     them. So a product whose type belongs to no card can set "Show on
+     home page" and nothing happens anywhere — no error, no log, and
+     the setting reads as applied in the console. That is how a Solar
+     product came to be reported as missing from the home page.
+
+     Matching by family fixed the case where a card existed and was
+     listening for the wrong names. It cannot fix a product that has no
+     card at all: that needs somebody to write one. The least this can
+     do is say which product, and why nothing happened, rather than
+     leave it to be discovered. */
+  try {
+    const cardKeys = Array.from(document.querySelectorAll('.product-card[data-product]'))
+      .map(c => c.dataset.product);
+    const placed = type => cardKeys.some(k =>
+      (k in homeVisible) ? familyTypes(k).includes(type) : k === type);
+    const orphans = products
+      .filter(p => p && p.display_on_homepage && !placed(p.product_type))
+      .map(p => `${p.label || p.product_type} (${p.product_type})`);
+    if (orphans.length) {
+      console.warn(
+        `[home] ${orphans.length} product(s) are set to show on the home page but have no `
+        + `card to appear in, so the setting does nothing: ${orphans.join(', ')}. `
+        + `The cards on this page are static markup — one has to be added for a new `
+        + `product type, or the type has to belong to an existing family `
+        + `(${Object.keys(homeVisible).join(', ')}).`);
+    }
+  } catch (err) {
+    /* A diagnostic must never be the thing that breaks the page it is
+       diagnosing. */
+    console.warn('[home] could not check product placement:', err && err.message);
+  }
 
   /* The EIF section as a whole. Its cards are governed above like any other,
      but a section left standing with three hidden cards inside it is a header,
@@ -1348,16 +1594,21 @@ async function _applyLiveProductAverages() {
     { rating: 5, body: 'Great app for investing. I love it!', display_name: 'Travis Dikoko', initials: 'TD', featured: false },
   ];
 
+  /* What a client wrote, printed on the public home page. Approved by
+     staff first, but approval is a judgement about the words and not a
+     scan for markup — so the page escapes them itself. */
+  const _h = x => String(x == null ? '' : x).replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const renderCards = (items) => {
     grid.innerHTML = items.map((t, i) => `
       <div class="testimonial-card${t.featured ? ' testimonial-card--featured' : ''}" data-reveal="up" data-reveal-delay="${(i + 1) * 100}">
         <div class="testimonial-stars">${'★'.repeat(t.rating || 5)}</div>
-        <p>"${t.body}"</p>
+        <p>"${_h(t.body)}"</p>
         <div class="testimonial-author">
-          <div class="author-avatar">${t.initials}</div>
+          <div class="author-avatar">${_h(t.initials)}</div>
           <div>
-            <strong>${t.display_name}</strong>
-            <div class="testimonial-verified">Verified Investor${t.product_label ? ' · ' + t.product_label : ''}</div>
+            <strong>${_h(t.display_name)}</strong>
+            <div class="testimonial-verified">Verified Investor${t.product_label ? ' · ' + _h(t.product_label) : ''}</div>
           </div>
         </div>
       </div>`).join('');
@@ -1484,7 +1735,22 @@ async function _applyTrackRecord() {
     data = (await r.json()).data || {};
   } catch (_) { return; }
 
-  const fam = { cattle: ['cattle'], solar: ['solar_7yr', 'solar_6yr', 'solar_5yr'], short: ['short_term', 'smme'] };
+  /* THE SAME FAMILY RULE THE CARDS USE, for the same reason: these
+     lists name the product types that existed when they were written,
+     so the product typed simply `solar` that replaced solar_7yr/6yr/5yr
+     belonged to no family here either, and its track record was dropped
+     on the floor. A type that IS the key, or begins with the key and an
+     underscore, is in that family too. */
+  const _famDeclared = {
+    cattle: ['cattle'],
+    solar:  ['solar_7yr', 'solar_6yr', 'solar_5yr'],
+    short:  ['short_term', 'smme'],
+  };
+  const fam = {};
+  Object.keys(_famDeclared).forEach(k => {
+    fam[k] = Array.from(new Set(_famDeclared[k].concat(
+      Object.keys(data).filter(t => t === k || t.startsWith(k + '_')))));
+  });
   const rand = n => 'R' + Number(n || 0).toLocaleString('en-ZA');
 
   Object.keys(fam).forEach(key => {

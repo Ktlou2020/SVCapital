@@ -53,7 +53,12 @@ const DEMO_INVESTOR_ID = (() => {
 })();
 
 /* Escape user-controlled strings before inserting into innerHTML */
-const _esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+/* Delegates to the canonical escaper in js/api.js (Utils.esc) — this used to
+   be its own copy, and a private copy of an escaper is one weaker variant
+   away from an XSS. The fallback keeps this file loadable on its own. */
+const _esc = (s) => (typeof Utils !== 'undefined' && Utils.esc)
+  ? Utils.esc(s)
+  : String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const _safeUrl = u => (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u : '#';
 
 /* ── Stale data notice ──────────────────────────────────────────────────────
@@ -905,7 +910,7 @@ function renderOverviewInvestments() {
   body.innerHTML = active.map(inv => {
     const pi = Utils.productInfo(inv.product_type);
     const days = Utils.daysRemaining(inv.maturity_date);
-    const pool = PORTAL.pools.find(p => p.id === inv.pool_id);
+    const pool = (PORTAL.pools || []).find(p => p.id === inv.pool_id);
     const progress = pool ? Utils.poolFillPct(pool) : 100;
 
     return `<tr>
@@ -1069,21 +1074,31 @@ let _mktProducts = [];
 let _selectedProductType = null;   // null = product grid; set = product detail
 
 async function loadMarketplace() {
+  /* Array.isArray FIRST. This line used to test .length on its own, which
+     THROWS when pools is undefined — so the fetch it guards never ran for
+     exactly the state it was there to repair, and the catch below logged
+     the TypeError as "failed to fetch pools". A guard that defeats
+     itself, and mislabels itself on the way out. */
   try {
-    if (!PORTAL.pools.length) {
+    if (!Array.isArray(PORTAL.pools) || !PORTAL.pools.length) {
       const res = await API.pools.list({ limit: 100 });
-      PORTAL.pools = res.data || [];
+      PORTAL.pools = (res && res.data) || [];
     }
   } catch (err) {
     console.warn('[marketplace] failed to fetch pools:', err);
     // Render with whatever is cached — show empty state rather than "Loading..."
   }
+  /* Whatever happened above, every reader below this line gets an
+     array. Empty means none loaded, which the grid renders as an
+     empty state; undefined means a thrown render and a client told
+     to check their connection. */
+  if (!Array.isArray(PORTAL.pools)) PORTAL.pools = [];
   try { _mktProducts = await _getPortalProducts(); } catch (_) { _mktProducts = []; }
 
   // Fallback: if the products table has no active entries, synthesise a virtual
   // product for each distinct product_type that has at least one pool so the
   // marketplace always shows what's available.
-  if (!_mktProducts.length && PORTAL.pools.length) {
+  if (!_mktProducts.length && (PORTAL.pools || []).length) {
     const seen = new Set();
     _mktProducts = PORTAL.pools
       .filter(p => p && p.product_type && !seen.has(p.product_type) && seen.add(p.product_type))
@@ -1131,7 +1146,7 @@ async function loadMarketplace() {
     if (grid) grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><i class="fa-solid fa-triangle-exclamation"></i><div class="empty-state__title">Could not load pools</div><div class="empty-state__sub">Pull down to refresh or check your connection.</div></div>`;
   }
   try {
-    SVC.track('view_item_list', { item_list_id: 'marketplace', item_list_name: 'Investment Pools', items: PORTAL.pools.slice(0, 10).map(p => ({ item_id: p.id, item_name: p.name, item_category: p.product_type })) });
+    SVC.track('view_item_list', { item_list_id: 'marketplace', item_list_name: 'Investment Pools', items: (PORTAL.pools || []).slice(0, 10).map(p => ({ item_id: p.id, item_name: p.name, item_category: p.product_type })) });
   } catch (_) {}
 }
 
@@ -1159,7 +1174,7 @@ const _RISK_COLORS = { 'Low': '#22c55e', 'Medium': '#fec24f', 'Medium-High': '#f
 
 // Count of open/waitlist pools for a product type
 function _openPoolsForProduct(type) {
-  return PORTAL.pools.filter(p => {
+  return (PORTAL.pools || []).filter(p => {
     /* Canonical on both sides: a `delivery_bikes` pool belongs to the
        `delivery_bike` product. See svcCanonProductType in portal-core.js. */
     if (svcCanonProductType(p.product_type) !== svcCanonProductType(type)) return false;
@@ -1211,7 +1226,7 @@ async function renderProductDetailView(type) {
 
           <div class="mpc2-metrics" style="margin-bottom:16px">
             <div class="mpc2-metric">
-              <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${color},${color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${avg != null ? (avg * 100).toFixed(2) + '%' : (product.benchmark_rate ? (parseFloat(product.benchmark_rate) * 100).toFixed(1) + '%' : (open[0] ? (parseFloat(open[0].annual_rate) * 100).toFixed(1) + '%' : '—'))}</div>
+              <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${color},${color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${_mpcHeadlineRate(product, open, avg)}</div>
               <div class="mpc2-metric__lbl">${returnLbl}</div>
             </div>
             <div class="mpc2-metric-sep"></div>
@@ -1276,6 +1291,27 @@ async function renderProductDetailView(type) {
 // Compound-growth projection of R10,000 over the term
 let _prodGrowthChart = null;
 
+
+/* The headline figure on a product tile, and which number it is.
+
+   THE POOL'S OWN TARGET COMES FIRST, under a label that says TARGET.
+   This read the product's benchmark_rate before the pool's annual_rate,
+   so a Solar pool whose target return was set to 15% went on showing
+   12% — the product's benchmark, which is a different number: the
+   hurdle the 80/20 performance split is measured from, not what the
+   pool aims to return.
+
+   The achieved average still wins over both, because when there is one
+   the label changes to AVG and it is no longer a target. Kept in step
+   with the same order in js/portal-core.js by check-earned-vs-target. */
+function _mpcHeadlineRate(product, open, avg) {
+  if (avg != null) return (avg * 100).toFixed(2) + '%';
+  const poolRate = open && open[0] ? parseFloat(open[0].annual_rate) : NaN;
+  if (Number.isFinite(poolRate) && poolRate > 0) return (poolRate * 100).toFixed(1) + '%';
+  const bench = parseFloat(product.benchmark_rate);
+  if (Number.isFinite(bench) && bench > 0) return (bench * 100).toFixed(1) + '%';
+  return '—';
+}
 
 // ── Track record: matured pools' achieved return vs benchmark ──
 let _trackRecordCache = null;
@@ -1389,7 +1425,7 @@ function _marketPoolCardHtml(pool, idx, walletBal, waitlist, investorId) {
         <div class="mpc2-metrics">
           <div class="mpc2-metric">
             <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${pi.color},${pi.color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${Utils.pct(pool.annual_rate)}</div>
-            <div class="mpc2-metric__lbl">benchmark</div>
+            <div class="mpc2-metric__lbl">target return</div>
           </div>
           <div class="mpc2-metric-sep"></div>
           <div class="mpc2-metric">
@@ -1497,7 +1533,7 @@ function _platformFee(poolAmount) { return svcPlatformFee(poolAmount); }
 function _minPlusFee(pool) { return svcMinWalletFor(pool); }
 
 function openInvestModal(poolId) {
-  const pool = PORTAL.pools.find(p => p.id === poolId);
+  const pool = (PORTAL.pools || []).find(p => p.id === poolId);
   if (!pool) return;
 
   SVC.track('view_item', { items: [{ item_id: pool.id, item_name: pool.name, item_category: pool.product_type }] });
@@ -1524,7 +1560,7 @@ function openInvestModal(poolId) {
       <div class="invest-modal-pool-info">
         <div class="invest-modal-pool-name">${pool.name}</div>
         <div class="invest-modal-pool-meta">
-          <span style="color:${pi.color};font-weight:700">${Utils.pct(pool.annual_rate)} benchmark</span>
+          <span style="color:${pi.color};font-weight:700">${Utils.pct(pool.annual_rate)} target return</span>
           <span>·</span>
           <span>${pool.term_months}-month term</span>
           <span>·</span>
@@ -2303,10 +2339,14 @@ function buildStatementHTML(opts) {
 function printStatement() {
   /* The same document the preview shows, opened for printing — one builder,
      so what a client prints is what they were shown. It used to re-wrap the
-     preview's innerHTML in a second, differently-styled page. */
+     preview's innerHTML in a second, differently-styled page.
+
+     AND THE SAME SECTIONS. The tick boxes reach the preview now, so a
+     print that ignored them would hand back the sections the client had
+     just cleared — the old defect moved one button along. */
   const data = (typeof PORTAL !== 'undefined') && PORTAL._lastStatement;
   if (!data) { Toast.error('Please generate a statement first, then print.'); return; }
-  SVCDocs.openAccountStatement(data);
+  SVCDocs.openAccountStatement(data, null, { sections: PORTAL._lastStatementSections });
 }
 
 
@@ -3432,7 +3472,7 @@ function _renderCertificatesTable() {
         <button class="btn btn--primary btn--sm" onclick="downloadCertificate('${inv.id}')">
           <i class="fa-solid fa-file-pdf"></i> Certificate
         </button>
-        ${(() => { const pool = PORTAL.pools.find(p => p.id === inv.pool_id); return pool && pool.term_sheet_url ? `<a href="${pool.term_sheet_url}" target="_blank" rel="noopener" class="btn btn--secondary btn--sm"><i class="fa-solid fa-file-contract"></i> Term Sheet</a>` : ''; })()}
+        ${(() => { const pool = (PORTAL.pools || []).find(p => p.id === inv.pool_id); return pool && pool.term_sheet_url ? `<a href="${pool.term_sheet_url}" target="_blank" rel="noopener" class="btn btn--secondary btn--sm"><i class="fa-solid fa-file-contract"></i> Term Sheet</a>` : ''; })()}
       </td>
     </tr>`;
   }).join('');
