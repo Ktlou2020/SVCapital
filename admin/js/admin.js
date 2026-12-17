@@ -71,7 +71,12 @@ function _staffSession() {
   return (s && s.empId && s.expiresAt > Date.now()) ? s : null;
 }
 
-const _esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+/* Delegates to the canonical escaper in js/api.js (Utils.esc) — this used to
+   be its own copy, and a private copy of an escaper is one weaker variant
+   away from an XSS. The fallback keeps this file loadable on its own. */
+const _esc = (s) => (typeof Utils !== 'undefined' && Utils.esc)
+  ? Utils.esc(s)
+  : String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 
 /* Cache for ticket document data — avoids embedding large base64 in onclick attributes */
 const _ticketDocCache = {};
@@ -12404,11 +12409,11 @@ function renderProductVolChart() {
 
 const _PROVINCE_NORM = {
   // Gauteng
-  'gp':'Gauteng','gauteng':'Gauteng','gauteng province':'Gauteng','guateng':'Gauteng','gaunteng':'Gauteng','gautrng':'Gauteng','gauteng province':'Gauteng',
+  'gp':'Gauteng','gauteng':'Gauteng','gauteng province':'Gauteng','guateng':'Gauteng','gaunteng':'Gauteng','gautrng':'Gauteng',
   // Western Cape
   'wc':'Western Cape','western cape':'Western Cape','western cape province':'Western Cape','westerncape':'Western Cape','wetern cape':'Western Cape',
   // Eastern Cape
-  'ec':'Eastern Cape','eastern cape':'Eastern Cape','eastern cape province':'Western Cape','easterncape':'Eastern Cape',
+  'ec':'Eastern Cape','eastern cape':'Eastern Cape','eastern cape province':'Eastern Cape','easterncape':'Eastern Cape',
   // KwaZulu-Natal
   'kzn':'KwaZulu-Natal','kwazulu-natal':'KwaZulu-Natal','kwazulu natal':'KwaZulu-Natal','kwa-zulu natal':'KwaZulu-Natal','kwa zulu natal':'KwaZulu-Natal','kwazulunatal':'KwaZulu-Natal','natal':'KwaZulu-Natal','kwa-zulu nata':'KwaZulu-Natal',
   // Limpopo
@@ -12418,7 +12423,7 @@ const _PROVINCE_NORM = {
   // Northern Cape
   'nc':'Northern Cape','northern cape':'Northern Cape','northern cape province':'Northern Cape','northerncape':'Northern Cape','nothern cape':'Northern Cape',
   // North West
-  'nw':'North West','north west':'North West','north west province':'North West','northwest':'North West','north-west':'North West','north west':'North West','northwestprovince':'North West',
+  'nw':'North West','north west':'North West','north west province':'North West','northwest':'North West','north-west':'North West','northwestprovince':'North West',
   // Free State
   'fs':'Free State','free state':'Free State','free state province':'Free State','freestate':'Free State',
 };
