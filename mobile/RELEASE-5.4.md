@@ -147,6 +147,46 @@ gets the app instead of a browser tab.
 
 ---
 
+## Driven on a phone-sized screen — 17 December
+
+The bundle was signed into and tapped through at Pixel and iPhone sizes, with
+a stand-in for the native layer and the API pointed at a local server. Every
+screen was opened and the main controls tapped, recording script errors.
+
+Found and fixed, all in this build:
+
+- **A child's or business account would not open.** "Hub" and "Details" on My
+  Accounts threw an error and did nothing. Once it opened, the business sheet
+  had no background and its text sat over the page behind; it has one now.
+- **Tapping an investment on the home screen did nothing.** It now opens the
+  maturity screen, which is what "tap to choose" on the card means.
+- **Analytics showed "Loading…" for ever and Export CSV did nothing** — on the
+  web too, since 11 November.
+- **The marketplace headed a pool's figure "benchmark"** and read the
+  product's benchmark before the pool's own target. It now matches the web:
+  the pool's target, under "target return".
+
+Still different from the web, and NOT fixed in this build:
+
+- **No street address on the profile.** The web profile has street, suburb
+  and postal code with an address search; the app's has city and province
+  only.
+- **No ID-document type on the KYC upload.** The web asks which kind of ID is
+  being uploaded; the app sends none.
+- **Six libraries are fetched from a public CDN** (charts, PDF, QR code)
+  before the page can draw, with nothing bundled as a fallback. On a poor
+  connection the app waits on them.
+- **The iOS permission list promises more than the app does.** It declares a
+  location purpose ("to comply with financial regulations") and a Face ID
+  purpose; the app asks for neither. Sign-in also saves a spare copy of the
+  session for a biometric sign-in that does not exist.
+
+`scripts/check-app-bundle-wiring.cjs` now holds the first list: every tap
+handler in the app names a function the app has, and the shared code writes to
+no element the app's page lacks.
+
+---
+
 ## What has been verified, and what has not
 
 Done here, on the code as committed:

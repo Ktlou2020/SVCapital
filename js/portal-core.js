@@ -8146,13 +8146,22 @@ async function openSaDetail(saId) {
   const meta    = SA_TYPE_META[sa.account_type] || SA_TYPE_META.business;
   SVC.track('svc_subaccount_viewed', { account_type: sa.account_type, kyc_status: sa.kyc_status });
 
-  document.getElementById('saDetailTitle').textContent = sa.name;
+  /* The app's page has no title bar on this dialog — the account's name is
+     in the body it draws — and writing to the missing element threw here,
+     before anything was drawn: in the app, tapping "Hub" on a child's
+     account or "Details" on a business did nothing at all. */
+  const _saTitle = document.getElementById('saDetailTitle');
+  if (_saTitle) _saTitle.textContent = sa.name;
 
   if (isMinor) {
     document.getElementById('saDetailBody').innerHTML = _saMinorHub(sa);
     _saInitTipCarousel(sa);
   } else {
-    document.getElementById('saDetailBody').innerHTML = _saNormalDetail(sa, meta);
+    /* Wrapped so the app can give it a surface. The app shows this dialog
+       as a sheet that is transparent on purpose — the Minor Hub paints its
+       own — and a business or trust account's detail was drawn straight onto
+       the page behind it, unreadable. On the web the wrapper changes nothing. */
+    document.getElementById('saDetailBody').innerHTML = `<div class="sa-normal-detail">${_saNormalDetail(sa, meta)}</div>`;
   }
 
   Modal.open('saDetailModal');
@@ -11931,8 +11940,8 @@ function _renderAnalyticsTimeline() {
           <div><span class="atl-card__k">Duration</span><span class="atl-card__v">${typeof days === 'number' ? days + ' d' : days}</span></div>
         </div>
         <div class="atl-card__dates">
-          <span><i class="fa-solid fa-play"></i> ${fmt(startVal)}</span>
-          <span><i class="fa-solid fa-flag-checkered"></i> ${fmt(endVal)}</span>
+          <span><i class="fa-solid fa-play"></i> ${fmt(start)}</span>
+          <span><i class="fa-solid fa-flag-checkered"></i> ${fmt(end)}</span>
         </div>
       </div>`;
   }).join('');
@@ -11971,7 +11980,7 @@ async function exportAnalyticsCSV() {
         if (actual > 0) return [Utils.pct(actual), 'Achieved'];
         return [Utils.pct(n(pool.annual_rate) || n(i.annual_rate) || n(i.expected_return_rate)), 'Target'];
       })(),
-      fmt(startVal), fmt(endVal), days, status,
+      fmt(start), fmt(end), days, status,
     ]);
   });
   const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');

@@ -3229,6 +3229,26 @@ input[disabled].form-input {
   padding-bottom: env(safe-area-inset-bottom, 16px) !important;
 }
 
+/* ── A business, trust or group account's detail ──────────────────
+   The sheet above is transparent because the Minor Hub paints its own
+   surface. This one does not: its banking details, FICA list and
+   transactions were drawn straight onto the dimmed page behind the sheet,
+   one layer of text over another. Nobody saw it, because opening the sheet
+   threw an error before anything was drawn (see openSaDetail). */
+.sa-detail-scroll > .sa-normal-detail {
+  background: #fff !important;
+  min-height: 62vh !important;
+  border-radius: 20px 20px 0 0 !important;
+  overflow: hidden !important;
+  padding: 0 16px 28px !important;
+}
+.sa-detail-scroll > .sa-normal-detail > .sa-detail-banner {
+  margin: 0 -16px !important;
+}
+body.dark-mode .sa-detail-scroll > .sa-normal-detail {
+  background: #303030 !important;
+}
+
 /* ── Minor hub: investments list ───────────────────────────── */
 .minor-investments {
   margin: 16px 16px 0 !important;

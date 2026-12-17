@@ -1023,7 +1023,11 @@ function renderOverviewInvestments() {
           ? `<div style="font-size:0.68rem;color:var(--gold);margin-top:2px">${_mo.label} — tap to choose</div>`
           : '');
     const iconBg  = `rgba(${_hexToRgb(pi.color)},0.12)`;
-    return `<div class="ov-inv-card" onclick="viewInvestmentDetail('${_esc(inv.id)}')">
+    /* The card says "tap to choose", and the choice is made on the maturity
+       screen. This called viewInvestmentDetail, which is the admin console's
+       function and has never existed in the app: the tap threw and did
+       nothing, on the one card that asks to be tapped. */
+    return `<div class="ov-inv-card" onclick="navigate('maturity', document.querySelector('[data-view=maturity]'))">
       <div class="ov-inv-card__icon" style="background:${iconBg}">
         <i class="fa-solid ${pi.icon}" style="color:${pi.color}"></i>
       </div>
@@ -1380,7 +1384,7 @@ async function renderProductDetailView(type) {
 
           <div class="mpc2-metrics" style="margin-bottom:16px">
             <div class="mpc2-metric">
-              <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${color},${color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${avg != null ? (avg * 100).toFixed(2) + '%' : (product.benchmark_rate ? (parseFloat(product.benchmark_rate) * 100).toFixed(1) + '%' : (open[0] ? (parseFloat(open[0].annual_rate) * 100).toFixed(1) + '%' : '—'))}</div>
+              <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${color},${color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${_mpcHeadlineRate(product, open, avg)}</div>
               <div class="mpc2-metric__lbl">${returnLbl}</div>
             </div>
             <div class="mpc2-metric-sep"></div>
@@ -1456,6 +1460,27 @@ let _trackChart = null;
 // ── Solar: daily generation this month (FoxESS history) ──
 let _solarHistChart = null;
 
+
+/* The headline figure on a product tile, and which number it is.
+
+   THE POOL'S OWN TARGET COMES FIRST, under a label that says TARGET.
+   This read the product's benchmark_rate before the pool's annual_rate,
+   so a Solar pool whose target return was set to 15% went on showing
+   12% — the product's benchmark, which is a different number: the
+   hurdle the 80/20 performance split is measured from, not what the
+   pool aims to return.
+
+   The achieved average still wins over both, because when there is one
+   the label changes to AVG and it is no longer a target. Kept in step
+   with the same order in js/portal-core.js by check-earned-vs-target. */
+function _mpcHeadlineRate(product, open, avg) {
+  if (avg != null) return (avg * 100).toFixed(2) + '%';
+  const poolRate = open && open[0] ? parseFloat(open[0].annual_rate) : NaN;
+  if (Number.isFinite(poolRate) && poolRate > 0) return (poolRate * 100).toFixed(1) + '%';
+  const bench = parseFloat(product.benchmark_rate);
+  if (Number.isFinite(bench) && bench > 0) return (bench * 100).toFixed(1) + '%';
+  return '—';
+}
 
 // Single open-pool card (used inside the product detail view)
 function _marketPoolCardHtml(pool, idx, walletBal, waitlist, investorId) {
@@ -1558,7 +1583,7 @@ function _marketPoolCardHtml(pool, idx, walletBal, waitlist, investorId) {
         <div class="mpc2-metrics">
           <div class="mpc2-metric">
             <div class="mpc2-metric__val" style="background:linear-gradient(135deg,${pi.color},${pi.color}bb);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text">${Utils.pct(pool.annual_rate)}</div>
-            <div class="mpc2-metric__lbl">benchmark</div>
+            <div class="mpc2-metric__lbl">target return</div>
           </div>
           <div class="mpc2-metric-sep"></div>
           <div class="mpc2-metric">
@@ -1693,7 +1718,7 @@ function openInvestModal(poolId) {
       <div class="invest-modal-pool-info">
         <div class="invest-modal-pool-name">${pool.name}</div>
         <div class="invest-modal-pool-meta">
-          <span style="color:${pi.color};font-weight:700">${Utils.pct(pool.annual_rate)} benchmark</span>
+          <span style="color:${pi.color};font-weight:700">${Utils.pct(pool.annual_rate)} target return</span>
           <span>·</span>
           <span>${pool.term_months}-month term</span>
           <span>·</span>
