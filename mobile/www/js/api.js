@@ -600,6 +600,22 @@ async function _svcEndSession(apiBase, onNative, onWeb) {
    ═══════════════════════════════════════════════ */
 
 const Utils = {
+  /* Escape a string for interpolation into an HTML template literal.
+   * The canonical escaper. admin.js, portal.js and fund.js each carried
+   * their own copy, and director.js's variant had forgotten the apostrophe —
+   * six hundred call sites resting on four near-identical definitions was
+   * one forgotten escape away from a cross-site-scripting incident. These
+   * now delegate here; scripts/check-esc-delegation.cjs holds that. */
+  esc: (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'),
+
+  /* A swallowed error that is at least SEEN. For the catch blocks where the
+     failure genuinely does not matter — browser storage in a privacy mode,
+     an optional push subscription — but where "genuinely does not matter"
+     is a decision that should leave a trace, not an empty catch a reader
+     has to judge. See scripts/check-swallowed-errors.cjs for the rule. */
+  quiet: (err, context) => {
+    try { console.warn('[svc:quiet]', context || 'unlabelled', err && (err.message || err)); } catch (_) {}
+  },
   /* ───────────────────────────────────────────────────────────────────
      MONEY, WRITTEN THE WAY THE PEOPLE READING IT WRITE IT.
 
