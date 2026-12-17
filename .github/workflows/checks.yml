@@ -68,6 +68,7 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/svctest
       DATABASE_SSL: 'false'
+      COO_PASSWORD: svc-ci-coo-seed-password
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -75,10 +76,13 @@ jobs:
           node-version: 20
       - name: Install server dependencies
         run: npm ci --prefix server || npm install --prefix server --no-audit --no-fund
+      - name: Install Playwright at the repo root (the checks require its module)
+        run: npm install --no-save playwright --no-audit --no-fund
       - name: Best-effort headless Chromium (browser checks SKIP without it)
         continue-on-error: true
+        run: npx playwright install --with-deps chromium
+      - name: Build dist/ (several checks assert what the Cloudflare build carries)
         run: |
-          npm install --prefix server --no-save playwright --no-audit --no-fund
-          npx --prefix server playwright install --with-deps chromium
+          SVC_API_ORIGIN=https://svcapital-staging.up.railway.app npm run pages:build
       - name: Run the check suite
         run: npm run check
