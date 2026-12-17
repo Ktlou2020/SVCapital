@@ -213,3 +213,38 @@ GET /api/health               — Returns DB connection status
 ### Port issues
 - Railway sets `PORT` automatically — don't hardcode it
 - The server listens on `process.env.PORT || 3000`
+
+---
+
+## The Cloudflare Pages build (updated 17 December 2026)
+
+`dist/` is **no longer committed**. A committed snapshot is a second copy of
+the frontend that drifts — `dist/js/main.js` and `dist/admin/js/admin.js` had
+already diverged from the root copies. It is now built per deploy:
+
+```bash
+SVC_API_ORIGIN=https://svcapital-production.up.railway.app npm run pages:build
+```
+
+Cloudflare Pages runs `npm run pages:build` itself. **Each Pages project must
+set `SVC_API_ORIGIN` as a build environment variable** — the production
+project points at the production Railway URL, the staging project at staging.
+The build refuses to run without it. This replaces the old hardcoded
+`/api/* → …-production…` line in `_redirects`, which would have sent a
+staging deploy's real logins into the production database.
+
+The build also writes `dist/_headers`, mirroring helmet's CSP/HSTS on the
+Railway origin — the Pages origin previously shipped with no security headers
+at all. If you tighten the server's CSP in `server/index.js`, tighten
+`scripts/build-pages.cjs` with it.
+
+`npm run pages:build` also regenerates `js/ledger-constants.js` from
+`server/services/ledger.js` — the single definition of the transaction-type
+lists. CI fails if a hand-edit to the client lists is not regenerated.
+
+### Commit policy
+
+Keep history bisectable: small commits that each say WHY, and tag each deploy
+(`git tag deploy-YYYY-MM-DD && git push --tags`). The staging branch's
+five-commit squashed history meant a production incident had no
+"which change did this" to ask.

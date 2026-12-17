@@ -1,0 +1,84 @@
+# The check suite is the platform's real test investment — 69 checks, each in
+# its own Postgres database. Until now nothing ran it automatically: the only
+# workflow was the nightly backup, so the suite ran when somebody remembered.
+# This runs it on every push to the working branches and every PR.
+name: Checks
+
+on:
+  push:
+    branches: [staging, main, future-developments]
+  pull_request:
+    branches: [staging, main]
+
+jobs:
+  static-checks:
+    # Checks that need no database: parseability, static exposure, escaping,
+    # the ratchets. Fast, and they fail the PR first.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server dependencies
+        run: npm ci --prefix server || npm install --prefix server --no-audit --no-fund
+      - name: Install root dependencies (eslint)
+        run: npm install --no-audit --no-fund
+      - name: Every JS file parses
+        run: node scripts/check-js-parses.cjs
+      - name: Static exposure
+        run: node scripts/check-static-exposure.cjs
+      - name: Swallowed errors
+        run: node scripts/check-swallowed-errors.cjs
+      - name: Handler-attribute escaping
+        run: node scripts/check-handler-attribute-escaping.cjs
+      - name: Utils coverage
+        run: node scripts/check-utils-calls.cjs
+      - name: Markup interpolation
+        run: node scripts/check-markup-interpolation.cjs
+      - name: Escaper delegation
+        run: node scripts/check-esc-delegation.cjs
+      - name: Inline-handler ratchet
+        run: node scripts/check-inline-handlers.cjs
+      - name: Ledger constants are fresh
+        run: |
+          node server/scripts/generate-client-constants.cjs
+          git diff --exit-code js/ledger-constants.js
+      - name: Lint
+        run: npm run lint
+
+  db-checks:
+    # The database-backed half: `npm run check` gives each check its own
+    # database cloned from a template (server/scripts/run-checks.cjs).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: svctest
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/svctest
+      DATABASE_SSL: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server dependencies
+        run: npm ci --prefix server || npm install --prefix server --no-audit --no-fund
+      - name: Best-effort headless Chromium (browser checks SKIP without it)
+        continue-on-error: true
+        run: |
+          npm install --prefix server --no-save playwright --no-audit --no-fund
+          npx --prefix server playwright install --with-deps chromium
+      - name: Run the check suite
+        run: npm run check

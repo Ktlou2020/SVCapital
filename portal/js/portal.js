@@ -53,7 +53,12 @@ const DEMO_INVESTOR_ID = (() => {
 })();
 
 /* Escape user-controlled strings before inserting into innerHTML */
-const _esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+/* Delegates to the canonical escaper in js/api.js (Utils.esc) — this used to
+   be its own copy, and a private copy of an escaper is one weaker variant
+   away from an XSS. The fallback keeps this file loadable on its own. */
+const _esc = (s) => (typeof Utils !== 'undefined' && Utils.esc)
+  ? Utils.esc(s)
+  : String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const _safeUrl = u => (typeof u === 'string' && /^https?:\/\//i.test(u)) ? u : '#';
 
 /* ── Stale data notice ──────────────────────────────────────────────────────

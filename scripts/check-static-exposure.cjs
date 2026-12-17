@@ -62,6 +62,7 @@ const guard   = require(path.join(ROOT, 'server/middleware/notTheWebsite'));
   put('server/node_modules/x/index.js', 'DEPENDENCY');
   put('_data/purchased_cattle.csv', 'INTERNAL_DATA');
   put('node_modules/y/index.js', 'DEPENDENCY');
+  put('test.html', 'TEST_PAGE');
 
   const build = withGuard => {
     const app = express();
@@ -122,7 +123,7 @@ const guard   = require(path.join(ROOT, 'server/middleware/notTheWebsite'));
     }
 
     console.log('\nand so is the internal data, and anything else that is not the site');
-    for (const p of ['/_data/purchased_cattle.csv', '/%5Fdata/purchased_cattle.csv', '/node_modules/y/index.js', '/scripts/x.cjs', '/ops/backup/lib.cjs', '/mobile/version.json', '/docs/x.md', '/dist/index.html']) {
+    for (const p of ['/_data/purchased_cattle.csv', '/%5Fdata/purchased_cattle.csv', '/node_modules/y/index.js', '/scripts/x.cjs', '/ops/backup/lib.cjs', '/mobile/version.json', '/docs/x.md', '/dist/index.html', '/test.html']) {
       const r = await raw(srv, 'GET', p);
       ok(p, r.status === 404 && !SECRET.test(r.body), `HTTP ${r.status}`);
     }
@@ -168,16 +169,18 @@ const guard   = require(path.join(ROOT, 'server/middleware/notTheWebsite'));
       ok('server and node_modules are on the refused list', guard.NOT_THE_WEBSITE.has('server') && guard.NOT_THE_WEBSITE.has('node_modules'));
       const refusedButShipped = top.filter(d => guard.NOT_THE_WEBSITE.has(d) && d !== 'server');
       ok('nothing refused is shipped, except the server that has to be there', refusedButShipped.length === 0, refusedButShipped.join(', '));
-      const BUILD = JSON.parse(read('package.json')).scripts['pages:build'] || '';
-      const copied = ((BUILD.match(/cp -r ([^&]+?) dist\//) || [])[1] || '').split(/\s+/).filter(Boolean);
+      const BUILD = read('scripts/build-pages.cjs');
+      const listMatch = BUILD.match(/^const COPY = \[([\s\S]*?)\]/m);
+      const copied = listMatch ? (listMatch[1].match(/'([^']+)'/g) || []).map(s => s.slice(1, -1)) : [];
       const leaked = copied.filter(x => guard.NOT_THE_WEBSITE.has(x.replace(/\/$/, '')));
-      ok('the Cloudflare build copies none of them either', copied.length > 5 && leaked.length === 0, leaked.join(', ') || `copied: ${copied.length}`);
-      /* dist/ is that build's output and is COMMITTED, so what is in it is
-         what Cloudflare serves whether or not the build line still copies
-         it. The ledgers sat in dist/_data long after anything needed them. */
-      const inDist = fs.existsSync(path.join(ROOT, 'dist'))
-        ? fs.readdirSync(path.join(ROOT, 'dist')).filter(d => guard.NOT_THE_WEBSITE.has(d)) : [];
-      ok('and the committed output of that build holds none of them', inDist.length === 0, inDist.map(d => 'dist/' + d).join(', '));
+      ok('the Cloudflare build script was read', copied.length > 5, `found ${copied.length} entries`);
+      ok('the Cloudflare build copies none of the refused directories either', leaked.length === 0, leaked.join(', ') || `copied: ${copied.length}`);
+      /* dist/ is no longer committed — it is built per deploy by
+         scripts/build-pages.cjs with the environment's own API origin. A
+         committed snapshot had already drifted from source (dist/js/main.js
+         and dist/admin/js/admin.js differed from the root copies). */
+      const GITIGNORE = read('.gitignore').split('\n').map(l => l.trim());
+      ok('dist/ is not committed any more — built per deploy instead', GITIGNORE.includes('dist/'));
     }
   } finally {
     open.close(); srv.close();

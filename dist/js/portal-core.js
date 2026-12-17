@@ -714,7 +714,7 @@ function renderMarketConversionPanel(pools) {
               <span style="font-size:0.68rem;font-weight:800;color:${idx === 0 ? accent : '#6b7280'};background:${idx === 0 ? accent + '14' : 'rgba(107,114,128,0.1)'};padding:3px 8px;border-radius:999px;border:1px solid ${idx === 0 ? accent + '33' : 'rgba(107,114,128,0.15)'}">${idx === 0 ? 'Best next step' : pool.status === 'waitlist' ? 'Waitlist' : 'Worth comparing'}</span>
             </div>
             <div style="font-size:0.83rem;font-weight:800;color:#1a1a1a;line-height:1.35">${_esc(pool.name || 'Pool')}</div>
-            <div style="display:flex;justify-content:space-between;gap:8px;margin-top:10px;font-size:0.73rem;color:var(--text-muted)"><span>${Utils.pct(pool.annual_rate)} benchmark</span><span>${pool.term_months || '—'} months</span></div>
+            <div style="display:flex;justify-content:space-between;gap:8px;margin-top:10px;font-size:0.73rem;color:var(--text-muted)"><span>${Utils.pct(pool.annual_rate)} target return</span><span>${pool.term_months || '—'} months</span></div>
             <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:0.73rem;color:var(--text-muted)"><span>Minimum</span><span style="font-weight:800;color:${affordableNow ? '#22c55e' : '#1a1a1a'}">${Utils.rand(min)}</span></div>
             <div style="display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:0.73rem;color:var(--text-muted)"><span>Closes in</span><span>${days === null ? '—' : days + 'd'}</span></div>
           </div>`;
@@ -797,7 +797,13 @@ async function loadFullTransactionHistory() {
  * state: the file is shared by two bundles and a second declaration of the
  * same name is a redeclaration error. */
 function _isIncomeTxn(t) {
-  return ['return', 'interest'].includes(String(t && t.type || ''));
+  /* Generated from server/services/ledger.js into js/ledger-constants.js
+     (server/scripts/generate-client-constants.cjs) — the server is the single
+     definition of what counts as income. The literal below is the fallback
+     for a bundle that does not load the generated file. */
+  const INCOME = (typeof window !== 'undefined' && window.SVC_LEDGER && window.SVC_LEDGER.INCOME_TYPES)
+    || ['return', 'interest'];
+  return INCOME.includes(String(t && t.type || ''));
 }
 
 /* WHICH WAY THE MONEY WENT — the one answer, for every list on every
@@ -820,11 +826,23 @@ function _stmtDirection(t) {
      sign below, and amounts are stored positive — so a transfer OUT drew
      itself as a credit. The stokvel pair is the same story: a contribution
      INTO a group is this wallet's money leaving it. */
-  const CREDIT = ['deposit', 'return', 'payout', 'referral_bonus', 'gift_received', 'reward',
-                  'interest', 'refund', 'transfer_in', 'matured_funds',
-                  'stokvel_contribution_received', 'fee_reversal'];
-  const DEBIT  = ['withdrawal', 'investment', 'reinvestment', 'platform_fee', 'fee', 'gift_sent',
-                  'transfer_out', 'stokvel_contribution', 'reversal'];
+  /* The server's ledger lists, generated into js/ledger-constants.js, unioned
+     with the few types only the client ever renders. The literals below are
+     the standalone fallback — the same union, spelled out — so a bundle that
+     does not load the generated file renders exactly as it always did. When
+     ledger.js adds a type, the generated file carries it here with no
+     hand-editing, which is the whole point. */
+  const L = (typeof window !== 'undefined' && window.SVC_LEDGER) ? window.SVC_LEDGER : null;
+  const CLIENT_ONLY_CREDIT = ['return', 'reward', 'refund'];
+  const CREDIT = L
+    ? [...new Set([...L.CASH_CREDIT_TYPES, ...CLIENT_ONLY_CREDIT])]
+    : ['deposit', 'return', 'payout', 'referral_bonus', 'gift_received', 'reward',
+       'interest', 'refund', 'transfer_in', 'matured_funds',
+       'stokvel_contribution_received', 'fee_reversal'];
+  const DEBIT  = L
+    ? [...L.CASH_DEBIT_TYPES]
+    : ['withdrawal', 'investment', 'reinvestment', 'platform_fee', 'fee', 'gift_sent',
+       'transfer_out', 'stokvel_contribution', 'reversal'];
   const type = String(t && t.type || '');
   if (CREDIT.includes(type)) return 'credit';
   if (DEBIT.includes(type))  return 'debit';
@@ -1497,7 +1515,7 @@ function loadNotifications() {
     notifs.push({
       icon: 'fa-chart-line', iconBg: 'rgba(47,140,155,0.1)', iconColor: '#656565',
       title: 'New investment pool available',
-      sub: `${np.name || np.pool_name} — ${Utils.pct(np.annual_rate || np.benchmark_rate)} benchmark over ${np.term_months} months.`,
+      sub: `${np.name || np.pool_name} — ${Utils.pct(np.annual_rate || np.benchmark_rate)} target return over ${np.term_months} months.`,
       time: Utils.timeAgo(np.created_at),
       action: "navigate('marketplace',document.querySelector('[data-view=marketplace]'))",
       unread: false,
@@ -1843,6 +1861,9 @@ function renderOverview(skipCharts) {
     const welcomeBanner = document.getElementById('welcomeBanner');
     if (welcomeBanner) welcomeBanner.after(ficaBanner);
   }
+
+  // ── Email address not yet confirmed ──────────────────────────
+  svcEmailConfirmBanner();
 
   // ── Performance panel ────────────────────────────────────────
   const perfInvested = document.getElementById('perf-invested');
@@ -4048,6 +4069,29 @@ function _cancelSaInvestMode() {
 function _svProductCard(p, open, opts) {
   const o = opts || {};
 
+  /* WHICH SECTION THIS CARD IS BEING DRAWN IN, and it has to be asked for
+   * here rather than inherited.
+   *
+   * This function was lifted out of renderProductsGrid, which holds a
+   * `const cat = _mktCategory()` of its own — and the interest-free tag
+   * below still referred to it. Out here `cat` is not in scope, so every
+   * call threw ReferenceError and the whole Invest grid came back as
+   * "Could not load pools", on the live portal, for every client.
+   *
+   * IT HID BEHIND A SHORT CIRCUIT. The reference sits in
+   * `eif && cat !== 'eif'`, so it is only evaluated for a product that IS
+   * ethical and interest-free. check-group-investments drove this function
+   * and passed, because its fixture was a cattle product and the left side
+   * was false. An undefined variable that only one kind of row reaches is
+   * invisible until that row exists — and production had one.
+   *
+   * The tag says "interest-free" on a card OUTSIDE the interest-free
+   * section, where that is news; inside it, every card is, so it would be
+   * noise. A surface that is not a section at all — a group's Investments
+   * tab — wants the tag, which is what 'all' means here. */
+  const cat = o.category != null ? o.category
+            : (typeof _mktCategory === 'function' ? _mktCategory() : 'all');
+
     const pi = Utils.productInfo(p.product_type);
     const color = Utils.productColor(p);
     const icon = p.icon || pi.icon;
@@ -4064,8 +4108,20 @@ function _svProductCard(p, open, opts) {
        the average calculated for the product, per annum. */
     const avg = p.avg_annual_rate > 0 ? parseFloat(p.avg_annual_rate)
       : (p.avg_actual_rate > 0 ? parseFloat(p.avg_actual_rate) : null);
-    const poolRate = open[0] ? parseFloat(open[0].annual_rate) : null;
-    const rateLabel = avg != null ? `${(avg * 100).toFixed(2)}%` : (p.benchmark_rate ? `${(parseFloat(p.benchmark_rate) * 100).toFixed(1)}%` : (poolRate != null ? `${(poolRate * 100).toFixed(1)}%` : '—'));
+    /* THE POOL'S OWN TARGET COMES FIRST, under a label that says TARGET.
+       This read the product's benchmark_rate before the pool's
+       annual_rate, so a Solar pool whose target return was set to 15%
+       went on showing 12% — the product's benchmark, which is a
+       different number: the hurdle the 80/20 performance split is
+       measured from, not what the pool aims to return.
+
+       The achieved average still wins over both, because when there is
+       one the label changes to AVG and it is no longer a target. */
+    const poolRate = open[0] && parseFloat(open[0].annual_rate) > 0
+      ? parseFloat(open[0].annual_rate) : null;
+    const rateLabel = avg != null ? `${(avg * 100).toFixed(2)}%`
+      : poolRate != null ? `${(poolRate * 100).toFixed(1)}%`
+      : (p.benchmark_rate ? `${(parseFloat(p.benchmark_rate) * 100).toFixed(1)}%` : '—');
     const termMonths = p.term_months || (open[0] && open[0].term_months) || null;
     const rateSub = _rateSubLabel(p, avg != null, termMonths);
     const eif = _isEifProduct(p);
@@ -4550,7 +4606,7 @@ async function _renderProductFactsheets(type, product) {
   const el = document.getElementById('prodFactsheets');
   if (!el) return;
   el.innerHTML = `<div style="font-size:0.78rem;color:var(--text-muted)"><i class="fa-solid fa-spinner fa-spin"></i> Loading factsheets…</div>`;
-  const poolIds = new Set(PORTAL.pools.filter(p => p.product_type === type).map(p => p.id));
+  const poolIds = new Set((PORTAL.pools || []).filter(p => p.product_type === type).map(p => p.id));
   let sheets = [];
   try {
     /* Asked by PRODUCT, not by which pools happen to be loaded.
@@ -6012,7 +6068,23 @@ async function generateStatement() {
      document that lays out at 1100px and does not reflow — on a phone the
      unscaled frame showed a sliver of the page with the right-hand column off
      the edge. What downloads is unaffected: still A4, still full size. */
-  SVCDocs.mountScaled(doc, SVCDocs.accountStatementHTML(stmtData), SVCDocs.STATEMENT_WIDTH);
+  /* THE TICK BOXES REACH THE DOCUMENT. They were read above, turned into
+     effective* flags, and then this call built the whole statement from
+     the payload alone — so a client could clear three of the four, watch
+     the card tell them "Included sections: Portfolio", and get back every
+     section as before. Three of the flags were computed and never read by
+     anything; the fourth only chose a word in a summary line. */
+  const stmtSections = {
+    portfolio:    effectivePortfolio,
+    investments:  effectiveInvestments,
+    transactions: effectiveTransactions,
+    performance:  effectivePerformance,
+  };
+  /* Kept for the save/print path, which renders the same payload again and
+     must not quietly hand back sections the client left out. */
+  PORTAL._lastStatementSections = stmtSections;
+  SVCDocs.mountScaled(doc, SVCDocs.accountStatementHTML(stmtData, { sections: stmtSections }),
+                      SVCDocs.STATEMENT_WIDTH);
   const generatedSummary = `${transactions.length} transaction${transactions.length === 1 ? '' : 's'} in range · ${effectivePerformance ? 'performance included' : 'summary only'}`;
   renderStatementAssistCard({
     generatedAt: new Date().toLocaleString('en-ZA', { dateStyle: 'medium', timeStyle: 'short' }),
@@ -7781,8 +7853,31 @@ function _saShowCreateStep(step) {
   });
   const progFill = document.getElementById('saCreateProg');
   if (progFill) progFill.style.width = `${Math.round((step / 3) * 100)}%`;
+  /* THE MODAL SAYS WHAT IS BEING OPENED. It was headed "Open a
+     Sub-Account" throughout, which is the internal word for the record and
+     not what anybody came here to do — somebody starting a savings club
+     reads it and wonders whether they are in the right place.
+
+     Named by the type they chose rather than renamed outright: the same
+     modal opens a business, a trust and a minor's account, and calling
+     all four "a Group" would be worse than the generic word. The step line
+     says what the step is for, which the step number alone never did. */
+  const TITLES = {
+    stokvel:  'Open a Group',
+    business: 'Open a Business Account',
+    trust:    'Open a Trust Account',
+    minor:    "Open a Minor's Account",
+  };
+  const STEPS = {
+    stokvel: { 1: 'Choose the kind of account',
+               2: 'Set up your group wallet, pot split, and signing mandate',
+               3: 'Check it over' },
+  };
+  const titleEl = document.getElementById('saCreateTitle');
+  if (titleEl) titleEl.textContent = TITLES[_saCreateType] || 'Open a Sub-Account';
   const stepLbl = document.getElementById('saCreateStepLbl');
-  if (stepLbl) stepLbl.textContent = `Step ${step} of 3`;
+  const what = (STEPS[_saCreateType] || {})[step];
+  if (stepLbl) stepLbl.textContent = `Step ${step} of 3${what ? ` — ${what}` : ''}`;
 }
 
 function saSelectType(type) {
@@ -7845,8 +7940,15 @@ function _saFormFields(type) {
          that everybody invited afterwards is SHOWN it before they join. Asked
          at creation so there is never a window in which somebody can be
          invited to a group with no rules to disclose. -->
+    ${/* THE GROUP PALETTE REACHES HERE TOO. This block is stokvel-only — it
+          is the mandate somebody sets while opening a group — but it lives
+          in _saFormFields, which draws the fields for all four kinds of
+          account. The colour pass scoped itself to functions named _sv*
+          and so walked straight past it, and this box stayed lilac while
+          every other group surface had moved. A filter that looks right
+          is still a filter. */''}
     <div style="margin-top:4px;padding:12px 14px;border-radius:12px;
-                background:rgba(237,165,255,0.09);border-left:3px solid #eda5ff">
+                background:${SV_WASH()};border-left:3px solid ${SV_GREEN()}">
       <div style="font-weight:800;font-size:0.84rem;margin-bottom:2px">Signing rules</div>
       <div style="font-size:0.75rem;color:var(--text-muted);margin-bottom:10px;line-height:1.5">
         Everybody you invite is shown these before they decide to join. Once they are in
@@ -9628,6 +9730,14 @@ async function submitKycDocument() {
     }
     Toast.success('Document submitted! The compliance team will review it within 1–2 business days.');
     SVC.track('svc_kyc_uploaded', { doc_type: docType });
+    /* CLEARED HERE, ON SUCCESS, AND THROUGH THE ONE FUNCTION THAT CLEARS
+       ALL THREE — the variable, the chip and the input. It used to be
+       done in `finally`, which also ran when the upload FAILED: the
+       variable went to null while the chip went on naming the file, so
+       the retry the error toast asks for hit "An attachment is required"
+       with the attachment visibly listed above it. Whatever the
+       outcome, what the page shows and what it holds now agree. */
+    _kycClearFile();
     Modal.close('kycUploadModal');
     // Refresh both KYC panels with a single shared fetch (Bug #7 fix)
     _refreshKycPanels();
@@ -9641,9 +9751,14 @@ async function submitKycDocument() {
     }
     console.error('[submitKycDocument]', e);
   } finally {
-    // Bug #8/12 fix: always clear _kycFile reference — prevents stale large object
-    // sitting in memory after a failed upload
-    _kycFile = null;
+    /* THE SELECTION SURVIVES A FAILURE, DELIBERATELY. This cleared
+       _kycFile unconditionally to keep a large object from sitting in
+       memory after a failed upload. The object it was worried about is
+       the base64 string, which is a local in the try block and is
+       collected either way; _kycFile is a File handle, which is a
+       reference to something the browser already holds. So the clear
+       bought nothing and cost the user the one thing they needed to
+       retry — on a failure, their selection is exactly what must stay. */
     if (btn) { btn.disabled = false; btn.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Submit for Review'; }
   }
 }
@@ -10229,7 +10344,7 @@ function generateInvestmentCertificate(invId) {
   if (!inv || !investor) return Toast.error('Investment not found');
 
   const certNo = 'SVC-CERT-' + (invId||'').slice(-6).toUpperCase() + '-' + Date.now().toString(36).toUpperCase();
-  const pool = PORTAL.pools.find(p => p.id === inv.pool_id) || {};
+  const pool = (PORTAL.pools || []).find(p => p.id === inv.pool_id) || {};
 
   const html = `<div style="font-family:Arial,sans-serif;padding:40px;max-width:700px;margin:0 auto">
     <div style="text-align:center;margin-bottom:30px">
@@ -12985,6 +13100,53 @@ function svcInvestmentMaturity(inv, pool) {
 }
 
 /* ═══════════════════════════════════════════════════════════
+   THE GROUP SURFACES' PALETTE, and the one place it is written down.
+
+   These screens were accented in the platform purple, #eda5ff. A review of
+   them asked for green and amber instead: a group's banner reads as its
+   own thing, what has been approved reads as settled, and what is waiting
+   on somebody reads as waiting.
+
+   THIS IS A DELIBERATE EXCEPTION to the brand rule in CLAUDE.md, which
+   says #eda5ff is the single canonical purple platform-wide. It is still
+   the canonical purple, and the personal portal still uses it — the group
+   screens are carved out, and CLAUDE.md records that so the next person
+   does not read the divergence as a mistake and "fix" it back.
+
+   FOUR NAMES, NOT THIRTY-FIVE LITERALS. The purple was written out at
+   thirty-five sites, which is why it could not be changed without reading
+   all of them. Each of these says what the colour is FOR, so the next
+   change is to one line, and check-group-colour can hold the rule by
+   asserting the group functions carry no raw purple at all.
+
+     SV_GREEN()  the group's own colour: its banner, and anything settled —
+               approved, confirmed, done, verified.
+     SV_GOLD()   a thing waiting on a person: a vote they owe, a payment
+               due, the step in progress, the primary button.
+     SV_INK()    text.
+     SV_GREY()   borders, dividers, and an icon that is punctuation rather
+               than a signal.
+
+   A border that was purple becomes SV_GREY() and not SV_GREEN(): it was
+   carrying the brand, not saying anything, and a green box round
+   everything would make the green that DOES mean something worthless.
+
+   FUNCTIONS, NOT CONSTS. portal-core.js is loaded in the same scope as
+   portal.js in both shells, so a top-level `const` here collides with one
+   of the same name there — and a redeclaration is a SyntaxError, which
+   does not break one card, it stops the whole portal parsing.
+   check-portal-split holds that line for the whole file. The codebase
+   already has the shape for a constant that must survive it:
+   EIF_CATEGORY() and EIF_ICON() are the same thing. */
+function SV_GREEN() { return '#078e07'; }
+function SV_GOLD()  { return '#ff9b0c'; }
+function SV_INK()   { return '#303030'; }
+function SV_GREY()  { return '#656565'; }
+/* The faint wash behind a highlighted box. Neutral, so the box's border
+   does the speaking. */
+function SV_WASH()  { return 'rgba(0,0,0,0.035)'; }
+
+/* ═══════════════════════════════════════════════════════════
    Stokvels — the member's view.
 
    Everything the three phases built is server-side: membership, the mandate,
@@ -13123,8 +13285,8 @@ async function loadStokvelInvites() {
 }
 
 function _svInviteCard(v) {
-  return `<div class="sa-card" style="--sa-color:#eda5ff;border:2px solid #eda5ff">
-    <div class="sa-card__header" style="background:linear-gradient(135deg,#2d1d6e 0%,#eda5ff 100%)">
+  return `<div class="sa-card" style="--sa-color:${SV_GREEN()};border:1px solid var(--border)">
+    <div class="sa-card__header" style="background:${SV_GREEN()}">
       <div class="sa-card__type"><i class="fa-solid fa-envelope-open-text"></i> ${_esc(_svT('inv.card', 'Invitation'))}</div>
       <div class="sa-card__name">${_esc(v.stokvel_name)}</div>
       <div style="font-size:0.72rem;color:rgba(255,255,255,0.85);margin-top:2px">
@@ -13139,8 +13301,8 @@ function _svInviteCard(v) {
             whoever starts it and approved by nobody \u2014 agreeing to it IS the
             check, so it cannot be a screen somebody reaches afterwards. */
         v.mandate_line ? `<div style="margin-top:10px;padding:10px 12px;border-radius:10px;
-            background:rgba(237,165,255,0.10);border-left:3px solid #eda5ff">
-          <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:.5px;color:#eda5ff;font-weight:800;margin-bottom:4px">
+            background:${SV_WASH()};border-left:3px solid ${SV_GREEN()}">
+          <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:.5px;color:${SV_GREEN()};font-weight:800;margin-bottom:4px">
             ${_esc(_svT('inv.rules', 'The group\u2019s rules'))}
           </div>
           <div style="font-size:0.79rem;line-height:1.5">${_esc(v.mandate_line)}</div>
@@ -13157,18 +13319,124 @@ function _svInviteCard(v) {
         ${_esc(_svT('inv.decline', 'Decline'))}
       </button>
     </div>
+    <div id="svInvProof-${_esc(v.id)}"></div>
   </div>`;
 }
 
-async function acceptStokvelInvite(inviteId) {
+/* Accepting takes a code. The invitation was sent to an email address or a
+   cell number, and the server now sends a six-digit code to THAT contact and
+   asks for it back before anybody joins — signing in to an account that
+   merely lists the contact was never proof of holding it. The first tap
+   asks for the code (HTTP 428, which is "one more step", not a failure);
+   the form below sends it. */
+/* ─── "Confirm your email address" ───────────────────────────────────
+   A new account is sent a link when it is opened. Until it has been used,
+   the dashboard says so and offers to send it again — and withdrawals and
+   gifts wait for it (the server refuses them; this only explains why).
+   Asked of the server once per page: the answer is about the sign-in, not
+   about the investor record the rest of the dashboard is drawn from. */
+async function svcEmailConfirmBanner() {
+  if (document.body.dataset.emailConfirmAsked) return;
+  document.body.dataset.emailConfirmAsked = '1';
+  let state;
+  try { state = await API._fetch('GET', 'email-confirmation'); } catch (_) { return; }
+  if (!state || state.pending !== true || document.getElementById('emailConfirmBanner')) return;
+  const banner = document.createElement('div');
+  banner.id = 'emailConfirmBanner';
+  banner.className = 'fica-alert-banner';
+  banner.setAttribute('role', 'status');
+  banner.innerHTML = `
+    <div class="fica-alert-banner__icon"><i class="fa-solid fa-envelope-circle-check"></i></div>
+    <div class="fica-alert-banner__body">
+      <div class="fica-alert-banner__title">Confirm your email address</div>
+      <div class="fica-alert-banner__sub">We sent a link to <strong>${_esc(state.email || 'your email address')}</strong>.
+        Open it and press Confirm. You can use your account in the meantime — withdrawals and gifts unlock once you have.</div>
+    </div>
+    <div class="fica-alert-banner__action">
+      <button class="btn btn--primary btn--sm" id="emailConfirmResend" onclick="resendEmailConfirmation(this)">
+        <i class="fa-solid fa-paper-plane"></i> Send it again
+      </button>
+    </div>`;
+  const welcome = document.getElementById('welcomeBanner');
+  if (welcome) welcome.after(banner);
+}
+
+async function resendEmailConfirmation(btn) {
+  if (btn) btn.disabled = true;
   try {
-    await API._fetch('POST', `stokvels/invites/${inviteId}/accept`, {});
+    const out = await API._fetch('POST', 'email-confirmation/resend', {});
+    if (out && out.sent) {
+      Toast.success(`Sent to ${out.to}. Check your inbox, and your spam folder.`);
+    } else {
+      /* Confirmed in another tab or on another device since this was drawn. */
+      const banner = document.getElementById('emailConfirmBanner');
+      if (banner) banner.remove();
+      Toast.success('Your email address is already confirmed.');
+    }
+  } catch (err) {
+    Toast.error((err && err.message) || 'Could not send that just now.');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function acceptStokvelInvite(inviteId, opts) {
+  const o = opts || {};
+  const body = {};
+  if (o.code) body.code = o.code;
+  if (o.resend) body.resend = true;
+  try {
+    await API._fetch('POST', `stokvels/invites/${inviteId}/accept`, body);
     _svToast('You have joined. Welcome in.', 'success');
   } catch (err) {
-    _svToast(err.message || 'Could not accept that invitation.', 'error');
+    const msg = (err && err.message) || 'Could not accept that invitation.';
+    if (err && err.status === 428) { _svInviteCodeForm(inviteId, msg, !!o.resend); return; }
+    /* A wrong code, or asking again too soon: said in the form, which stays. */
+    if ((o.code || o.resend) && document.getElementById('svInvNote-' + inviteId)) {
+      _svInviteCodeNote(inviteId, msg);
+      return;
+    }
+    _svToast(msg, 'error');
   }
   await Promise.all([loadSubAccounts(), loadStokvels(), loadStokvelInvites()]);
   renderSubAccountsView();
+}
+
+function _svInviteCodeForm(inviteId, message, resent) {
+  const slot = document.getElementById('svInvProof-' + inviteId);
+  /* The server's sentence ends with what to do in an app too old to show
+     this form. Here the form is on the screen, so that part is dropped. */
+  const said = String(message || '').split(' If you cannot see')[0];
+  if (!slot) { _svToast(message, 'error'); return; }
+  const id = _esc(inviteId);
+  slot.innerHTML = `
+    <div style="margin-top:12px;padding:12px 14px;border:1px solid ${SV_GREY};border-radius:12px;background:${SV_WASH}">
+      <div style="font-size:0.82rem;color:${SV_INK};line-height:1.55;margin-bottom:10px">${_esc(said)}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="svInvCode-${id}" class="form-input" inputmode="numeric" autocomplete="one-time-code"
+               maxlength="6" placeholder="6-digit code" aria-label="The 6-digit code"
+               style="max-width:160px;letter-spacing:3px">
+        <button class="btn btn--sm btn--primary" onclick="submitStokvelInviteCode('${id}')">
+          <i class="fa-solid fa-check"></i> Join
+        </button>
+        <button class="btn btn--sm btn--ghost" onclick="acceptStokvelInvite('${id}', { resend: true })">Send a new code</button>
+      </div>
+      <div id="svInvNote-${id}" role="status" style="font-size:0.78rem;color:${SV_INK};min-height:18px;margin-top:8px">${resent ? 'A new code is on its way.' : ''}</div>
+    </div>`;
+  const el = document.getElementById('svInvCode-' + inviteId);
+  if (el) el.focus();
+}
+
+function _svInviteCodeNote(inviteId, msg) {
+  const n = document.getElementById('svInvNote-' + inviteId);
+  if (n) n.textContent = msg; else _svToast(msg, 'error');
+}
+
+function submitStokvelInviteCode(inviteId) {
+  const el = document.getElementById('svInvCode-' + inviteId);
+  const code = String((el && el.value) || '').replace(/\D/g, '');
+  if (code.length !== 6) { _svInviteCodeNote(inviteId, 'Enter the six digits from the message.'); return; }
+  return acceptStokvelInvite(inviteId, { code });
 }
 
 async function declineStokvelInvite(inviteId) {
@@ -13222,7 +13490,27 @@ function _svInvitations(res, gid) {
           : `They join as an ordinary member. Signing power is a change to the mandate —
              an invitation cannot grant it, and no one person can arrange it.`}
       </div>` : ''}
-    ${past.length ? `<div style="font-size:0.74rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;margin:14px 0 6px">Answered</div>${past.map(row).join('')}` : ''}`;
+    ${/* AN ACCEPTED INVITATION IS ALREADY ON THE SCREEN. Everybody who
+          accepted is listed by name in Members, immediately above this —
+          so the Answered list repeated the same three or four people a
+          second time, and a reader counting members got the wrong number.
+
+          What is NOT elsewhere is an invitation that did not become a
+          membership: declined, withdrawn, expired. Those keep their rows.
+          The accepted ones collapse to a count, so the fact that they were
+          invited is still recorded without listing them twice. */''}
+    ${(() => {
+      const accepted = past.filter(v => String(v.status).toLowerCase() === 'accepted');
+      const other    = past.filter(v => String(v.status).toLowerCase() !== 'accepted');
+      if (!accepted.length && !other.length) return '';
+      return `<div style="font-size:0.74rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px;margin:14px 0 6px">Answered</div>
+        ${other.map(row).join('')}
+        ${accepted.length ? `<div style="font-size:0.78rem;color:var(--text-muted);padding:8px 10px;
+          border:1px solid var(--border);border-radius:10px">
+          ${accepted.length} invitation${accepted.length === 1 ? ' was' : 's were'} accepted &mdash;
+          ${accepted.length === 1 ? 'that member is' : 'those members are'} in the list above.
+        </div>` : ''}`;
+    })()}`;
 }
 
 function inviteToStokvel(groupId) {
@@ -13613,7 +13901,7 @@ function _svBadge(id) {
   const pill = (text, colour) => `<span style="display:inline-block;font-size:0.66rem;font-weight:800;
       text-transform:uppercase;letter-spacing:.4px;border-radius:999px;padding:2px 9px;margin-right:4px;
       background:${colour};color:#1a1a1a">${text}</span>`;
-  return (votes ? pill(`${votes} waiting on you`, '#eda5ff') : '')
+  return (votes ? pill(`${votes} waiting on you`, SV_GOLD()) : '')
        + (owed  ? pill(`${Utils.rand(owed)} due`, '#fec24f') : '');
 }
 
@@ -13664,7 +13952,7 @@ function renderStokvelSwitcher() {
   host.style.display = '';
 
   const waiting = g => (parseInt(g.awaiting_my_vote, 10) || 0);
-  const pill = n => n ? `<span style="background:#eda5ff;color:#1a1a1a;border-radius:999px;
+  const pill = n => n ? `<span style="background:${SV_GOLD()};color:#1a1a1a;border-radius:999px;
       font-size:0.62rem;font-weight:800;padding:1px 6px;margin-left:6px">${n}</span>` : '';
 
   host.innerHTML = `
@@ -13726,9 +14014,9 @@ function _svRenderInviteBanner() {
   const v = invites[0];
   const more = invites.length - 1;
   host.innerHTML = `<div role="status" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;
-        margin-bottom:16px;padding:14px 16px;border-radius:14px;border:2px solid #eda5ff;
-        background:rgba(237,165,255,0.10)">
-      <i class="fa-solid fa-envelope-open-text" style="font-size:1.4rem;color:#eda5ff"></i>
+        margin-bottom:16px;padding:14px 16px;border-radius:14px;border:1px solid ${SV_GREEN()};
+        background:${SV_WASH()}">
+      <i class="fa-solid fa-envelope-open-text" style="font-size:1.4rem;color:${SV_GREEN()}"></i>
       <div style="flex:1;min-width:200px">
         <div style="font-weight:800">${_esc(v.invited_by_name || 'Somebody')} invited you to join ${_esc(v.stokvel_name || 'a group')}</div>
         <div style="font-size:0.8rem;color:var(--text-muted)">See the group&rsquo;s rules before you decide.${
@@ -13749,7 +14037,7 @@ function renderGroupsView() {
     const owed = parseFloat(g.my_outstanding) || 0;
     const role = g.my_role || (g.i_opened_it ? 'chairperson' : 'member');
     return `<button type="button" onclick="openStokvelHub('${_esc(g.id)}')"
-        style="text-align:left;width:100%;cursor:pointer;border:1px solid var(--border);border-left:3px solid #eda5ff;
+        style="text-align:left;width:100%;cursor:pointer;border:1px solid var(--border);border-left:3px solid ${SV_GREEN()};
                border-radius:14px;padding:14px 16px;background:var(--card-bg,transparent);color:inherit;font:inherit">
         <div style="display:flex;justify-content:space-between;gap:10px;align-items:start">
           <div>
@@ -13763,7 +14051,7 @@ function renderGroupsView() {
           </div>
         </div>
         ${waiting || owed > 0 ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-          ${waiting ? `<span style="font-size:0.72rem;font-weight:700;background:#eda5ff;color:#1a1a1a;border-radius:999px;padding:2px 9px">
+          ${waiting ? `<span style="font-size:0.72rem;font-weight:700;background:${SV_GOLD()};color:#1a1a1a;border-radius:999px;padding:2px 9px">
             ${waiting} waiting on your approval</span>` : ''}
           ${owed > 0 ? `<span style="font-size:0.72rem;font-weight:700;border:1px solid #f59e0b;color:#f59e0b;border-radius:999px;padding:2px 9px">
             You owe ${Utils.rand(owed)}</span>` : ''}
@@ -14538,7 +14826,8 @@ async function _svRenderHub(id, tab, opts) {
     case 'transactions':  out = await _svTransactions(id); break;
     case 'statement':     out = _svStatement(g, id); break;
     default:              out = _svOverview(id, { g, shareData, payoutData, contributions,
-                                                   requests, members, mine, meIsSignatory });
+                                                   requests, members, mine, meIsSignatory })
+                              + (await _svNoticeSummary(id));
     }
     return out;
   };
@@ -14654,7 +14943,7 @@ function _svHeaderFigures(g, d, stat) {
       ${stat(_esc(_svT('hdr.pot', 'The pot')), Utils.rand(pot))}
       ${stat(_esc(_svT('hdr.wallet', 'In the wallet')), Utils.rand(d ? d.wallet : g.wallet_balance))}
       ${stat(_esc(_svT('hdr.invested', 'Invested')), Utils.rand(invested))}
-      ${d ? stat(_esc(_svT('hdr.myshare', 'Your share')), Utils.rand(d.my_share), '#eda5ff') : ''}
+      ${d ? stat(_esc(_svT('hdr.myshare', 'Your share')), Utils.rand(d.my_share)) : ''}
     </div>`;
 }
 
@@ -14675,7 +14964,7 @@ function _svWsTabs(id, open, counts) {
     .filter(_svAuthorityLive).length;
   const owed = ((counts.contributions && counts.contributions.data) || [])
     .filter(c => c.is_me && c.status === 'due').length;
-  const badge = n => n ? `<span aria-label="${n} waiting" style="background:#eda5ff;color:#1a1a1a;
+  const badge = n => n ? `<span aria-label="${n} waiting" style="background:${SV_GOLD()};color:#1a1a1a;
       border-radius:999px;font-size:0.64rem;font-weight:800;padding:1px 6px;margin-left:5px">${n}</span>` : '';
 
   return `<div role="tablist" aria-label="Group sections" id="svWsTablist"
@@ -15025,7 +15314,7 @@ function _svOverview(id, ctx) {
 
       <div style="display:flex;gap:4px;margin:2px 0 14px">
         ${steps.map(x => `<div title="${_esc(x.title)}" style="height:4px;flex:1;border-radius:999px;
-          background:${x.done ? '#22c55e' : (x === now ? '#eda5ff' : 'var(--border)')}"></div>`).join('')}
+          background:${x.done ? SV_GREEN() : (x === now ? SV_GOLD() : 'var(--border)')}"></div>`).join('')}
       </div>
 
       ${done.length ? `<div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:12px">
@@ -15033,8 +15322,8 @@ function _svOverview(id, ctx) {
         ${done.map(x => _esc(x.title)).join(' · ')}
       </div>` : ''}
 
-      <div style="border:1px solid #eda5ff;border-radius:14px;padding:16px">
-        <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:.6px;color:#eda5ff;font-weight:800">
+      <div style="border:1px solid var(--border);border-radius:14px;padding:16px">
+        <div style="font-size:0.7rem;text-transform:uppercase;letter-spacing:.6px;color:${SV_GOLD()};font-weight:800">
           Step ${n} of ${steps.length}</div>
         <div style="font-weight:800;font-size:1.05rem;margin:4px 0 6px">${_esc(now.title)}</div>
         <div style="font-size:0.86rem;color:var(--text-muted);line-height:1.6">${now.note}</div>
@@ -15061,7 +15350,7 @@ function _svOverview(id, ctx) {
                 gap:12px;margin-bottom:18px">
       ${myVotes ? tile('fa-user-shield', 'Waiting on you', String(myVotes),
           myVotes === 1 ? 'A request needs your approval.' : 'Requests need your approval.',
-          'approvals', '#eda5ff') : ''}
+          'approvals', SV_GOLD()) : ''}
       ${owedByMe > 0 ? tile('fa-calendar-check', 'You owe', Utils.rand(owedByMe),
           'Pay it from your wallet.', 'contributions', '#f59e0b') : ''}
       ${tile('fa-chart-pie', 'Your share', Utils.rand(d ? d.my_share : 0),
@@ -15073,16 +15362,41 @@ function _svOverview(id, ctx) {
           'shares')}
       ${planned ? tile('fa-gift', 'Next payout', _esc(String(planned.pay_on).slice(0, 10)),
           _esc(planned.label) + (planned.authority_id ? ' — approved' : ' — not yet approved'),
-          'payouts', '#eda5ff') : ''}
+          'payouts', SV_GREEN()) : ''}
       ${tile('fa-users', 'Members', String((ctx.members && (ctx.members.data || []).length) || 0),
           arrears.length ? `${arrears.length} behind on contributions` : 'Everybody is up to date.',
           'members')}
     </div>
 
     ${arrears.length ? `<div class="sa-section-title"><i class="fa-solid fa-triangle-exclamation"></i> Who is behind</div>
-      <table class="data-table" style="font-size:0.82rem;margin-bottom:16px"><tbody>
+      <table class="data-table" style="font-size:0.82rem;margin-bottom:16px">
+      ${/* COLUMNS THAT SAY WHAT THEY HOLD. Three numbers sat here
+            unlabelled, and a reader had to infer that the rand figure was
+            a debt and the count beside it was periods rather than
+            payments.
+
+            TOTAL CONTRIBUTED SITS BESIDE OWING, and it is a real figure
+            now — the server aggregates SUM(amount_paid) per member rather
+            than the page summing the rows it happens to hold, which are
+            capped at 500 and would have under-reported a long-running
+            group. The two columns are the point of the section: somebody
+            who has paid for two years and missed one month is a different
+            conversation from somebody who has never paid, and the arrears
+            figure alone does not tell them apart. */''}
+      <thead><tr>
+        <th>Member</th>
+        <th class="text-right">Total contributed</th>
+        <th class="text-right">Owing</th>
+        <th class="text-right">Periods</th>
+        <th></th>
+      </tr></thead><tbody>
       ${arrears.slice(0, 6).map(a => `<tr>
         <td>${_esc(a.name)}</td>
+        <td class="text-right" style="color:var(--text-muted)">${
+          /* Only when the server sent it: an older payload shows a dash
+             rather than a confident R 0,00 against somebody who may well
+             have paid. */
+          a.contributed == null ? '&mdash;' : Utils.rand(a.contributed)}</td>
         <td class="text-right" style="font-weight:700">${Utils.rand(a.owed)}</td>
         <td class="text-right" style="color:var(--text-muted)">${a.periods} period${a.periods === 1 ? '' : 's'}</td>
         <td class="text-right">${_svChaseLink(a, ctx.g && ctx.g.name)}</td>
@@ -15112,6 +15426,49 @@ function _svOverview(id, ctx) {
    before each month, earned day by day and added to the fund, replaced by
    the month's ACTUAL return once it is posted. Shown at the
    top of Investments, only once it is offered. */
+/* ─── The notice account, in one line, on Overview ────────────────
+ *
+ * The review asked whether this card belongs on Investments or also on
+ * Overview. Both, but not twice: the full card — the rate, the notice
+ * period, the minimum and "Ask to move money in" — stays on Investments,
+ * and Overview carries a row that only reports.
+ *
+ * ONE PLACE TO ACT. Two cards each carrying the action is how one of them
+ * quietly stops showing the minimum, or shows a stale rate, and a
+ * committee acts on whichever they happened to open. The row says what
+ * the group has in there and sends them to the card to do anything about
+ * it.
+ *
+ * It appears even at nil, because "you have nothing in this" is the thing
+ * a group that has never used it needs to be told; it just says so rather
+ * than drawing an empty figure.
+ */
+async function _svNoticeSummary(id) {
+  let res;
+  try { res = await API._fetch('GET', `stokvels/${id}/notice`); }
+  catch (_) { return ''; }
+  const d = res && res.data;
+  if (!d || !d.available) return '';
+  const gid = _esc(id), f = d.fund || {}, p = d.position || {};
+  const inIt = Number(p.value) > 0;
+  return `<div class="sa-section-title mt-16"><i class="fa-solid fa-seedling"></i> Investments</div>
+    <div onclick="svWorkspaceTab('${gid}','investments')"
+         style="cursor:pointer;border:1px solid var(--border);border-left:3px solid ${SV_GREEN()};
+                border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;
+                gap:12px;flex-wrap:wrap;align-items:center">
+      <div>
+        <div style="font-weight:700;font-size:0.88rem">${_esc(f.name || 'Notice account')}</div>
+        <div style="font-size:0.74rem;color:var(--text-muted);margin-top:2px">${inIt
+          ? `${Utils.rand(p.cost)} put in &middot; open to more, with ${Number(f.notice_days) || 30} days&rsquo; notice to take it out`
+          : 'The group has nothing in this yet &mdash; open Investments to ask the signatories'}</div>
+      </div>
+      <div style="text-align:right;white-space:nowrap">
+        <div style="font-size:0.68rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px">Worth now</div>
+        <div style="font-size:1.05rem;font-weight:800">${p.value == null ? '&mdash;' : Utils.rand(p.value)}</div>
+      </div>
+    </div>`;
+}
+
 async function _svNoticeFund(id) {
   let res;
   try { res = await API._fetch('GET', `stokvels/${id}/notice`); }
@@ -15127,13 +15484,31 @@ async function _svNoticeFund(id) {
   const day = v => _esc(String(v || '').slice(0, 10));
   const waitingOut = (d.orders || []).find(o => o.kind === 'redemption' && o.status === 'pending');
   const recent = (d.orders || []).filter(o => o.status !== 'pending').slice(0, 5);
-  return `<div style="border:2px solid #eda5ff;border-radius:14px;padding:14px 16px;margin:16px 0">
+  return `<div style="border:1px solid var(--border);border-radius:14px;padding:14px 16px;margin:16px 0">
     <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start">
       <div>
-        <div style="font-weight:800;font-size:1rem"><i class="fa-solid fa-hourglass-half" style="color:#eda5ff"></i> ${_esc(f.name)}</div>
+        <div style="font-weight:800;font-size:1rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span><i class="fa-solid fa-hourglass-half" style="color:${SV_GREEN()}"></i> ${_esc(f.name)}</span>
+          ${/* THE MINIMUM, BEFORE THEY ASK. It was only discovered after a
+                member tapped "Ask to move money in" and the form refused
+                the amount — a committee needs to know what the fund takes
+                while they are deciding, not after. min_deposit is tested
+                against what reaches the FUND, so the wallet pays it plus
+                the 1% fee; the form says that, this says the threshold. */''}
+          ${Number(f.min_deposit) > 0 ? `<span style="font-size:0.7rem;font-weight:700;color:var(--text-muted);
+            border:1px solid var(--border);border-radius:999px;padding:2px 9px;white-space:nowrap">Minimum: ${
+            Utils.rand(f.min_deposit)}</span>` : ''}
+        </div>
         <div style="font-size:0.8rem;color:var(--text-muted);max-width:520px;line-height:1.5">
           Always open to money coming in, with the 1% platform fee on top. Taking money out needs ${days} days&rsquo;
-          notice, and it comes back to the group&rsquo;s wallet. Capital is at risk and returns are not guaranteed.</div>
+          notice, and it comes back to the group&rsquo;s wallet. Capital is at risk and returns are not guaranteed.
+          ${/* THE FULL TERMS, ONE TAP AWAY. This panel is a summary, and a
+                committee deciding where to put a savings club's money is
+                entitled to the whole thing before they decide rather than
+                after. The page says the same as this in full: the fee on
+                top, the notice, where the money lands, and that the
+                monthly rate is a projection. */''}
+          <a href="../group-notice-fund.html" target="_blank" rel="noopener">How this fund works</a></div>
       </div>
       <div style="text-align:right">
         <div style="font-size:0.7rem;color:var(--text-muted);text-transform:uppercase">Worth now</div>
@@ -15142,12 +15517,22 @@ async function _svNoticeFund(id) {
           p.gain != null && p.cost > 0 ? ` &middot; <span style="color:${p.gain >= 0 ? '#22c55e' : '#ef4444'}">${p.gain >= 0 ? '+' : ''}${Utils.rand(p.gain)}</span>` : ''}</div>
       </div>
     </div>
-    <div style="font-size:0.82rem;margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(237,165,255,0.08)">
-      <i class="fa-solid fa-chart-line" style="color:#eda5ff"></i>
-      Projected return: <strong>${pct(pr.this_rate) ? `${pct(pr.this_rate)} this month` : 'not declared for this month yet'}</strong>${
-        pct(pr.next_rate) ? `, ${pct(pr.next_rate)} next month` : ''}.
-      <span style="color:var(--text-muted)">Declared before each month starts and earned day by day; it stays in the
-        fund and earns too. A projection, not a promise: once a month ends, what it actually earned replaces it.</span>
+    <div style="font-size:0.82rem;margin-top:10px;padding:8px 10px;border-radius:10px;background:${SV_WASH()}">
+      <i class="fa-solid fa-chart-line" style="color:${SV_GREEN()}"></i>
+      ${/* "INDICATIVE RATE", NOT "PROJECTED RETURN". The number is the same
+            one the fund's managers declare before each month; the words
+            around it were doing more work than they should. "Projected
+            return" reads as a forecast of what the group WILL earn.
+            "Indicative rate … variable, not guaranteed" says what it
+            actually is — the rate in force, which can change and is not
+            promised. On a regulated product the stronger disclosure is the
+            correct one, and it is what the member sees first. */''}
+      Indicative rate: <strong>${pct(pr.this_rate)
+        ? `${pct(pr.this_rate)} / month (variable, not guaranteed)`
+        : 'not declared for this month yet'}</strong>${
+        pct(pr.next_rate) ? ` &middot; ${pct(pr.next_rate)} / month indicated for next month` : ''}
+      <span style="color:var(--text-muted)">&mdash; declared before each month starts and earned day by day; it stays in the
+        fund and earns too. Once a month ends, what it actually earned replaces the indicative rate.</span>
       ${pr.last_actual != null ? `<div style="margin-top:4px">${_esc(pr.last_month)} actually returned
         <strong style="color:${pr.last_actual >= 0 ? '#22c55e' : '#ef4444'}">${pct(pr.last_actual)}</strong>${
         pr.last_projected != null ? ` <span style="color:var(--text-muted)">(projected ${pct(pr.last_projected)})</span>` : ''}.</div>` : ''}
@@ -15963,7 +16348,7 @@ function _svHeader(g, shareRes) {
     <div style="display:flex;gap:24px;margin-top:16px">
       <div><div style="font-size:0.7rem;color:rgba(255,255,255,0.7);text-transform:uppercase;letter-spacing:.5px">Group wallet</div><div style="font-size:1.3rem;font-weight:800;color:#fff">${Utils.rand(g.wallet_balance)}</div></div>
       <div><div style="font-size:0.7rem;color:rgba(255,255,255,0.7);text-transform:uppercase;letter-spacing:.5px">Invested</div><div style="font-size:1.3rem;font-weight:800;color:#fff">${Utils.rand(g.total_invested)}</div></div>
-      ${shareRes && shareRes.data ? `<div><div style="font-size:0.7rem;color:rgba(255,255,255,0.7);text-transform:uppercase;letter-spacing:.5px">Your share</div><div style="font-size:1.3rem;font-weight:800;color:#eda5ff">${Utils.rand(shareRes.data.my_share)}</div></div>` : ''}
+      ${shareRes && shareRes.data ? `<div><div style="font-size:0.7rem;color:rgba(255,255,255,0.7);text-transform:uppercase;letter-spacing:.5px">Your share</div><div style="font-size:1.3rem;font-weight:800">${Utils.rand(shareRes.data.my_share)}</div></div>` : ''}
     </div>
   </div>`;
 }
@@ -15999,7 +16384,7 @@ function _svContributions(res, mine, gid, g) {
     n + (parseFloat(c.amount_due) - parseFloat(c.amount_paid)), 0);
 
   const mineBlock = mine.length
-    ? `<div style="background:rgba(237,165,255,0.08);border:1px solid rgba(237,165,255,0.25);border-radius:12px;padding:14px;margin-bottom:14px">
+    ? `<div style="background:${SV_WASH()};border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:14px">
          <div style="font-size:0.78rem;color:var(--text-muted)">You owe</div>
          <div style="font-size:1.4rem;font-weight:800;margin:2px 0 10px">${Utils.rand(owed)}</div>
          ${mine.map(c => `
@@ -16052,7 +16437,7 @@ function _svContributions(res, mine, gid, g) {
             padding:12px 14px;margin-bottom:14px">
          <div style="min-width:0">
            <div style="font-size:0.86rem;font-weight:700">
-             <i class="fa-solid fa-bolt" style="color:#eda5ff;margin-right:6px"></i>Pay automatically
+             <i class="fa-solid fa-bolt" style="color:${SV_GOLD()};margin-right:6px"></i>Pay automatically
            </div>
            <div style="font-size:0.76rem;color:var(--text-muted);line-height:1.5;margin-top:3px">
              ${ap.enabled
@@ -16291,7 +16676,7 @@ function _svPayouts(res, gid, requests) {
      "CONTRIBUTIONS" under "CONTRIBUTIONS". The hub's is the one kept: it
      carries the anchor the deep links and the checklist scroll to, and the
      tab's own translated name. */
-  return `${planned ? `<div style="border:2px solid #eda5ff;border-radius:12px;padding:14px;margin-bottom:10px;background:rgba(237,165,255,0.06)">
+  return `${planned ? `<div style="border:1px solid var(--border);border-radius:12px;padding:14px;margin-bottom:10px;background:${SV_WASH()}">
         <div style="font-weight:800;font-size:0.95rem">${_esc(planned.label)}</div>
         <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px">
           Planned for ${_esc(String(planned.pay_on).slice(0, 10))}
@@ -16471,15 +16856,36 @@ function _svShares(res, gid) {
         <span style="color:var(--text-muted)">Approved, waiting to be sent</span>
         <strong style="color:#f59e0b">−${Utils.rand(d.committed)}</strong>
       </div>
-      <div style="display:flex;justify-content:space-between;font-size:0.84rem;border-top:1px solid var(--border);padding-top:6px;margin-top:6px">
-        <span style="font-weight:700">Left to decide on</span><strong>${Utils.rand(d.uncommitted)}</strong>
+      ${/* OVER-COMMITTED READS AS A NEGATIVE, not as "R -18 000,00".
+            Utils.rand puts the minus between the R and the digits, which on
+            the one row where the number can go below zero is the row a
+            committee most needs to read correctly. The sign goes in front
+            and the row says what it means. */''}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:0.84rem;border-top:1px solid var(--border);padding-top:6px;margin-top:6px">
+        <span style="font-weight:700">Left to decide on${Number(d.uncommitted) < 0
+          ? ` <span style="font-weight:600;font-size:0.68rem;color:#f59e0b;border:1px solid #f59e0b;border-radius:999px;padding:1px 7px;white-space:nowrap">Over-committed by ${
+              Utils.rand(Math.abs(Number(d.uncommitted)))}</span>` : ''}</span>
+        <strong${Number(d.uncommitted) < 0 ? ' style="color:#f59e0b"' : ''}>${Number(d.uncommitted) < 0
+          ? `&minus;${Utils.rand(Math.abs(Number(d.uncommitted)))}` : Utils.rand(d.uncommitted)}</strong>
       </div>
       <div style="font-size:0.72rem;color:var(--text-muted);margin-top:6px;line-height:1.45">
-        The signatories have released that money and it has not left yet, so it is still in the
-        wallet above. The group cannot spend it twice.
+        ${/* Two sentences naming the two rows, rather than "that money",
+              which could be either of them. */''}
+        <strong>Approved, waiting to be sent</strong> has been released by the signatories and has not left the
+        wallet yet. <strong>Left to decide on</strong> is what is free after it &mdash; the same rand cannot be
+        spent twice.
       </div>` : ''}
     </div>
-    <table class="data-table" style="font-size:0.8rem"><tbody>
+    ${/* THREE UNLABELLED COLUMNS, one of which is a share of the pot and
+          one of which is a debt. A member reading across their own row had
+          to work out which rand figure was theirs and which was owed, and
+          the two mean opposite things. Named now. */''}
+    <table class="data-table" style="font-size:0.8rem">
+    <thead><tr>
+      <th>Member</th>
+      <th class="text-right">Share of the pot</th>
+      <th class="text-right">Owing</th>
+    </tr></thead><tbody>
     ${rows.map(r => `<tr${r.is_me ? ' style="background:rgba(237,165,255,0.08)"' : ''}>
       <td>${_esc(r.first_name)} ${_esc(r.last_name || '')}${r.is_me ? ' <span style="color:var(--text-muted)">(you)</span>' : ''}</td>
       <td class="text-right"><strong>${Utils.rand(r.share)}</strong></td>
@@ -16613,7 +17019,7 @@ function _svWithdrawals(res, meIsSignatory, gid, ctx) {
               : Utils.rand(r.amount)}
             <span style="font-size:0.66rem;font-weight:700;text-transform:uppercase;letter-spacing:.5px;
                          border:1px solid var(--border);border-radius:999px;padding:1px 7px;margin-left:6px;
-                         color:${r.kind === 'investment' || r.kind === 'mandate' ? '#eda5ff'
+                         color:${r.kind === 'investment' || r.kind === 'mandate' ? SV_GREY()
                            /* Red, alone among the kinds: it is the only one
                               that cannot be undone. */
                            : r.kind === 'dissolve' ? '#ef4444'
@@ -16649,7 +17055,8 @@ function _svWithdrawals(res, meIsSignatory, gid, ctx) {
                    whoever asked is the difference between a decision and a
                    row. */
                 ? ' · asks the signatories to end this group permanently'
-                : (r.bank_name ? ' · ' + _esc(r.bank_name) : '')}
+                : (r.bank_name ? ' · ' + _esc(r.bank_name) : '')
+                  + (r.bank_account_number ? ' · account ' + _esc(r.bank_account_number) : '')}
           </div>
           ${r.reason && r.reason !== r.change_summary ? `<div style="font-size:0.78rem;margin-top:4px">${_esc(r.reason)}</div>` : ''}
           ${r.lock_warning ? `<div style="font-size:0.76rem;margin-top:6px;color:#f59e0b">
@@ -16696,7 +17103,7 @@ function _svWithdrawals(res, meIsSignatory, gid, ctx) {
             <i class="fa-solid fa-paper-plane"></i> Send it to the bank
           </button>
           <div style="font-size:0.72rem;color:var(--text-muted);margin-top:5px">
-            ${Utils.rand(r.amount)} to ${_esc(r.bank_name || 'the approved account')}, approved.
+            ${Utils.rand(r.amount)} to ${_esc(r.bank_name || 'the approved account')}${r.bank_account_number ? ', account ' + _esc(r.bank_account_number) : ''}, approved.
             It leaves the pot now and SV Capital pays it over — 1–2 business days.
           </div>
         </div>` : ''}
@@ -16735,10 +17142,10 @@ function _svWithdrawals(res, meIsSignatory, gid, ctx) {
     </div>
     ${_svFoundingPanel(g, gid)}
     <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:0.8rem;margin-bottom:12px">
-      <span><i class="fa-solid fa-pen-nib" style="color:#eda5ff"></i>
+      <span><i class="fa-solid fa-pen-nib" style="color:${SV_GREY()}"></i>
         ${g.stokvel_quorum ? `<strong>${_esc(String(g.stokvel_quorum))} / ${_esc(String(c.signatories || 0))}</strong> ${_esc(_svT('ap.mustapprove', 'signatories must approve'))}`
                            : _esc(_svT('ap.nomandate', 'No mandate on file yet'))}</span>
-      <span><i class="fa-solid fa-lock" style="color:#eda5ff"></i>
+      <span><i class="fa-solid fa-lock" style="color:${SV_GREY()}"></i>
         ${g.lock_date ? `${_esc(_svT('ap.locked', 'Money locked until'))} <strong>${_esc(String(g.lock_date).slice(0, 10))}</strong>`
                       : _esc(_svT('ap.nolock', 'No lock date set'))}</span>
     </div>
@@ -16861,7 +17268,7 @@ function _svFoundingPanel(g, gid) {
   const me = g || {};
   if (d.adopted) return '';
   const box = (colour, title, body, actions) => `<div style="margin-bottom:12px;padding:12px 14px;
-      border-radius:12px;background:rgba(237,165,255,0.09);border-left:3px solid ${colour}">
+      border-radius:12px;background:${SV_WASH()};border-left:3px solid ${colour}">
       <div style="font-weight:800;font-size:0.86rem;margin-bottom:4px">${title}</div>
       <div style="font-size:0.79rem;color:var(--text-muted);line-height:1.5">${body}</div>
       ${actions ? `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${actions}</div>` : ''}
@@ -16882,7 +17289,7 @@ function _svFoundingPanel(g, gid) {
 
   /* Founding: the rules exist and are not yet in force. */
   const short = d.short_by || 0;
-  return box('#eda5ff',
+  return box(SV_GREY(),
     _esc(_svT('fm.open.t', 'The signing rules are set, and not in force yet')),
     `${_esc(_svT('fm.open.b', 'They take effect once enough signatories have confirmed their own appointment \u2014 nobody can be made a signatory by somebody else.'))}
      <div style="margin-top:6px"><strong>${d.signatories || 0} of ${d.quorum || 0}</strong>
@@ -16997,9 +17404,9 @@ function _svSignatoryNote(gid, rows, ctx) {
     : '';
 
   return `<div style="margin-top:10px;padding:11px 13px;border:1px solid var(--border);
-       border-radius:10px;background:rgba(237,165,255,0.05)">
+       border-radius:10px;background:${SV_WASH()}">
     <div style="font-size:0.78rem;margin-bottom:${can ? '8px' : '4px'}">
-      <i class="fa-solid fa-pen-nib" style="color:#eda5ff;margin-right:6px"></i>${count}${needs}.
+      <i class="fa-solid fa-pen-nib" style="color:${SV_GREY()};margin-right:6px"></i>${count}${needs}.
     </div>
     ${can
       ? `<button class="btn btn--secondary btn--sm" onclick="raiseStokvelMandateChange('${_esc(gid)}')">
@@ -17027,7 +17434,14 @@ function _svCanProposeMandate(g, meIsSignatory) {
 
 function _svMembers(res, gid, canLevy, ctx) {
   const rows = (res && res.data) || [];
+  /* THE CHAIR, AND ONLY THE CHAIR. A treasurer who could appoint
+     treasurers is a committee that grows itself, and the group never
+     decided that. Same pair every officer check in this file reads:
+     the role, or the row of whoever opened the group. */
+  const g = (ctx && ctx.g) || {};
+  const iAmChair = !!(g.i_opened_it || String(g.my_role || '') === 'chairperson');
   return `<div class="sa-section-title mt-16"><i class="fa-solid fa-users"></i> ${_esc(_svT('mem.title', 'Members'))}</div>
+    ${_svChairHandoverPanel(rows, gid, iAmChair)}
     ${canLevy ? `<div style="margin-bottom:8px">
       <button class="btn btn--ghost btn--sm" onclick="levyStokvelFine('${_esc(gid)}')">
         <i class="fa-solid fa-gavel"></i> ${_esc(_svT('mem.fine', 'Record a fine'))}
@@ -17039,10 +17453,10 @@ function _svMembers(res, gid, canLevy, ctx) {
     <table class="data-table" style="font-size:0.8rem"><tbody>
     ${rows.map(m => `<tr>
       <td>${_esc(m.first_name)} ${_esc(m.last_name || '')}${m.is_me ? ' <span style="color:var(--text-muted)">(you)</span>' : ''}</td>
-      <td>${_esc(String(m.role).replace(/^\w/, c => c.toUpperCase()))}</td>
+      <td>${_svRoleCell(m, gid, iAmChair)}</td>
       <td class="text-right">${m.is_signatory
         ? '<span style="display:inline-flex;align-items:center;gap:5px;font-size:0.7rem;font-weight:700;'
-          + 'padding:2px 9px;border-radius:100px;background:rgba(237,165,255,0.16);color:#eda5ff;'
+          + `padding:2px 9px;border-radius:100px;border:1px solid var(--border);color:${SV_GREY()};`
           + 'white-space:nowrap"><i class="fa-solid fa-pen-nib"></i>Signatory</span>'
         : ''}</td>
       <td class="text-right" style="color:var(--text-muted)">${m.status === 'invited' ? 'Invited' : ''}</td>
@@ -17050,14 +17464,233 @@ function _svMembers(res, gid, canLevy, ctx) {
     </tbody></table>
     ${_svSignatoryNote(gid, rows, ctx)}
     ${(window.__SVREL || {}).templates ? `<div style="font-size:0.8rem;margin-top:12px;color:var(--text-muted)">
-      <i class="fa-solid fa-file-signature" style="color:#eda5ff"></i>
+      <i class="fa-solid fa-file-signature" style="color:${SV_GREY()}"></i>
       ${_esc(_svT('mem.templates', 'Templates for your committee:'))}
       <a href="../group-constitution-template.html" target="_blank" rel="noopener">${_esc(_svT('mem.constitution', 'Constitution'))}</a> &middot;
       <a href="../group-investment-policy-template.html" target="_blank" rel="noopener">${_esc(_svT('mem.policy', 'Investment policy'))}</a>
     </div>` : ''}`;
 }
 
+/* The office a member holds, and — for the chairperson — the control
+   that changes it.
+
+   A SELECT, NOT A MENU OF BUTTONS, because the whole set of offices is
+   three and a member holds exactly one: the control should show what
+   they are and what else they could be, in one glance, on a phone.
+
+   The chairperson's own row and any other chairperson's row render as
+   plain text. The chair owns the group's account as well as the office,
+   so changing it moves the account too — the server refuses it, and
+   offering a control that is always refused is worse than offering
+   none. */
+function _svRoleCell(m, gid, iAmChair) {
+  const role = String(m.role || 'member');
+  const flat = _esc(role.replace(/^\w/, c => c.toUpperCase()));
+  if (!iAmChair || role === 'chairperson' || m.is_me || m.status !== 'active') return flat;
+  const opts = [['member', 'Member'], ['treasurer', 'Treasurer'], ['secretary', 'Secretary']];
+  return `<select class="form-input" style="font-size:0.78rem;padding:3px 6px;width:auto"
+      aria-label="Office held by ${_esc(m.first_name)}"
+      onchange="svSetMemberRole('${_esc(gid)}','${_esc(m.investor_id)}',this.value,this)">
+      ${opts.map(([v, lbl]) => `<option value="${v}"${v === role ? ' selected' : ''}>${lbl}</option>`).join('')}
+    </select>`;
+}
+
+/* The chair being handed over: the offer, and whatever the person
+   looking at it can do about it.
+
+   THREE DIFFERENT PEOPLE READ THIS PANEL and each needs a different
+   thing. The chairperson needs to know the offer is outstanding and to
+   be able to take it back. The member who has been asked needs to accept
+   or decline, and needs to have read what accepting means before they
+   do. Everybody else needs to know it is happening, because the group's
+   account is about to change hands.
+
+   Shown above the roster rather than on a row: it is about the group,
+   not about a member. */
+function _svChairHandoverPanel(rows, gid, iAmChair) {
+  const offer = (rows || []).find(m => m.chair_nominated_at && m.status === 'active');
+  const box = (tone, body) => `<div style="border:1px solid ${tone};border-radius:10px;
+      padding:12px 14px;margin-bottom:12px;background:${SV_WASH()};font-size:0.82rem;
+      line-height:1.55">${body}</div>`;
+
+  if (!offer) {
+    if (!iAmChair) return '';
+    return `<div style="margin-bottom:10px">
+      <button class="btn btn--ghost btn--sm" onclick="svOfferChair('${_esc(gid)}')">
+        <i class="fa-solid fa-user-tie"></i> Hand the chair over
+      </button>
+      <span style="font-size:0.72rem;color:var(--text-muted);margin-left:6px">
+        The group&rsquo;s account moves with the office.
+      </span>
+    </div>`;
+  }
+
+  /* ESCAPED ONCE, HERE, rather than at each place it is printed.
+     Building the raw string and trusting every later use to wrap it
+     is how one use eventually does not — and this is another
+     member's name going into innerHTML. */
+  const who = _esc([offer.first_name, offer.last_name].filter(Boolean).join(' '));
+  if (offer.is_me) {
+    return box(SV_GOLD(),
+      `<div style="font-weight:700;margin-bottom:4px">You have been asked to take the chair</div>
+       <div style="color:var(--text-muted);margin-bottom:10px">If you accept, this group&rsquo;s
+       account moves to you along with the office. You will be able to invite members, record
+       fines and plan a payout. It does <strong>not</strong> let you take the group&rsquo;s money
+       out on your own &mdash; that is the mandate, and it does not change.</div>
+       <button class="btn btn--primary btn--sm" onclick="svAcceptChair('${_esc(gid)}')">
+         <i class="fa-solid fa-check"></i> Accept the chair</button>
+       <button class="btn btn--ghost btn--sm" onclick="svDeclineChair('${_esc(gid)}')"
+         style="margin-left:6px">Not now</button>`);
+  }
+  if (iAmChair) {
+    return box(SV_GOLD(),
+      `<div style="font-weight:700;margin-bottom:4px">You have asked ${who} to take the chair</div>
+       <div style="color:var(--text-muted);margin-bottom:10px">Nothing moves until they accept.
+       You are still the chairperson until then.</div>
+       <button class="btn btn--ghost btn--sm" onclick="svWithdrawChairOffer('${_esc(gid)}')">
+         <i class="fa-solid fa-xmark"></i> Withdraw the offer</button>`);
+  }
+  return box(SV_GREY(),
+    `<div style="font-weight:700;margin-bottom:4px">The chair has been offered to ${who}</div>
+     <div style="color:var(--text-muted)">If they accept, they become the chairperson and the
+     group&rsquo;s account moves to them. Everybody&rsquo;s share is unchanged, and who may sign
+     for the group&rsquo;s money is unchanged.</div>`);
+}
+
 /* ─── Actions ──────────────────────────────────────────────────────── */
+
+/* Handing the chair over. The member is CHOSEN from the roster rather
+   than typed, the same way a fine is: this moves the group's account,
+   and a name matched by hand is a wrong row waiting to happen. */
+async function svOfferChair(groupId) {
+  let roster = [];
+  try {
+    const res = await API._fetch('GET', `stokvels/${groupId}/members`);
+    roster = ((res && res.data) || []).filter(m => m.status === 'active' && !m.is_me);
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not load the members.', 'error');
+    return;
+  }
+  if (!roster.length) {
+    _svToast('There is nobody else in the group to hand it to.', 'error');
+    return;
+  }
+  _svFormShell(groupId, {
+    icon: 'fa-user-tie',
+    title: 'Hand the chair over',
+    intro: 'The member you choose becomes the chairperson <strong>only if they accept</strong>. '
+         + 'When they do, this group&rsquo;s account moves to them along with the office, and you '
+         + 'stay in the group as an ordinary member with your share untouched. '
+         + '<strong>Who may sign for the group&rsquo;s money does not change.</strong>',
+    fields: `<label for="svChWho" style="display:block;font-size:0.74rem;text-transform:uppercase;
+          letter-spacing:.5px;color:var(--text-muted);margin-bottom:4px">Who takes the chair</label>
+        <select id="svChWho" class="form-input" style="width:100%;margin-bottom:12px">
+          ${roster.map(m => `<option value="${_esc(m.investor_id)}">${_esc(m.first_name)} ${_esc(m.last_name || '')}</option>`).join('')}
+        </select>`,
+    submit: `submitChairOffer('${_esc(groupId)}')`,
+    submitIcon: 'fa-paper-plane',
+    submitLabel: 'Ask them',
+  });
+}
+
+async function submitChairOffer(groupId) {
+  const investorId = _svVal('svChWho');
+  if (!investorId) return _svFormError('Choose a member.');
+  try {
+    await API._fetch('POST', `stokvels/${groupId}/chair-handover`, { investor_id: investorId });
+    _svToast('Asked. They will be told, and so will the group.', 'success');
+  } catch (err) {
+    return _svFormError((err && err.message) || 'Could not make that offer.');
+  }
+  /* Re-rendering the hub is what closes the form, the same way every
+     other submit in this file ends. */
+  await _svRenderHub(groupId, 'members');
+}
+
+async function svWithdrawChairOffer(groupId) {
+  if (!await _svConfirm('They will not be told again unless you ask somebody.',
+      { title: 'Withdraw that offer?', confirmLabel: 'Withdraw' })) return;
+  try {
+    await API._fetch('DELETE', `stokvels/${groupId}/chair-handover`, {});
+    _svToast('Withdrawn.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not withdraw it.', 'error');
+  }
+  await _svRenderHub(groupId, 'members');
+}
+
+async function svDeclineChair(groupId) {
+  if (!await _svConfirm('Your chairperson will be told. They can ask somebody else, or ask you again.',
+      { title: 'Turn down the chair?', confirmLabel: 'Turn it down' })) return;
+  try {
+    await API._fetch('POST', `stokvels/${groupId}/chair-handover/decline`, {});
+    _svToast('Declined.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not decline that.', 'error');
+  }
+  await _svRenderHub(groupId, 'members');
+}
+
+/* ACCEPTING IS THE ONE THAT MOVES SOMETHING, so it is confirmed and the
+   confirmation says what it is taking on \u2014 an account holding other
+   people's savings, and the duty to run the group. */
+async function svAcceptChair(groupId) {
+  if (!await _svConfirm(
+      'This group\u2019s account moves to you and you become responsible for running it. '
+      + 'You will be able to invite members, record fines and plan a payout. It does NOT '
+      + 'let you take the group\u2019s money out on your own.',
+      { title: 'Take the chair of this group?', confirmLabel: 'Accept the chair',
+        confirmClass: 'btn--primary' })) return;
+  try {
+    await API._fetch('POST', `stokvels/${groupId}/chair-handover/accept`, {});
+    _svToast('Done. You are the chairperson, and the group has been told.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not take the chair.', 'error');
+  }
+  /* The whole hub, not just the roster: the viewer's standing in this
+     group has changed, so every tab that asked "am I the chair" is now
+     answering with yesterday's answer. */
+  await loadStokvels();
+  await _svRenderHub(groupId, 'members');
+}
+
+/* An office, given or taken back by the chairperson.
+
+   CONFIRMED FIRST, and the confirmation says what the office carries.
+   This is a select on a roster: a mis-tap is one row away from giving
+   somebody the standing to fine the others, and the chairperson should
+   have read what they are handing over before it happens.
+
+   The select is put back on refusal, so the row never shows an office
+   the server did not agree to. */
+async function svSetMemberRole(groupId, investorId, role, el) {
+  /* The select has already moved to the new value by the time this
+     runs, so the roster is re-read whatever happens — cancel and
+     refusal included — or the row would show an office the server
+     never agreed to. */
+  const name = (el && el.getAttribute('aria-label') || '').replace(/^Office held by /, '') || 'this member';
+  const what = role === 'member'
+    ? `Stand ${name} down to an ordinary member?`
+    : `Make ${name} the ${role}?`;
+  const why = role === 'member'
+    ? 'They keep their share and everything they have paid in. They stop being able to '
+      + 'invite members, record fines or plan a payout.'
+    : 'They will be able to invite members, record fines and plan a payout. '
+      + 'It does NOT let them sign for the group\u2019s money — who signs is the mandate, '
+      + 'and that is unchanged.';
+  if (!await _svConfirm(why, { title: what,
+      confirmLabel: role === 'member' ? 'Stand down' : 'Appoint' })) {
+    await _svRenderHub(groupId, 'members');
+    return;
+  }
+  try {
+    await API._fetch('PUT', `stokvels/${groupId}/members/${investorId}/role`, { role });
+    _svToast('Done. Your group has been told.', 'success');
+  } catch (err) {
+    _svToast((err && err.message) || 'Could not change that office.', 'error');
+  }
+  await _svRenderHub(groupId, 'members');
+}
 
 /* A fine, under the group's own rules. The committee records it; we do not
    set it, impose it or enforce it, and the message to the member says so. */

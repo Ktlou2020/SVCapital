@@ -17,7 +17,7 @@
   <link rel="stylesheet" href="../css/admin-v2.css" />
   <!-- sv-intelligence hidden -->
   <!-- Staff Auth guard -->
-  <script src="../js/staff-auth.js?v=3"></script>
+  <script src="../js/staff-auth.js?v=4"></script>
   <script>document.addEventListener('DOMContentLoaded',()=>{ StaffAuth.guard('admin'); StaffAuth.injectWidget(); });</script>
   <!-- Google Analytics 4 -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-5LEPWC7EFP"></script>
@@ -95,6 +95,10 @@
       </button>
       <button class="nav-item" data-view="platform-fees" onclick="navigate('platform-fees', this)">
         <i class="fa-solid fa-percent"></i> Platform Fees
+      </button>
+      <button class="nav-item" data-view="gifts" onclick="navigate('gifts', this)">
+        <i class="fa-solid fa-gift"></i> Gifts
+        <span class="nav-badge" id="giftBadge" style="display:none;background:#f97316">0</span>
       </button>
 
       <div class="nav-section-label">Operations</div>
@@ -1048,6 +1052,13 @@
                 <option value="payout">Payout</option>
                 <option value="fee">Fee</option>
                 <option value="referral_bonus">Referral Bonus</option>
+                <!-- ONE OPTION, FOUR TYPES. A gift writes gift_sent against the
+                     sender and gift_received against the recipient, and a
+                     cancellation writes gift_cancelled back to the sender. An
+                     operator tracking a gift wants all of them; picking one of
+                     the three shows a third of the story. applyTxnFilters reads
+                     this value through TXN_TYPE_FAMILIES. -->
+                <option value="gift">Gifts (sent, received &amp; refunded)</option>
               </select>
               <!-- Status. Without it the pending-deposit queue could only be
                    found by eye, page by page, through the whole ledger. -->
@@ -1064,6 +1075,10 @@
               </button>
               <button class="btn btn--secondary btn--sm" onclick="exportTransactionsCSV()">
                 <i class="fa-solid fa-file-csv"></i> Export CSV
+              </button>
+              <button class="btn btn--secondary btn--sm" id="btnCardReconcile" onclick="openCardReconcile()"
+                      title="Compare each card payment Paystack took with the wallet credit recorded for it">
+                <i class="fa-solid fa-scale-balanced"></i> Reconcile card payments
               </button>
             </div>
           </div>
@@ -1100,6 +1115,95 @@
           <div class="table-card__footer">
             <span id="txnFooter">—</span><span class="last-refreshed" id="txnRefreshed"></span>
             <div class="pagination" id="txnPagination"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ══════════════════════════════════
+           VIEW: GIFTS
+
+           A gift was only ever visible in the Transaction Ledger, as two
+           rows that nothing joined: gift_sent against the sender and, if it
+           was claimed, gift_received against the recipient. The gift itself
+           — who sent it to whom, for how much, and whether it ever arrived —
+           was not on any screen.
+
+           LAPSED IS THE REASON THIS SECTION EARNS ITS PLACE. A gift to
+           somebody who has no account debits the sender's wallet at once and
+           then waits. Nothing sweeps the expiry date, so the row still reads
+           'pending' long after the claim link stopped working. That is a
+           client's money, out of their wallet, belonging to nobody. The
+           server derives the flag (routes/gifts.js) and it is a state of its
+           own here, counted and filterable.
+      ══════════════════════════════════ -->
+      <div class="view" id="view-gifts">
+        <div class="stats-row" style="grid-template-columns:repeat(4,1fr)">
+          <div class="stat-card stat-card--purple" style="cursor:pointer" onclick="setGiftFilter('')">
+            <div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-gift"></i></div></div>
+            <div class="stat-card__value" id="gift-total">—</div>
+            <div class="stat-card__label">Gifts sent &mdash; <span id="gift-count">0</span></div>
+          </div>
+          <div class="stat-card stat-card--green" style="cursor:pointer" onclick="setGiftFilter('claimed')">
+            <div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-circle-check"></i></div></div>
+            <div class="stat-card__value" id="gift-claimed">—</div>
+            <div class="stat-card__label">Claimed &mdash; <span id="gift-claimed-count">0</span></div>
+          </div>
+          <div class="stat-card stat-card--gold" style="cursor:pointer" onclick="setGiftFilter('awaiting')">
+            <div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-hourglass-half"></i></div></div>
+            <div class="stat-card__value" id="gift-awaiting">—</div>
+            <div class="stat-card__label">Waiting to be claimed &mdash; <span id="gift-awaiting-count">0</span></div>
+          </div>
+          <div class="stat-card stat-card--orange" style="cursor:pointer" onclick="setGiftFilter('lapsed')">
+            <div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-triangle-exclamation"></i></div></div>
+            <div class="stat-card__value" id="gift-lapsed">—</div>
+            <div class="stat-card__label">Lapsed, money still out &mdash; <span id="gift-lapsed-count">0</span></div>
+          </div>
+        </div>
+
+        <!-- Shown only when there is something in it. -->
+        <div id="giftLapsedNotice" style="display:none;margin-bottom:12px"></div>
+
+        <div class="table-card">
+          <div class="table-card__header">
+            <div>
+              <div class="table-card__title">Gifts</div>
+              <div style="font-size:0.78rem;color:var(--text-muted)">Every gift one client has sent another, and whether it arrived</div>
+            </div>
+            <div class="table-card__controls">
+              <div class="tbl-search"><i class="fa-solid fa-magnifying-glass"></i><input type="text" placeholder="Sender, recipient, email or gift id" id="giftSearch" oninput="applyGiftFilters()" /></div>
+              <select class="tbl-filter" id="giftStateFilter" onchange="applyGiftFilters()">
+                <option value="">All gifts</option>
+                <option value="claimed">Claimed</option>
+                <option value="awaiting">Waiting to be claimed</option>
+                <option value="lapsed">Lapsed &mdash; past expiry, unclaimed</option>
+                <option value="cancelled">Cancelled &amp; refunded</option>
+                <!-- Imported history, not a state anything writes now, and
+                     deliberately not counted as lapsed: see _giftState. -->
+                <option value="expired">Expired (imported)</option>
+              </select>
+              <button class="btn btn--secondary btn--sm" onclick="loadGifts()"><i class="fa-solid fa-rotate"></i> Refresh</button>
+              <button class="btn btn--secondary btn--sm" onclick="exportGiftsCSV()"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto">
+            <table class="data-table" data-sort-table="gifts">
+              <thead><tr>
+                <th style="width:11%;padding-left:14px" data-sort="_sent"   data-sort-type="date">Sent</th>
+                <th style="width:19%" data-sort="_from"   data-sort-type="text">From</th>
+                <th style="width:23%" data-sort="_to"     data-sort-type="text">To</th>
+                <th style="width:10%" data-sort="_amount" data-sort-type="num">Amount</th>
+                <th style="width:13%" data-sort="_state"  data-sort-type="text">State</th>
+                <th style="width:12%">Claimed / expires</th>
+                <th style="width:12%">Message</th>
+              </tr></thead>
+              <tbody id="giftBody">
+                <tr><td colspan="7" class="text-center text-muted" style="padding:32px">Loading…</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="table-card__footer">
+            <span id="giftFooter">—</span><span class="last-refreshed" id="giftRefreshed"></span>
+            <div class="pagination" id="giftPagination"></div>
           </div>
         </div>
       </div>
@@ -1982,7 +2086,7 @@
           <div class="stat-card stat-card--gold" style="cursor:pointer" onclick="navigate('investments',document.querySelector('[data-view=investments]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-percent"></i></div></div><div class="stat-card__value" id="an-cattle-return">—</div><div class="stat-card__label">Avg Cattle Return</div></div>
           <div class="stat-card stat-card--green" style="cursor:pointer" onclick="navigate('products',document.querySelector('[data-view=products]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-bolt"></i></div></div><div class="stat-card__value" id="an-min-investment">—</div><div class="stat-card__label">Lowest Min. Investment</div></div>
           <div class="stat-card stat-card--blue" style="cursor:pointer" onclick="navigate('investors',document.querySelector('[data-view=investors]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-user-plus"></i></div></div><div class="stat-card__value" id="an-monthlynew">—</div><div class="stat-card__label">New Investors (30d)</div></div>
-          <div class="stat-card stat-card--purple" style="cursor:pointer" onclick="navigate('investors',document.querySelector('[data-view=investors]'))"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-handshake"></i></div></div><div class="stat-card__value" id="an-referrals">—</div><div class="stat-card__label">Referred Investors</div></div>
+          <div class="stat-card stat-card--purple" style="cursor:pointer" role="button" tabindex="0" title="See who was referred, and by whom" onclick="openReferralsPanel()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openReferralsPanel()}"><div class="stat-card__header"><div class="stat-card__icon"><i class="fa-solid fa-handshake"></i></div></div><div class="stat-card__value" id="an-referrals">—</div><div class="stat-card__label">Referred Investors</div></div>
         </div>
 
         <div class="grid-2">
@@ -2340,14 +2444,25 @@
             <div class="panel mb-20">
               <div class="panel__header"><span class="panel__title"><i class="fa-solid fa-shield-halved" style="color:#eda5ff;margin-right:6px"></i>Account Security</span></div>
               <div class="panel__body" id="security2FAPanel">
-                <div style="font-size:0.8rem;color:var(--text-dim);margin-bottom:14px">Two-factor authentication adds a second layer of protection to your admin account.</div>
-                <div id="tfa-status-row" style="display:flex;align-items:center;gap:10px;margin-bottom:16px">
+                <div style="font-size:0.8rem;color:var(--text-dim);margin-bottom:8px">Two-factor authentication adds a second layer of protection to your admin account. Use Google Authenticator, or any authenticator app.</div>
+                <!-- Which login this protects. The console has two doors on two
+                     different account tables, so a panel that did not say which
+                     one it was arming would be guesswork. Filled by tfa_loadStatus. -->
+                <div id="tfa-which-door" style="font-size:0.74rem;color:var(--text-muted);margin-bottom:14px"></div>
+                <div id="tfa-status-row" style="display:flex;align-items:center;gap:10px;margin-bottom:16px;flex-wrap:wrap">
                   <span id="tfa-status-badge" style="font-size:0.75rem;font-weight:700;border-radius:6px;padding:3px 10px">—</span>
+                  <span id="tfa-codes-left" style="font-size:0.72rem;color:var(--text-muted)"></span>
                 </div>
                 <!-- Step 0: action buttons -->
                 <div id="tfa-step-0">
                   <button id="tfa-enable-btn" class="btn btn--primary btn--sm" onclick="tfaStartSetup()" style="display:none;width:100%;margin-bottom:8px"><i class="fa-solid fa-qrcode"></i> Set Up Authenticator</button>
+                  <!-- Changing phones, not switching off. Two-factor is required on
+                       staff accounts now, so "disable" would not be a setting — it
+                       would be a lockout, since the code is the only way in. The old
+                       Disable button is gone and the server refuses the call. -->
+                  <button id="tfa-replace-btn" class="btn btn--secondary btn--sm" onclick="tfaStartReplace()" style="display:none;width:100%;margin-bottom:8px"><i class="fa-solid fa-mobile-screen-button"></i> Move to a new phone</button>
                   <button id="tfa-disable-btn" class="btn btn--danger btn--sm" onclick="tfaShowDisable()" style="display:none;width:100%"><i class="fa-solid fa-shield-xmark"></i> Disable 2FA</button>
+                  <div id="tfa-required-note" style="display:none;font-size:0.72rem;color:var(--text-dim);line-height:1.5"><i class="fa-solid fa-lock" style="margin-right:4px"></i> Required on staff accounts — it cannot be switched off.</div>
                 </div>
                 <!-- Step 1: QR + verify -->
                 <div id="tfa-step-1" style="display:none">
@@ -2357,10 +2472,15 @@
                   </div>
                   <div style="font-size:0.7rem;color:var(--text-dim);margin-bottom:6px;text-align:center">Or enter manually:</div>
                   <div id="tfa-manual-key" style="font-family:monospace;font-size:0.72rem;background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:6px;padding:6px 10px;text-align:center;word-break:break-all;margin-bottom:12px;color:#eda5ff"></div>
-                  <input type="text" id="tfa-code-input" inputmode="numeric" maxlength="7" placeholder="000 000" style="width:100%;text-align:center;font-size:1.3rem;font-weight:700;letter-spacing:0.2em;padding:10px;border:2px solid var(--border);border-radius:8px;background:var(--input-bg,rgba(255,255,255,.05));color:var(--text);outline:none;margin-bottom:10px" oninput="this.value=this.value.replace(/[^0-9 ]/g,'')" onkeydown="if(event.key==='Enter')tfaVerifyEnable()">
+                  <div id="tfa-current-wrap" style="display:none;margin-bottom:10px">
+                    <div style="font-size:0.72rem;color:var(--text-dim);margin-bottom:4px">Code from your <strong>current</strong> authenticator</div>
+                    <input type="text" id="tfa-current-code" inputmode="numeric" maxlength="7" placeholder="000 000" style="width:100%;text-align:center;font-size:1.1rem;font-weight:700;letter-spacing:0.2em;padding:9px;border:2px solid var(--border);border-radius:8px;background:var(--input-bg,rgba(255,255,255,.05));color:var(--text);outline:none" oninput="this.value=this.value.replace(/[^0-9 ]/g,'')">
+                  </div>
+                  <div id="tfa-new-code-label" style="display:none;font-size:0.72rem;color:var(--text-dim);margin-bottom:4px">Code from the <strong>new</strong> one</div>
+                  <input type="text" id="tfa-code-input" inputmode="numeric" maxlength="7" placeholder="000 000" style="width:100%;text-align:center;font-size:1.3rem;font-weight:700;letter-spacing:0.2em;padding:10px;border:2px solid var(--border);border-radius:8px;background:var(--input-bg,rgba(255,255,255,.05));color:var(--text);outline:none;margin-bottom:10px" oninput="this.value=this.value.replace(/[^0-9 ]/g,'')" onkeydown="if(event.key==='Enter')tfaConfirmStep1()">
                   <div style="display:flex;gap:8px">
                     <button class="btn btn--secondary btn--sm" onclick="tfaCancelSetup()" style="flex:1">Cancel</button>
-                    <button class="btn btn--primary btn--sm" onclick="tfaVerifyEnable()" style="flex:2"><i class="fa-solid fa-check"></i> Verify &amp; Enable</button>
+                    <button id="tfa-confirm-btn" class="btn btn--primary btn--sm" onclick="tfaConfirmStep1()" style="flex:2"><i class="fa-solid fa-check"></i> Verify &amp; Enable</button>
                   </div>
                 </div>
                 <!-- Step 2: recovery codes -->
@@ -4126,6 +4246,32 @@
 </div>
 
 <!-- Push Subscribers Modal -->
+<!-- Referrals: who was referred, and by whom. Opened from the Referred
+     Investors card on Analytics. -->
+<div class="modal-overlay" id="cardReconcileModal" onclick="if(event.target===this)Modal.close('cardReconcileModal')">
+  <div class="modal" style="max-width:1080px;width:96vw">
+    <div class="modal__header">
+      <h3 class="modal__title"><i class="fa-solid fa-scale-balanced" style="color:var(--purple);margin-right:8px"></i>Card payments, against Paystack</h3>
+      <button class="modal__close" onclick="Modal.close('cardReconcileModal')" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal__body">
+      <div id="cardReconcileBody"></div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="referralsModal" onclick="if(event.target===this)Modal.close('referralsModal')">
+  <div class="modal" style="max-width:1080px;width:96vw">
+    <div class="modal__header">
+      <h3 class="modal__title"><i class="fa-solid fa-handshake" style="color:var(--purple);margin-right:8px"></i>Referred Investors</h3>
+      <button class="modal__close" onclick="Modal.close('referralsModal')" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal__body">
+      <div id="referralsBody"></div>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="pushSubscribersModal" onclick="if(event.target===this)Modal.close('pushSubscribersModal')">
   <div class="modal" style="max-width:560px">
     <div class="modal__header">
@@ -4374,7 +4520,14 @@
         <div class="form-group"><label class="form-label">Term (months)</label><input type="number" class="form-input" id="newPoolTerm" placeholder="12" onchange="_autoCalcMaturityDate('newPoolOpenDate','newPoolTerm','newPoolMaturityDate')" /></div>
       </div>
       <div class="form-row form-row--2">
-        <div class="form-group"><label class="form-label">Benchmark Rate (e.g. 0.1483)</label><input type="number" class="form-input" id="newPoolRate" placeholder="0.1483" step="0.0001" /></div>
+        <!-- THE POOL'S OWN RATE, which a client reads as the target return —
+             it is what the marketplace card prints beside the pool. The
+             product's "Benchmark Rate" further down is a different thing: the
+             hurdle a performance fee is charged above. One label for both was
+             what had clients asking whether a target return and a benchmark
+             were two numbers. -->
+        <div class="form-group"><label class="form-label">Target Return (e.g. 0.1483)</label><input type="number" class="form-input" id="newPoolRate" placeholder="0.1483" step="0.0001" />
+          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">What we anticipate this pool will return, as a decimal. Clients see it as the pool&rsquo;s target return. It is not the benchmark &mdash; that is the product&rsquo;s, and it is the hurdle the 80/20 performance split is measured from.</div></div>
         <div class="form-group"><label class="form-label">Partner Name</label><input type="text" class="form-input" id="newPoolPartner" placeholder="Beefcor" oninput="_autoPoolName()" /></div>
       </div>
       <div class="form-row form-row--3">
@@ -4437,7 +4590,12 @@
         <div class="form-group"><label class="form-label">Sort Order</label><input type="number" class="form-input" id="prodSort" placeholder="1" /></div>
       </div>
       <div class="form-row form-row--2">
-        <div class="form-group"><label class="form-label">Benchmark Rate (e.g. 0.13)</label><input type="number" class="form-input" id="prodBenchmark" step="0.0001" placeholder="0.13" /></div>
+        <div class="form-group"><label class="form-label">Benchmark Rate (e.g. 0.13)</label><input type="number" class="form-input" id="prodBenchmark" step="0.0001" placeholder="0.13" />
+          <!-- The split is read from THIS product's performance fee, not written
+               out here: products are seeded with 0, 0.20 and other values, so a
+               hardcoded "80/20" is already wrong for some of them. _prodSplitHint
+               fills it in and keeps it in step as the fee is typed. -->
+          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px"><span id="prodSplitHint">The hurdle for the performance-fee split.</span> Not the same as a pool&rsquo;s target return, which is what we anticipate it will earn.</div></div>
         <div class="form-group"><label class="form-label">Performance Fee (e.g. 0.20 = 20%)</label><input type="number" class="form-input" id="prodPerfFee" step="0.0001" placeholder="0.20" /></div>
       </div>
       <div class="form-row form-row--2">
@@ -4567,6 +4725,69 @@
 </div>
 
 <!-- Cancel Transaction Modal -->
+<!-- ══════════════════════════════════════════════════════════
+     Preview of a published article.
+
+     The markup inside .ins-preview is rendered BY THE SERVER, through the
+     same gate (services/articleMarkup.js) the public page uses, so this
+     shows what a reader gets rather than what the editor thinks. The
+     styles below mirror the article stylesheet in routes/insights.js —
+     a preview drawn in the console's own fonts and spacing would be
+     honest about the markup and misleading about the page.
+══════════════════════════════════════════════════════════ -->
+<div class="modal-overlay" id="insPreviewModal" onclick="if(event.target===this)Modal.close('insPreviewModal')">
+  <div class="modal modal--lg">
+    <div class="modal__header">
+      <h2 class="modal__title"><i class="fa-solid fa-eye" style="margin-right:8px"></i>Preview &mdash; as it will publish</h2>
+      <button class="modal__close" aria-label="Close" onclick="Modal.close('insPreviewModal')"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="modal__body">
+      <div style="font-size:0.76rem;color:var(--text-dim);margin-bottom:12px">
+        Rendered by the server, exactly as the live page will. Anything the published page
+        refuses appears here as plain words &mdash; if a link or a cell looks wrong below, it will
+        look that way on the site.
+      </div>
+      <div class="ins-preview">
+        <h1 id="insPreviewTitle"></h1>
+        <p class="lede" id="insPreviewLede"></p>
+        <div id="insPreviewBody"></div>
+      </div>
+    </div>
+    <div class="modal__footer">
+      <button class="btn btn--secondary" onclick="Modal.close('insPreviewModal')">Back to editing</button>
+    </div>
+  </div>
+</div>
+<style>
+  /* Mirrors the article styles served from server/routes/insights.js. */
+  .ins-preview{background:#fff;color:#1a1a1a;border-radius:10px;padding:26px 28px;
+               font-family:Georgia,'Times New Roman',serif;max-width:none}
+  .ins-preview h1{font-size:1.9rem;line-height:1.2;margin:0 0 10px;color:#111}
+  .ins-preview .lede{font-size:1.1rem;line-height:1.6;color:#555;margin:0 0 20px}
+  .ins-preview p{font-size:1.04rem;line-height:1.75;margin:0 0 18px;max-width:62ch}
+  .ins-preview h2{font-size:1.4rem;margin:30px 0 12px;max-width:62ch}
+  .ins-preview h3{font-size:1.15rem;margin:24px 0 10px;max-width:62ch}
+  .ins-preview ul,.ins-preview ol{margin:0 0 18px;padding-left:1.35em;max-width:62ch}
+  .ins-preview li{line-height:1.75;margin:0 0 8px}
+  .ins-preview blockquote{margin:22px 0;padding:4px 0 4px 18px;border-left:3px solid #eda5ff;
+                          color:#555;max-width:62ch}
+  .ins-preview a{color:#9b4dca;text-decoration:underline}
+  .ins-preview .ta-left{text-align:left}
+  .ins-preview .ta-center{text-align:center;margin-left:auto;margin-right:auto}
+  .ins-preview .ta-right{text-align:right;margin-left:auto;margin-right:0}
+  .ins-preview table{display:block;overflow-x:auto;border-collapse:collapse;
+                     width:max-content;min-width:100%;max-width:62ch;
+                     font-size:.98rem;line-height:1.6;margin:0 0 20px}
+  .ins-preview thead th{background:#eee;font-weight:700}
+  .ins-preview th,.ins-preview td{border:1px solid #ddd;padding:9px 12px;
+                                  text-align:left;vertical-align:top}
+  .ins-preview td{font-variant-numeric:tabular-nums}
+  .ins-preview tbody tr:nth-child(even){background:rgba(0,0,0,.025)}
+  .ins-preview a.ins-btn{display:inline-block;margin:6px 0 20px;padding:11px 22px;
+                         border-radius:10px;background:#eda5ff;color:#1a1a1a;
+                         font-weight:700;text-decoration:none;line-height:1.3}
+</style>
+
 <div class="modal-overlay" id="cancelTxnModal" onclick="if(event.target===this)Modal.close('cancelTxnModal')">
   <div class="modal modal--sm">
     <div class="modal__header">
@@ -4795,7 +5016,8 @@
         <div class="form-group"><label class="form-label">Min. Investment (R)</label><input type="number" class="form-input" id="editPoolMin" /></div>
       </div>
       <div class="form-row form-row--2">
-        <div class="form-group"><label class="form-label">Benchmark Rate (e.g. 0.1483)</label><input type="number" class="form-input" id="editPoolRate" step="0.0001" /></div>
+        <div class="form-group"><label class="form-label">Target Return (e.g. 0.1483)</label><input type="number" class="form-input" id="editPoolRate" step="0.0001" />
+          <div class="form-hint" style="font-size:0.72rem;color:var(--text-dim);margin-top:4px">What we anticipate this pool will return, as a decimal; &ldquo;Actual Rate&rdquo; beside it is what it actually delivered. Neither is the benchmark &mdash; that is the product&rsquo;s, and it is the hurdle the 80/20 performance split is measured from.</div></div>
         <div class="form-group"><label class="form-label">Actual Rate (achieved)</label><input type="number" class="form-input" id="editPoolActualRate" step="0.0001" placeholder="0 if still active" /></div>
       </div>
       <div class="form-row form-row--2">
@@ -5322,6 +5544,12 @@
     </div>
     <div class="modal__body">
       <input type="hidden" id="manualCreditInvestorId">
+      <input type="hidden" id="manualCreditSubAccountId">
+      <!-- Which wallet this is about. A parent's wallet and its
+           sub-accounts' are separate pots, and this is the only control
+           that puts money into one by hand, so it says which rather than
+           leaving it to be inferred from the screen it was opened from. -->
+      <div id="manualCreditTarget" style="display:none;font-size:0.78rem;line-height:1.5;color:var(--text-muted);background:var(--dark-3);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:14px"></div>
       <div class="form-group" style="margin-bottom:14px">
         <label class="form-label">Amount (R)</label>
         <input type="number" id="manualCreditAmount" class="form-input" placeholder="e.g. 5000.00" min="0.01" step="0.01">
@@ -5425,7 +5653,16 @@
           <button type="button" class="ins-tb__b" data-ins-align="ta-right" title="Align right"><i class="fa-solid fa-align-right"></i></button>
           <span class="ins-tb__sep"></span>
           <button type="button" class="ins-tb__b" data-ins-link="1" title="Add a link"><i class="fa-solid fa-link"></i></button>
+          <!-- A button is a link wearing a class, not a <button>: these pages
+               carry no script, so a real button would do nothing. -->
+          <button type="button" class="ins-tb__b" data-ins-button="1" title="Add a button"><i class="fa-solid fa-square-arrow-up-right"></i></button>
+          <button type="button" class="ins-tb__b" data-ins-table="1" title="Insert a table"><i class="fa-solid fa-table"></i></button>
           <button type="button" class="ins-tb__b" data-ins-clear="1" title="Clear formatting"><i class="fa-solid fa-eraser"></i></button>
+          <span class="ins-tb__sep"></span>
+          <!-- Rendered by the server, through the gate the published page
+               uses, so this shows what a reader gets rather than what the
+               editor thinks it will get. -->
+          <button type="button" class="ins-tb__b" data-ins-preview="1" title="Preview the published article" style="width:auto;padding:0 10px;gap:6px"><i class="fa-solid fa-eye"></i> Preview</button>
         </div>
         <div class="form-input ins-rich" id="insBodyRich" contenteditable="true" spellcheck="true"
              data-placeholder="Write the article. Select text and use the buttons above to make it bold, turn it into a list, or centre it."></div>
@@ -5492,7 +5729,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.3/jspdf.plugin.autotable.min.js"></script>
 <script src="../js/api.js?v=33"></script>
 <script src="../js/investor-documents.js?v=9"></script>
-<script src="js/admin.js?v=245"></script>
+<script src="js/admin.js?v=258"></script>
 <!-- sv-intelligence.js hidden -->
 </body>
 </html>

@@ -850,8 +850,15 @@ async function _postChecked(path, body) {
   return { ok: r.ok, data };
 }
 
-const _escAccess = v => String(v == null ? '' : v)
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+/* Delegates to the canonical escaper in js/api.js (Utils.esc). This variant
+   had forgotten the apostrophe — an O'Brien in a field it interpolated broke
+   the markup — which is the exact failure mode of a second escaper. The
+   fallback keeps this file loadable on its own. */
+const _escAccess = v => (typeof Utils !== 'undefined' && Utils.esc)
+  ? Utils.esc(v)
+  : String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 function resetEmployeePin(empId) { return openStaffAccess(empId); }
 

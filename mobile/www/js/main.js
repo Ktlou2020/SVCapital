@@ -4,6 +4,27 @@
 
 'use strict';
 
+/* ─── The retired root service worker leaves quietly ────────────────────
+   The root sw.js cached every document cache-first, including the admin
+   shell — a browser could be served week-old portal HTML with no
+   revalidation — and nothing registered it any more. A worker already
+   installed on somebody's phone does not vanish because the file is gone
+   from the repository: it keeps serving its cache until its scope is
+   unregistered. This shim, on every page that loads main.js, finds a
+   controlling worker whose script was the root /sw.js and unregisters it.
+   The portal's and the fund console's own workers (/portal/sw.js,
+   /fund/sw.js) are push workers and are left alone. */
+if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+  navigator.serviceWorker.getRegistrations().then(regs => {
+    for (const r of regs) {
+      const u = String((r.active && r.active.scriptURL) || '');
+      if (u.endsWith('/sw.js') && !u.includes('/portal/') && !u.includes('/fund/')) {
+        r.unregister().catch(() => {});
+      }
+    }
+  }).catch(() => {});
+}
+
 /* ─── Investment Products Data ─── */
 const PRODUCTS = {
   cattle: {

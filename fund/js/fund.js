@@ -211,7 +211,13 @@ document.addEventListener('DOMContentLoaded', async () => {
  * so an apostrophe in a surname breaks a row and a script tag in one reaches a
  * director's session. Same helper as the admin console, deliberately: two
  * escapers that differ is a bug waiting for whichever one is weaker. */
-const _esc = (s) => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+/* Same helper as the admin console, deliberately — and now literally: it
+   delegates to the canonical escaper in js/api.js (Utils.esc). Two escapers
+   that differ is a bug waiting for whichever one is weaker. The fallback
+   keeps this file loadable on its own. */
+const _esc = (s) => (typeof Utils !== 'undefined' && Utils.esc)
+  ? Utils.esc(s)
+  : String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 
 function _getAuthToken() {
   const jwt = localStorage.getItem('svc_token') || sessionStorage.getItem('svc_token');

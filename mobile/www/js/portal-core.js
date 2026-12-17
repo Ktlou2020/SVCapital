@@ -797,7 +797,13 @@ async function loadFullTransactionHistory() {
  * state: the file is shared by two bundles and a second declaration of the
  * same name is a redeclaration error. */
 function _isIncomeTxn(t) {
-  return ['return', 'interest'].includes(String(t && t.type || ''));
+  /* Generated from server/services/ledger.js into js/ledger-constants.js
+     (server/scripts/generate-client-constants.cjs) — the server is the single
+     definition of what counts as income. The literal below is the fallback
+     for a bundle that does not load the generated file. */
+  const INCOME = (typeof window !== 'undefined' && window.SVC_LEDGER && window.SVC_LEDGER.INCOME_TYPES)
+    || ['return', 'interest'];
+  return INCOME.includes(String(t && t.type || ''));
 }
 
 /* WHICH WAY THE MONEY WENT — the one answer, for every list on every
@@ -820,11 +826,23 @@ function _stmtDirection(t) {
      sign below, and amounts are stored positive — so a transfer OUT drew
      itself as a credit. The stokvel pair is the same story: a contribution
      INTO a group is this wallet's money leaving it. */
-  const CREDIT = ['deposit', 'return', 'payout', 'referral_bonus', 'gift_received', 'reward',
-                  'interest', 'refund', 'transfer_in', 'matured_funds',
-                  'stokvel_contribution_received', 'fee_reversal'];
-  const DEBIT  = ['withdrawal', 'investment', 'reinvestment', 'platform_fee', 'fee', 'gift_sent',
-                  'transfer_out', 'stokvel_contribution', 'reversal'];
+  /* The server's ledger lists, generated into js/ledger-constants.js, unioned
+     with the few types only the client ever renders. The literals below are
+     the standalone fallback — the same union, spelled out — so a bundle that
+     does not load the generated file renders exactly as it always did. When
+     ledger.js adds a type, the generated file carries it here with no
+     hand-editing, which is the whole point. */
+  const L = (typeof window !== 'undefined' && window.SVC_LEDGER) ? window.SVC_LEDGER : null;
+  const CLIENT_ONLY_CREDIT = ['return', 'reward', 'refund'];
+  const CREDIT = L
+    ? [...new Set([...L.CASH_CREDIT_TYPES, ...CLIENT_ONLY_CREDIT])]
+    : ['deposit', 'return', 'payout', 'referral_bonus', 'gift_received', 'reward',
+       'interest', 'refund', 'transfer_in', 'matured_funds',
+       'stokvel_contribution_received', 'fee_reversal'];
+  const DEBIT  = L
+    ? [...L.CASH_DEBIT_TYPES]
+    : ['withdrawal', 'investment', 'reinvestment', 'platform_fee', 'fee', 'gift_sent',
+       'transfer_out', 'stokvel_contribution', 'reversal'];
   const type = String(t && t.type || '');
   if (CREDIT.includes(type)) return 'credit';
   if (DEBIT.includes(type))  return 'debit';
