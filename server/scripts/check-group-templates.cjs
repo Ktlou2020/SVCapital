@@ -83,7 +83,8 @@ ok('and shown only when the flag says so',
 ok('the app links them only when released',
    /\(window\.__SVREL \|\| \{\}\)\.templates \?/.test(read('js/portal-core.js')));
 ok('both pages are part of the Pages build',
-   /group-constitution-template\.html group-investment-policy-template\.html/.test(read('package.json')));
+   ['group-constitution-template.html', 'group-investment-policy-template.html']
+     .every(p => require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).copies(p)));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

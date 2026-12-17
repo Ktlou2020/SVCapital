@@ -433,8 +433,8 @@ const tokenIn = m => ((m && (m.html.match(LINK) || m.text.match(LINK))) || [])[1
    _esc lives in the per-surface portal.js, so the shipped one is lifted out
    of it rather than a stand-in written here. */
 function portalHarness() {
-  const esc = (read('portal/js/portal.js').match(/^const _esc = .*$/m) || [''])[0];
-  if (!esc) throw new Error('portal/js/portal.js no longer defines _esc on one line');
+  const esc = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).asPageRuns(read('portal/js/portal.js'));
+  if (!esc) throw new Error('portal/js/portal.js no longer defines _esc as a const statement');
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/portal/css/portal-premium.css">
 </head><body>

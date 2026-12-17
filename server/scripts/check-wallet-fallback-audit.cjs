@@ -199,9 +199,33 @@ console.log('\nand the button that moves money is built like one');
      "_stmtLabel renders 'investment' as Investment and 'reinvestment' as Reinvestment");
   ok('and the investment record carries is_reinvestment',
      /is_reinvestment[\s\S]{0,260}true/.test(code));
-  ok('reinvestment is still a debit on the statement, so the balance agrees',
-     /DEBIT {2}= \[[^\]]*'reinvestment'/.test(read('js/portal-core.js')),
-     'if it ever moves to CREDIT, this debit would stop being reflected');
+  /* Asked, not read: the list moved on 17 December 2026 into
+     js/ledger-constants.js, generated from services/ledger.js, with the
+     old literal kept as the fallback for a page that does not load it (the
+     app's). Both routes have to draw a reinvestment as money leaving, and
+     both have to agree with the server about every other type as well. */
+  {
+    const vmCore = require(path.join(ROOT, 'scripts/lib/portal-core-vm.cjs'));
+    const server = require(path.join(ROOT, 'server/services/ledger.js'));
+    for (const [how, ledger] of [['with the generated lists, as on the web', true], ['without them, as in the app', false]]) {
+      const ctx = vmCore.load({ ledger });
+      const dir = t => ctx._stmtDirection({ type: t, amount: 100 });
+      ok(`reinvestment is still a debit on the statement, so the balance agrees — ${how}`,
+         dir('reinvestment') === 'debit' && dir('investment') === 'debit',
+         'if it ever moves to CREDIT, this debit would stop being reflected — got ' + dir('reinvestment'));
+      const wrongDebit  = server.CASH_DEBIT_TYPES.filter(t => dir(t) !== 'debit');
+      const wrongCredit = server.CASH_CREDIT_TYPES.filter(t => dir(t) !== 'credit');
+      ok(`every type the server debits is drawn as money leaving — ${how}`, wrongDebit.length === 0, wrongDebit.join(', '));
+      ok(`and every type it credits as money arriving — ${how}`, wrongCredit.length === 0, wrongCredit.join(', '));
+      ok(`a fee leaves and a deposit arrives — ${how}`, dir('fee') === 'debit' && dir('platform_fee') === 'debit' && dir('deposit') === 'credit');
+    }
+    const web = vmCore.load({ ledger: true }), app = vmCore.load({ ledger: false });
+    const ALL = [...new Set([...server.CASH_DEBIT_TYPES, ...server.CASH_CREDIT_TYPES, 'return', 'reward', 'refund', 'unheard_of'])];
+    const differ = ALL.filter(t => web._stmtDirection({ type: t, amount: 5 }) !== app._stmtDirection({ type: t, amount: 5 })
+                                || web._stmtDirection({ type: t, amount: -5 }) !== app._stmtDirection({ type: t, amount: -5 }));
+    ok('the web and the app draw every type the same way', differ.length === 0,
+       differ.join(', ') + ' — the app\'s page does not load js/ledger-constants.js; its built-in list in _stmtDirection has fallen behind services/ledger.js');
+  }
 
   ok('the CLI and the button share this one module',
      /walletFallbackReinvest/.test(strip(FIXCLI)) && /walletFallbackReinvest/.test(route),

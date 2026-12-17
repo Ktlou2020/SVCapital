@@ -82,7 +82,7 @@ function slice(name) {
   }
   return SRC.slice(at, i + 1);
 }
-const escSrc = (SRC.match(/^const _esc = .*$/m) || [])[0];
+const escSrc = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).asPageRuns(SRC);
 let fn = '';
 try { fn = slice('_eftConfirmAmount'); }
 catch (err) { ok('_eftConfirmAmount could be extracted', false, err.message); }

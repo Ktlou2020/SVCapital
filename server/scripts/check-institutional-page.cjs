@@ -330,11 +330,10 @@ console.log('\nand it actually reaches the published site');
      list is written, linked, reviewed and never served — which is where the
      terms, privacy, PAIA and complaints pages had been sitting, all four of
      them linked from this page's own footer. */
-  const pkg = JSON.parse(read('package.json'));
-  const build = pkg.scripts['pages:build'] || '';
+  const pagesBuild = require(path.join(ROOT, 'scripts/lib/pages-build.cjs'));
   for (const page of ['institutional.html', 'terms.html', 'popia.html',
                       'paia.html', 'complaints.html']) {
-    ok(`${page} is in the build`, build.includes(page),
+    ok(`${page} is in the build`, pagesBuild.copies(page),
        'it exists in the repository and would 404 on the published site');
   }
   const linked = read('index.html');

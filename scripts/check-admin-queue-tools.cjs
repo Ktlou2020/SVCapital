@@ -110,7 +110,7 @@ if (!CHROME) {
 }
 
 /* ── Browser: select-all scope, and the palette's new escaping ────────── */
-const escSrc = (SRC.match(/^const _esc = .*$/m) || [])[0];
+const escSrc = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).asPageRuns(SRC);
 ok('the shipped _esc was found', !!escSrc);
 
 /* The palette's render, lifted out of admin.js rather than rebuilt here — a
@@ -135,7 +135,7 @@ const NASTY = '<img src=x onerror="window.pwned=1">Mokoena';
    its backticks to survive the outer literal turned those nested ones into
    plain characters, so the whole expression stopped parsing. Same trap as
    check-handler-attribute-escaping, same answer. */
-const _escFn = new Function('return ' + escSrc.replace(/^const _esc = /, ''))();
+const _escFn = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).fn(SRC);
 let RENDERED = '';
 try {
   RENDERED = new Function('c', 'i', '_esc', 'return `' + (TPL || '') + '`;')(

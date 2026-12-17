@@ -232,9 +232,11 @@ function ook_exit(s26) {
   ok('nothing links to, lists or ships the old file', strays.length === 0, strays.join(', '));
   ok('the sitemap lists the new address', read('sitemap.xml').includes(`<loc>${here}</loc>`));
   ok('the image and the Cloudflare build both carry the page under its new name',
-     /COPY groups\.html\s+\.\//.test(read('Dockerfile')) && / groups\.html /.test(JSON.parse(read('package.json')).scripts['pages:build']));
+     /COPY groups\.html\s+\.\//.test(read('Dockerfile')) && require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).copies('groups.html')
+     && !require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).copies('stokvels.html'));
   ok('and the Cloudflare build redirects the old address too',
-     /\/stokvels  \/groups  301\\n\/stokvels\.html  \/groups  301/.test(JSON.parse(read('package.json')).scripts['pages:build']));
+     ['/stokvels  /groups  301', '/stokvels.html  /groups  301'].every(l => require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).redirects().includes(l)),
+     require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).redirects().join(' | '));
 
   /* The server's own redirect, run: lifted out of server/index.js and
      mounted, rather than described. */

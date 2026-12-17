@@ -71,7 +71,7 @@ const NAMES = [
   { label: 'an ordinary name',                      value: 'Thandi Mokoena' },
 ];
 
-const escSrc = (SRC.match(/^const _esc = .*$/m) || [])[0];
+const escSrc = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).asPageRuns(SRC);
 ok('the shipped _esc was found', !!escSrc);
 
 /* The real button, lifted out of admin.js.
@@ -98,7 +98,7 @@ ok('the Add Funds button template was found', !!BUTTON, String(BUTTON).slice(0, 
    literal inside the page string is what broke first: its backticks closed the
    outer literal. Rendering in Node also means the browser only ever sees the
    markup the console would actually emit. */
-const _escFn = new Function('return ' + escSrc.replace(/^const _esc = /, ''))();
+const _escFn = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).fn(SRC);
 const RENDERED = NAMES.map(n => {
   const inv = { id: 'S-11470', first_name: n.value, last_name: '', wallet_balance: 0 };
   try {

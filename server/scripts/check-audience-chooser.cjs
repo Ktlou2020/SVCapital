@@ -163,8 +163,7 @@ console.log('\nthe destinations exist and arrive set up');
   for (const h of hrefs) {
     const [page, want] = [h.split('?')[0], h.split('as=')[1]];
     const html = PAGES[page];
-    ok(`${page} exists and is published`, !!html && /private-clients\.html/.test(read('package.json'))
-       && /institutional\.html/.test(read('package.json')), page);
+    ok(`${page} exists and is published`, !!html && require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).copies(page), page);
     const opts = [...(html || '').matchAll(/<option value="([^"]+)">/g)].map(m => m[1]);
     ok(`its form has a capacity option for "${want}"`, opts.includes(want), opts.join(', '));
   }

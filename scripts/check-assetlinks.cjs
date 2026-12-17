@@ -213,14 +213,13 @@ console.log('\nand every host it claims is one the file is actually published to
      17 December 2026 from a shell one-liner in package.json to
      scripts/build-pages.cjs; this reads it where it now lives, and says so
      if it moves again rather than passing on a command nobody runs. */
-  const pkg = JSON.parse(read('package.json'));
-  const build = pkg.scripts['pages:build'] || '';
-  ok('the Pages build is the script this reads', /node scripts\/build-pages\.cjs\b/.test(build), build);
-  const builder = has('scripts/build-pages.cjs') ? read('scripts/build-pages.cjs') : '';
-  const copyList = ((builder.match(/const COPY = \[([\s\S]*?)\];/) || [])[1] || '').match(/'([^']+)'/g) || [];
+  const pagesBuild = require(path.join(ROOT, 'scripts/lib/pages-build.cjs'));
+  ok('the Pages build is the script this reads', pagesBuild.known(), pagesBuild.command());
+  const builder = pagesBuild.source();
+  const copyList = pagesBuild.copyList();
   ok('its copy list was found', copyList.length > 10, String(copyList.length));
   ok('THE PAGES BUILD COPIES IT',
-     copyList.includes("'.well-known'"),
+     pagesBuild.copies('.well-known'),
      'the build removes dist and copies a named list; a file left off that '
      + 'list is published nowhere and nothing fails');
   ok('and copies it whole, not a file out of it', /fs\.cpSync\(from, path\.join\(DIST, entry\), \{ recursive: true \}\)/.test(builder));

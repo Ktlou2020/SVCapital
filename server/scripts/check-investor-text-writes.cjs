@@ -157,11 +157,25 @@ const decomment = s => s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/
 
     console.log('\n_esc is strong enough for an attribute, not just a text node');
     {
-      ok('it escapes double quotes', /replace\(\/"\/g,'&quot;'\)/.test(ADM));
-      ok('and single quotes', /replace\(\/'\/g,'&#39;'\)/.test(ADM),
-         "onclick='…' is single-quoted throughout this file");
-      ok('and ampersand first, so the others are not double-encoded',
-         /_esc = \(s\) => String\(s \?\? ''\)\.replace\(\/&\/g,'&amp;'\)/.test(ADM));
+      /* Run rather than read. These three tested the TEXT of a one-line
+         definition; since 17 December 2026 the console's _esc delegates to
+         Utils.esc in js/api.js and keeps its old body as a fallback, so there
+         are two bodies and the text of either says nothing about the other.
+         What matters is what comes out, by both routes. */
+      const lift = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs'));
+      const routes = [['as the console runs it, through Utils.esc', lift.fn(ADM)],
+                      ['by its own fallback, where Utils is not loaded', lift.fallback(ADM)],
+                      ['Utils.esc itself', lift.canonical()]];
+      ok('the console\'s _esc was found, with both routes', routes.every(([, f]) => typeof f === 'function'));
+      for (const [how, f] of routes) {
+        const run = v => { try { return f(v); } catch (e) { return 'threw: ' + e.message; } };
+        ok(`it escapes double quotes — ${how}`, run('a"b') === 'a&quot;b', String(run('a"b')));
+        ok(`and single quotes — ${how}`, run("a'b") === 'a&#39;b',
+           "onclick='…' is single-quoted throughout this file — got " + String(run("a'b")));
+        ok(`and ampersand first, so the others are not double-encoded — ${how}`,
+           run(`<&>"'`) === '&lt;&amp;&gt;&quot;&#39;' && run('&lt;') === '&amp;lt;', String(run(`<&>"'`)));
+        ok(`null and undefined come out empty, not as the words — ${how}`, run(null) === '' && run(undefined) === '', String(run(null)));
+      }
     }
 
     console.log('\nwhat is already stored is a separate question');

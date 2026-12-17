@@ -500,7 +500,7 @@ console.log('\nnothing is escaped twice');
   ok('no expression escapes inside another', doubled === 0, `${doubled} nested _esc calls`);
 
   const CHROME = require('./lib/chromium.cjs').findChromium();
-  const escSrc = (SRC.match(/^const _esc = .*$/m) || [])[0];
+  const escSrc = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).asPageRuns(SRC);
   ok('the shipped _esc was found', !!escSrc);
 
   if (!CHROME) {

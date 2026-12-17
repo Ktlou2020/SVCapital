@@ -54,9 +54,41 @@ console.log('\nthere is one definition of income');
      !/INCOME_TYPES = \[[^\]]*payout/.test(strip(ledger)));
 
   const core = read('js/portal-core.js');
-  ok('the client has the same definition, in one place',
-     /function _isIncomeTxn\(t\) \{[\s\S]{0,160}\['return', 'interest'\]/.test(core),
+  ok('the client has one function that answers it',
+     (core.match(/^function _isIncomeTxn\(t\) \{/gm) || []).length === 1,
      'three client sites listed the types inline; a fourth would have been a fourth answer');
+
+  /* ASKED, NOT READ. This tested that the function's source contained the
+     literal ['return', 'interest'] within 160 characters of its name. Since
+     17 December 2026 the web portal takes the list from
+     js/ledger-constants.js, generated from services/ledger.js, and the
+     literal is the fallback for a page that does not load that file — which
+     is the app's. So there are two routes, and what has to hold is that
+     both give the server's answer. */
+  const vmCore = require(path.join(__dirname, 'lib', 'portal-core-vm.cjs'));
+  const server = require(path.join(__dirname, '..', 'server', 'services', 'ledger.js'));
+  const TYPES = [...new Set([...server.INCOME_TYPES, ...server.CASH_CREDIT_TYPES, ...server.CASH_DEBIT_TYPES,
+                             'return', 'reward', 'refund', 'something_new', ''])];
+  for (const [how, ledger] of [['with the generated lists loaded, as on the web', true],
+                               ['without them, as in the app', false]]) {
+    let ctx = null, err = null;
+    try { ctx = vmCore.load({ ledger }); } catch (e) { err = e; }
+    ok(`portal-core loads ${how}`, !!ctx && typeof ctx._isIncomeTxn === 'function', err && err.message);
+    if (!ctx) continue;
+    ok(`the generated lists really are ${ledger ? 'there' : 'absent'}`, ledger ? !!ctx.SVC_LEDGER : !ctx.SVC_LEDGER);
+    const wrong = TYPES.filter(t => ctx._isIncomeTxn({ type: t }) !== server.INCOME_TYPES.includes(t));
+    ok(`the client's answer is the server's for every type — ${how}`, wrong.length === 0, wrong.join(', '));
+    ok(`a return and interest are income — ${how}`, ctx._isIncomeTxn({ type: 'return' }) === true && ctx._isIncomeTxn({ type: 'interest' }) === true);
+    ok(`A PAYOUT IS NOT — ${how}`, ctx._isIncomeTxn({ type: 'payout' }) === false,
+       'a payout is the client\'s own capital coming back; counted as income it doubles the return');
+    ok(`nor is nothing at all — ${how}`, ctx._isIncomeTxn(null) === false && ctx._isIncomeTxn({}) === false);
+  }
+  /* The generated file is the server's lists, not a copy that has drifted. */
+  const generated = {}; require('vm').runInNewContext(read('js/ledger-constants.js'), generated);
+  ok('the generated file says what services/ledger.js says',
+     ['INCOME_TYPES', 'CASH_CREDIT_TYPES', 'CASH_DEBIT_TYPES'].every(k =>
+       JSON.stringify((generated.SVC_LEDGER || {})[k]) === JSON.stringify(server[k])),
+     'regenerate with: node server/scripts/generate-client-constants.cjs');
 }
 
 /* Files that compute money figures. Excludes the checks themselves — they say

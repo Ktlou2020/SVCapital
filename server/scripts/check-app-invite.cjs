@@ -257,7 +257,7 @@ console.log('\nand the page that link lands on works before any script runs');
      'a phone returning from the store would be thrown straight back at it, '
      + 'and could never reach the browser link');
   ok('the page is published by the site build',
-     /get-app\.html/.test(read('package.json')),
+     require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).copies('get-app.html'),
      'a page the build does not copy is a dead link in every SMS');
 }
 

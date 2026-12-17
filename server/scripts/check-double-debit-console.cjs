@@ -202,7 +202,7 @@ async function stage({ txnId, investorId, type, amount, written, subAccountId = 
     } else {
       console.log('\nand renders a hostile name inert');
       /* The real response, through the real handler's escaping, in a browser. */
-      const escSrc = (SRC.match(/^const _esc = .*$/m) || [])[0];
+      const escSrc = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).asPageRuns(SRC);
       ok('the shipped _esc was found', !!escSrc);
       const nastyRow = (r.body.byInvestor || []).find(e => String(e.name).includes('<img'));
       ok('the endpoint returned the name verbatim', !!nastyRow,

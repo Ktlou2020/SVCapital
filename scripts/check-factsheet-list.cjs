@@ -75,7 +75,11 @@ function sliceFn(src, name) {
 /* _esc lives in each platform's portal.js, not in the shared core, so it is
    taken from the shipped web portal rather than restated here — a local copy
    that escapes differently would prove nothing about the real page. */
-const ESC = (WEB.match(/^const _esc = .*$/m) || [])[0];
+const ESC = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).statement(WEB);
+/* What _esc delegates to on the real page. This stand-in builds its own
+   Utils, so the canonical escaper is put into it — otherwise the names below
+   would go through _esc's fallback, the branch the real page never takes. */
+const CANON_ESC = require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).canonicalSource();
 if (!ESC) { console.log('  ✗ _esc not found in portal/js/portal.js'); process.exit(1); }
 
 /* Fifteen sheets: deliberately out of order, with a duplicate, upload dates
@@ -125,7 +129,7 @@ ${sliceFn(CORE, '_fsApplyVisibility')}
 ${sliceFn(CORE, '_toggleFsList')}
 ${sliceFn(CORE, '_filterFsRows')}
 ${sliceFn(CORE, '_renderProductFactsheets')}
-const Utils = { date: d => new Date(d).toLocaleDateString('en-ZA', { day:'2-digit', month:'short', year:'numeric' }) };
+const Utils = { esc: ${CANON_ESC}, date: d => new Date(d).toLocaleDateString('en-ZA', { day:'2-digit', month:'short', year:'numeric' }) };
 const PORTAL = { pools: ${JSON.stringify(SHEETS.map(s => ({ id: s.pool_id, product_type: 'cattle' })))} };
 const API = { _fetch: async () => ({ data: SHEETS }) };
 window.__opened = null;

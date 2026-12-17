@@ -252,7 +252,7 @@ function renderInBrowser(data) {
   if (holed.by_pool && holed.by_pool[0]) holed.by_pool[0].fee_shown = null;
 
   fs.writeFileSync(path.join(tmp, 'stub.js'), `
-${(ADMIN.match(/^const _esc = .*$/m) || [])[0]}
+${require(path.join(ROOT, 'scripts/lib/lift-esc.cjs')).asPageRuns(ADMIN)}
 ${sliceFn(ADMIN, 'renderInvestFunnel')}
 const DATA  = ${JSON.stringify(data)};
 const HOLED = ${JSON.stringify(holed)};

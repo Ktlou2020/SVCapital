@@ -393,7 +393,7 @@ console.log('\nit is a different page, not the same page twice');
   ok('and the main site links to this one',
      /href="private-clients\.html"/.test(read('index.html')));
   ok('it is in the published build',
-     JSON.parse(read('package.json')).scripts['pages:build'].includes('private-clients.html'),
+     require(path.join(ROOT, 'scripts/lib/pages-build.cjs')).copies('private-clients.html'),
      'it would exist in the repository and 404 on the live site');
   ok('it is indexable and declares itself',
      /name="robots" content="index, follow"/.test(HTML)
