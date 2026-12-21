@@ -625,6 +625,14 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   const { startAttackAlertCron } = require('./jobs/attackAlertCron');
   startAttackAlertCron();
 
+  /* Once, to each client whose two-factor key has to be replaced — and only
+     from production. Finds nobody once they have all been written to. Not
+     awaited: a mail provider having a slow morning must not hold up the
+     server starting. */
+  require('./services/totpReplaceNotice')
+    .run({ pool: require('./db/pool'), send: u => require('./services/email').sendTotpReplaceNotice(u) })
+    .catch(err => console.error('[2fa letter] could not run:', err.message));
+
   // Start maturity alert cron (daily 08:00 SAST)
   const { startMaturityCron } = require('./jobs/maturityCron');
   startMaturityCron();

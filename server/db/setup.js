@@ -644,6 +644,9 @@ DO $$ BEGIN
   -- service, and that client is asked to replace it (totpResetDue, auth.js).
   -- NEVER backfill this column — a date on an old key says it is safe.
   BEGIN ALTER TABLE users ADD COLUMN totp_set_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  -- When this client was written to about replacing that key. Claimed before
+  -- the letter is sent, so each is written to once (services/totpReplaceNotice).
+  BEGIN ALTER TABLE users ADD COLUMN totp_replace_emailed_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
   -- Login lockout and tracking columns for users table
   BEGIN ALTER TABLE users ADD COLUMN login_attempts INT DEFAULT 0; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE users ADD COLUMN login_locked_until TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
@@ -6798,6 +6801,19 @@ async function autoSetup() {
          + '(shown only to clients it applies to). A client who has done it appears in Console '
          + '\u2192 Compliance \u2192 Audit Log as \u201Creplaced their two-factor key\u201D.']);
       if (rowCount) console.log('✅ Announced the two-factor key replacement.');
+      /* The clients were then written to as well. Staff reading this notice
+         will be the ones who take the replies, so it has to say so — added to
+         the notice as first written, and only where nobody has reworded it. */
+      await pool.query(
+        `UPDATE feature_announcements
+            SET body = body || $2
+          WHERE id = $1 AND body LIKE '%Version 5.4 shows it.' AND body NOT LIKE '%THEY HAVE ALSO BEEN EMAILED%'`,
+        ['totp-replace-2026-12',
+         '\u000A\u000ATHEY HAVE ALSO BEEN EMAILED. Each of these clients was sent one email, from '
+         + 'the platform, headed \u201CPlease set up two-factor authentication again on your SV '
+         + 'Capital account\u201D. It explains the same thing and lists the steps. It contains no '
+         + 'sign-in link, on purpose, and says so \u2014 a client who asks whether it is genuine can '
+         + 'be told that is how to tell. Console \u2192 Comms \u2192 Email Logs shows who it went to.']);
       /* A count and nothing else, so the directors can be told how far this
          has got without anybody opening the database. */
       const { rows } = await pool.query(

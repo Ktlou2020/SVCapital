@@ -21,7 +21,11 @@ const escHtml = s => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').
 const FROM = process.env.FROM_EMAIL || 'SV Capital <noreply@svcapital.co.za>';
 
 /* ── HTML wrapper ─────────────────────────────────────────── */
-function _wrap(body) {
+/* `plainFooter`: no link in the footer. For the one kind of message that
+   asks a client to sign in and do something about their security — which is
+   exactly what a phishing email asks. Ours says "we have not included a
+   link", and the footer must not make a liar of it. */
+function _wrap(body, { plainFooter = false } = {}) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
@@ -50,7 +54,7 @@ p{font-size:0.93rem;color:#444;line-height:1.65;margin-bottom:14px}
 <div class="shell">
   <div class="hdr"><div class="logo"><img src="${BASE_URL}/assets/sv-capital-logo-horizontal-white-text.png" alt="SV Capital" /></div></div>
   <div class="bdy">${body}</div>
-  <div class="ftr">SV Capital (Pty) Ltd &nbsp;·&nbsp; <a href="${BASE_URL}">${BASE_HOST}</a><br>
+  <div class="ftr">SV Capital (Pty) Ltd &nbsp;·&nbsp; ${plainFooter ? 'FSP 52449' : `<a href="${BASE_URL}">${BASE_HOST}</a>`}<br>
   This is an automated message — please do not reply directly.</div>
 </div></body></html>`;
 }
@@ -1198,6 +1202,63 @@ function sendOpsAlert(to, { subject, body }) {
   });
 }
 
+/* To a client whose two-factor key was sent to an outside service before
+   21 December 2026: please replace it. Sent once each by
+   services/totpReplaceNotice, which is also where "who" is decided.
+
+   NO LINK, and it says so. A message asking somebody to sign in and change
+   a security setting is the shape of every phishing email there is; the
+   only honest way to send one is to leave out the thing a forgery needs,
+   and tell the client that is how to know ours. Resolves to whether it
+   went, because the caller records that. */
+const TOTP_REPLACE_SUBJECT = 'Please set up two-factor authentication again on your SV Capital account';
+function sendTotpReplaceNotice(user) {
+  if (!user || !user.email) return Promise.resolve(false);
+  const name = escHtml(String(user.first_name || '').trim()) || 'client';
+  const month = new Date().toLocaleDateString('en-ZA', { month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' });
+  const steps = [
+    'Sign in to the SV Capital platform on the website, the way you normally do.',
+    'You will see \u201CPlease set up two-factor again\u201D. Choose \u201CSet it up again\u201D. If you do not see it, go to Profile, then Security.',
+    'Enter a code from your authenticator app, scan the new QR code (or copy the key), then enter a code from the new entry.',
+    'Save the new backup codes you are given. Your old backup codes stop working.',
+    `Delete the old SV Capital entry from your authenticator app. The new one has \u201C${month}\u201D in its name.`,
+  ];
+  return _send({
+    to: user.email,
+    subject: TOTP_REPLACE_SUBJECT,
+    type: 'totp_replace_notice',
+    html: _wrap(`
+      <h2>Please set up two-factor authentication again</h2>
+      <p>Dear ${name},</p>
+      <p>You have two-factor authentication switched on for your SV Capital account. We are asking you to set it up again, and we want to explain why.</p>
+      <p><strong>What happened.</strong> When you first turned two-factor on, the QR code you scanned was drawn for us by an outside service. That meant the key behind your six-digit codes was sent outside SV Capital. We found this on 21 December 2026 and stopped it the same day: the code is now drawn on your own device and goes nowhere.</p>
+      <p><strong>What this means for you.</strong> Your account still needs your password as well as a code, and your codes still work as normal. But a key that has left our systems should be replaced, so we are asking you to do that.</p>
+      <p><strong>What to do.</strong> It takes about a minute, and two-factor stays on throughout.</p>
+      <div class="box">
+        ${steps.map((t, i) => `<p style="margin:8px 0"><strong>${i + 1}.</strong> ${t}</p>`).join('')}
+      </div>
+      <p>When you finish, you will be signed out on any other device you were using.</p>
+      <p><strong>Please note.</strong> We have deliberately not included a sign-in link in this email. We will never ask you for your password, your codes or your backup codes by email, phone or message. If anyone does, it is not us.</p>
+      <p>If you have questions, or have lost the phone your authenticator is on, write to support@svcapital.co.za.</p>
+      <p>We are sorry for the inconvenience.</p>
+      <p>Kind regards,<br>The SV Capital Team</p>
+    `, { plainFooter: true }),
+    text: [
+      `Dear ${String(user.first_name || '').trim() || 'client'},`,
+      'You have two-factor authentication switched on for your SV Capital account. We are asking you to set it up again, and we want to explain why.',
+      'WHAT HAPPENED. When you first turned two-factor on, the QR code you scanned was drawn for us by an outside service. That meant the key behind your six-digit codes was sent outside SV Capital. We found this on 21 December 2026 and stopped it the same day: the code is now drawn on your own device and goes nowhere.',
+      'WHAT THIS MEANS FOR YOU. Your account still needs your password as well as a code, and your codes still work as normal. But a key that has left our systems should be replaced, so we are asking you to do that.',
+      'WHAT TO DO. It takes about a minute, and two-factor stays on throughout.',
+      steps.map((t, i) => `${i + 1}. ${t}`).join('\n'),
+      'When you finish, you will be signed out on any other device you were using.',
+      'PLEASE NOTE. We have deliberately not included a sign-in link in this email. We will never ask you for your password, your codes or your backup codes by email, phone or message. If anyone does, it is not us.',
+      'If you have questions, or have lost the phone your authenticator is on, write to support@svcapital.co.za.',
+      'We are sorry for the inconvenience.',
+      'Kind regards,\nThe SV Capital Team\nSV Capital (Pty) Ltd, FSP 52449',
+    ].join('\n\n'),
+  });
+}
+
 /* An attempted hack, to the directors. Written and escaped by
    services/attackAlerts — the paths and account names in it are an
    attacker's own words — and wrapped here like every other message. */
@@ -1821,6 +1882,7 @@ module.exports = {
   sendStaffSetupCode,
   sendOpsAlert,
   sendSecurityAlert,
+  sendTotpReplaceNotice, TOTP_REPLACE_SUBJECT,
   sendStokvelArrears,
   sendStokvelMandate,
   sendStokvelInvite,

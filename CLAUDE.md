@@ -157,6 +157,16 @@ the outside service; without one they send the word "undefined" and the client
 types the key in. A new caller of `/2fa/setup` that draws a QR code must draw
 it locally and say so. `check-2fa-replace.cjs` holds all of this.
 
+**Those clients are also written to, once, by the server as it starts**
+(`services/totpReplaceNotice.js`). Only production sends, and here a missing
+environment name does NOT count as production — the opposite of the attack
+alerts, because a letter to clients is the thing that must never go by
+accident. Each client is claimed in `users.totp_replace_emailed_at` before
+their letter goes, and it refuses to write to more than 40 at once. The letter
+carries no link and says so; keep it that way — a message asking a client to
+sign in and change a security setting is the shape of a phishing email, and
+the absence of a link is how a client tells ours. `check-2fa-replace-letter`.
+
 **A dialog the portal opens by itself must not land on another.** Use
 `_svcDialogOpen()` before opening one on a timer.
 

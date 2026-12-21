@@ -330,6 +330,10 @@ const ADMIN_WRITE_TABLES = new Set([
 const ALWAYS_PROTECTED_COLS = new Set([
   'pin_hash', 'password_hash', 'staff_pin', 'totp_enabled',
   'totp_secret', 'totp_temp_secret', 'totp_last_counter',
+  /* When the key was set, and whether its owner has been written to about
+     replacing it. A date on the first says "this key is safe" and stops the
+     client being asked; clearing the second writes to them again. */
+  'totp_set_at', 'totp_replace_emailed_at',
   'pin_set',
   'setup_code_hash', 'setup_code_expires', 'setup_code_source', 'setup_code_sent_at',
   'sessions_valid_from',
