@@ -69,6 +69,7 @@ const SSL = process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized:
    every developer's machine. The answer should not depend on what happens
    to be in the environment, so it is removed here, for the template build
    and for every check started from it. */
+const NODE_FLAGS = require(path.join(ROOT, 'scripts', 'lib', 'websocket.cjs')).nodeFlags();
 const HAD_COO_PASSWORD = !!process.env.COO_PASSWORD;
 delete process.env.COO_PASSWORD;
 
@@ -411,7 +412,11 @@ async function buildTemplate() {
     const started = Date.now();
     let ok = true, output = '';
     try {
-      output = execFileSync('node', [path.join(ROOT, rel)],
+      /* The same node this runner is on, and with whatever it needs for the
+         checks that drive Chrome over a WebSocket: Node 22 has one built in,
+         Node 20 — what production runs — has it behind a flag. See
+         scripts/lib/websocket.cjs. */
+      output = execFileSync(process.execPath, [...NODE_FLAGS, path.join(ROOT, rel)],
         { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 });
     } catch (err) {
       ok = false;

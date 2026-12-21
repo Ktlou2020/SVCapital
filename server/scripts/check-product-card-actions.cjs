@@ -118,7 +118,7 @@ const get = p => new Promise((res, rej) =>
       await stop(); return;
     }
 
-    const ws = new WebSocket(tabs.find(t => t.type === 'page').webSocketDebuggerUrl);
+    const ws = new (require(path.join(ROOT, 'scripts/lib/websocket.cjs')).getWebSocket())(tabs.find(t => t.type === 'page').webSocketDebuggerUrl);
     await new Promise(r => { ws.onopen = r; });
     let id = 0; const pending = new Map();
     ws.onmessage = ev => { const d = JSON.parse(ev.data);
