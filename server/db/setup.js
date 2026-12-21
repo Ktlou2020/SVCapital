@@ -407,6 +407,12 @@ CREATE TABLE IF NOT EXISTS attack_alerts (
   subject TEXT,
   body TEXT
 );
+/* daily: this email was the once-a-day summary of scans, not an alert about
+   something aimed at the platform. It decides two things — whether today has
+   had its summary yet, and what the spacing between urgent alerts is measured
+   from. Added after the table was live, so it is an ALTER and not only a
+   column above. */
+ALTER TABLE attack_alerts ADD COLUMN IF NOT EXISTS daily BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS attack_alerts_sent_idx ON attack_alerts(sent_at DESC);
 
 /* WHEN EACH UNATTENDED JOB LAST FINISHED.
@@ -6755,6 +6761,48 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("84. Announce that scan alerts are now one daily summary", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-shield-halved', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['attack-alerts-daily-2026-12',
+         'Scan alerts now arrive once a day; anything aimed at us is still immediate',
+         'WHY. In their first six days the attempted-hack alerts sent sixteen emails to '
+         + 'directors@svcapital.co.za. Every one was about an automated scan — the kind every '
+         + 'public website receives — and six arrived on one day. An inbox that fills with '
+         + 'messages needing no action is one people stop opening, and then the message that '
+         + 'matters is missed.\u000A\u000A'
+         + 'WHAT CHANGED. There are now two speeds.\u000A'
+         + '• IMMEDIATE, as before — within about two minutes, and at most every 15 minutes '
+         + 'while it continues: a signed-in client trying to change or read what clients cannot, '
+         + 'or calling staff functions; a payment notification Paystack did not sign; an '
+         + 'identity result Smile ID did not sign; and staff sign-ins refused again and again.\u000A'
+         + '• ONE SUMMARY A DAY, at 07:00: scans for secret files and source code, attack '
+         + 'strings in a web address, client sign-ins refused for too many tries, and a client '
+         + 'refused an unusual number of times.\u000A\u000A'
+         + 'HOW TO TELL THEM APART. The summary’s subject line reads "Attempted hack detected — '
+         + 'daily summary: …" and needs no action unless something in it looks familiar. Any '
+         + 'other "Attempted hack detected" message is the immediate kind and deserves a look '
+         + 'the same day.\u000A\u000A'
+         + 'A DAY WITH NOTHING TO REPORT SENDS NOTHING. No summary is not a fault.',
+         'The directors@svcapital.co.za inbox, at about 07:00. To act on an immediate alert '
+         + 'that names a client: Console → Clients → search for the email address in the alert.']);
+      if (rowCount) console.log('✅ Announced the daily scan summary.');
+      /* The first notice promised "background scanning at most once an hour".
+         Somebody who has not dismissed it yet should not be told that. Only
+         the one sentence is replaced, and only if it is still there — wording
+         somebody has edited is left as they left it. */
+      await pool.query(
+        `UPDATE feature_announcements
+            SET body = replace(body,
+                  'it continues; background scanning at most once an hour. A single stray request is not reported at all.',
+                  'it continues; background scanning is held for one summary a day, at 07:00. A single stray request is not reported at all.')
+          WHERE id = 'attack-alerts-2026-12'
+            AND body LIKE '%background scanning at most once an hour%'`);
+    });
+
     await step("83. Announce the attempted-hack alerts", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements
@@ -6781,7 +6829,7 @@ async function autoSetup() {
          + 'scan is for your information and needs no action.\u000A\u000A'
          + 'HOW OFTEN. One email describes everything due at that moment. An attack aimed at the '
          + 'platform is reported within about two minutes and then at most every 15 minutes while '
-         + 'it continues; background scanning at most once an hour. A single stray request is '
+         + 'it continues; background scanning is held for one summary a day, at 07:00. A single stray request is '
          + 'not reported at all.\u000A\u000A'
          + 'WHAT IT DOES NOT DO. It blocks nobody and suspends no account — that stays a '
          + 'decision for a person. A staff member refused a tool they have not been given is '

@@ -168,8 +168,18 @@ const DIRECTORS = 'directors@svcapital.co.za';
     /* Sends that the sweep makes, captured. */
     const sent = [];
     const capture = async (to, mail) => { sent.push({ to, ...mail }); return true; };
-    const T0 = Date.now();
-    const at = mins => new Date(T0 + mins * 60000);
+    /* A CLOCK THIS CHECK HOLDS. "One summary a day, at seven" cannot be
+       tested against whatever time the suite happens to run, so every attempt
+       is stamped with this clock and every sweep is told what time it is.
+       Minute 0 is 06:00 on Monday 21 December 2026, South African time —
+       an hour BEFORE the summary. So: 07:00 that day is minute 60, midnight
+       is minute 1080, 07:00 the next day is minute 1500, the day after 2940. */
+    const BASE = Date.UTC(2026, 11, 21, 4, 0);
+    let CLOCK = BASE;
+    alerts._setClock(() => new Date(CLOCK));
+    const at = mins => new Date(BASE + mins * 60000);
+    const setTime = mins => { CLOCK = BASE + mins * 60000; };
+    const T0 = BASE;
 
     hush();
 
@@ -250,13 +260,25 @@ const DIRECTORS = 'directors@svcapital.co.za';
         && rows[0].samples.every(s => /^GET \//.test(s)), JSON.stringify(rows[0].samples));
       ok('and the software it said it was', /Windows NT 10\.0/.test(rows[0].user_agent || ''));
 
-      const early = await alerts.sweep({ now: new Date(), send: capture });
+      const early = await alerts.sweep({ now: at(0.5), send: capture });
       ok('nobody is emailed while the burst may still be going', early.sent === false && sent.length === 0, JSON.stringify(early));
-      const out = await alerts.sweep({ now: at(6), send: capture });
-      ok('a minute later, one email goes', out.sent === true && sent.length === 1, JSON.stringify(out));
+      /* It is ten past six. A scan is not news that cannot wait: in its first
+         six days this sent sixteen emails, all about scans, six on one day. */
+      const held = await alerts.sweep({ now: at(10), send: capture });
+      ok('A SCAN NO LONGER EMAILS AT ONCE — it is held for the morning', held.sent === false && held.reason === 'held for the daily summary'
+        && held.waiting === 1 && sent.length === 0, JSON.stringify(held));
+      const stillHeld = await alerts.sweep({ now: at(59), send: capture });
+      ok('still held at a minute to seven', stillHeld.sent === false && sent.length === 0, JSON.stringify(stillHeld));
+      const out = await alerts.sweep({ now: at(61), send: capture });
+      ok('at seven, one email goes', out.sent === true && out.daily === true && sent.length === 1 && alerts.DAILY_HOUR === 7, JSON.stringify(out));
+      ok('seven South African time, which is five by the server\'s clock',
+         alerts.summaryHourHasCome(new Date(Date.UTC(2026, 11, 21, 4, 59))) === false
+         && alerts.summaryHourHasCome(new Date(Date.UTC(2026, 11, 21, 5, 0))) === true
+         && alerts.summaryHourHasCome(new Date(Date.UTC(2026, 11, 21, 13, 0))) === true
+         && alerts.summaryHourHasCome(new Date(Date.UTC(2026, 11, 21, 22, 30))) === false);
       const m = sent[0] || { subject: '', text: '', html: '' };
       ok('to directors@svcapital.co.za', m.to === DIRECTORS && alerts.recipient() === DIRECTORS && alerts.DEFAULT_RECIPIENT === DIRECTORS, m.to);
-      ok('headed as an attempted hack', /^Attempted hack detected — an automated scan was refused$/.test(m.subject), m.subject);
+      ok('headed as an attempted hack, and as the daily summary', /^Attempted hack detected — daily summary: an automated scan was refused$/.test(m.subject), m.subject);
       ok('it says where from', m.text.includes(SCAN_IP) && m.html.includes(SCAN_IP));
       ok('and how many', m.text.includes(`${SCANNED.length} times`), m.text.slice(0, 600));
       ok('and what was being looked for', /Looked for secret files, backups or the platform’s source code/.test(m.text));
@@ -266,19 +288,22 @@ const DIRECTORS = 'directors@svcapital.co.za';
         && /not that they got in, and not that anything was read, changed or taken/.test(m.text));
       ok('and that a scan needs no action', /What to do: No action is needed/.test(m.text));
       ok('it does not call a scan an attack aimed at us', !/AIMED AT THE PLATFORM/.test(m.text) && out.serious === false);
-      ok('it names the site', /platform\.svcapital\.co\.za has been scanned/.test(m.text), m.text.slice(0, 120));
+      ok('it names the site and says what it is', /This is the daily summary for platform\.svcapital\.co\.za/.test(m.text), m.text.slice(0, 160));
       ok('and says why the reader is getting it', m.text.includes(`sent to ${DIRECTORS}`));
+      ok('and how the two kinds of message differ', /Anything aimed at the platform is sent within minutes/.test(m.text)
+        && /held for one summary a day, at 07:00 South African time; a day with none sends nothing/.test(m.text));
       const rows2 = await rowsFor(SCAN_IP);
       ok('what was reported is marked reported', rows2.every(r => r.alert_id === out.id), JSON.stringify(rows2.map(r => r.alert_id)));
-      const again = await alerts.sweep({ now: at(7), send: capture });
+      const again = await alerts.sweep({ now: at(62), send: capture });
       ok('and is not reported twice', again.sent === false && sent.length === 1, JSON.stringify(again));
       const { rows: log } = await db.query('SELECT * FROM attack_alerts');
-      ok('the email is on record', log.length === 1 && log[0].recipient === DIRECTORS && log[0].delivered === true
-        && log[0].serious === false && log[0].sources === 1 && log[0].score === SCANNED.length && /REFUSED/.test(log[0].body),
+      ok('the email is on record, as a summary', log.length === 1 && log[0].recipient === DIRECTORS && log[0].delivered === true
+        && log[0].serious === false && log[0].daily === true && log[0].sources === 1 && log[0].score === SCANNED.length && /REFUSED/.test(log[0].body),
          JSON.stringify(log.map(l => [l.recipient, l.delivered, l.sources, l.score])));
     }
 
     console.log('\na thousand requests are not a thousand rows');
+    setTime(100);                                   // 07:40, after the day's summary has gone
     {
       const IP = '198.51.100.77';
       const before = (await db.query('SELECT COUNT(*)::int AS n FROM attack_attempts')).rows[0].n;
@@ -300,23 +325,32 @@ const DIRECTORS = 'directors@svcapital.co.za';
       await raw('GET', '/wp-login.php', { ip: IP });
       await settle();
       ok('two probes from one address are counted', hitsOf(await rowsFor(IP), 'probe') === 2);
-      const due = alerts.dueSources(await rowsFor(IP), at(60));
+      const due = alerts.dueSources(await rowsFor(IP), at(400));
       ok('and are not worth an email, then or later', due.length === 0 && alerts.THRESHOLD === 10);
     }
 
-    console.log('\nbackground scanning does not fill the inbox');
+    console.log('\nbackground scanning does not fill the inbox: one summary a day');
     {
-      /* The thousand-request source above is due. The last email went at
-         minute 6. */
-      const soon = await alerts.sweep({ now: at(20), send: capture });
-      ok('a second scan fourteen minutes after the first is held back', soon.sent === false && soon.reason === 'spaced' && sent.length === 1, JSON.stringify(soon));
-      const later = await alerts.sweep({ now: at(67), send: capture });
-      ok('and goes out once an hour has passed', later.sent === true && sent.length === 2 && alerts.QUIET_SPACING_MIN === 60, JSON.stringify(later));
-      ok('saying 1 143', /1[\s ,]?143 times/.test(sent[1].text), sent[1].text.slice(0, 500));
+      /* The thousand-request source above is due, and today's summary went
+         at a minute past seven. */
+      const soon = await alerts.sweep({ now: at(200), send: capture });
+      ok('a second scan the same morning is held — today has had its summary', soon.sent === false && soon.reason === 'held for the daily summary'
+        && sent.length === 1, JSON.stringify(soon));
+      const evening = await alerts.sweep({ now: at(1079), send: capture });
+      ok('still held at a minute to midnight', evening.sent === false && sent.length === 1, JSON.stringify(evening));
+      const smallHours = await alerts.sweep({ now: at(1090), send: capture });
+      ok('and after midnight: a new day, but not yet seven', smallHours.sent === false && sent.length === 1, JSON.stringify(smallHours));
+      const before7 = await alerts.sweep({ now: at(1499), send: capture });
+      ok('and at a minute to seven the next morning', before7.sent === false && sent.length === 1, JSON.stringify(before7));
+      const later = await alerts.sweep({ now: at(1501), send: capture });
+      ok('it goes in the next morning\'s summary', later.sent === true && later.daily === true && sent.length === 2, JSON.stringify(later));
+      ok('saying 1 143', /1[\s\u00a0,]?143 times/.test(sent[1].text), sent[1].text.slice(0, 500));
+      ok('and headed as the summary', /^Attempted hack detected — daily summary: /.test(sent[1].subject), sent[1].subject);
     }
 
     /* ─────────────────────────────────────────────────────────────── */
     console.log('\nthe attack of 13 December, replayed');
+    setTime(1510);                                  // ten past seven: the day's summary went nine minutes ago
     const ATK_IP = '64.227.104.165';
     {
       const r1 = await raw('GET', '/api/admin/withdrawals', { ip: ATK_IP, token: T.atk });
@@ -338,11 +372,13 @@ const DIRECTORS = 'directors@svcapital.co.za';
       ok('a staff-only list outside /api/admin/ is at least an ordinary refusal', hitsOf(rows, 'refused') === 1);
       ok('each against the account that did it', rows.every(r => r.account === 'aa-atk@aa.example.test'), JSON.stringify(rows.map(r => r.account)));
 
-      /* A scan email went at minute 67. This is a different matter and does
-         not wait an hour behind it. */
-      const out = await alerts.sweep({ now: at(70), send: capture });
-      ok('the directors are emailed, three minutes after a scan email', out.sent === true && out.serious === true && sent.length === 3, JSON.stringify(out));
+      /* Today's summary has already gone. This is a different matter and
+         does not wait for tomorrow's. */
+      const out = await alerts.sweep({ now: at(1512), send: capture });
+      ok('THE DIRECTORS ARE EMAILED AT ONCE — two minutes on, not at seven tomorrow', out.sent === true && out.serious === true
+        && out.daily === false && sent.length === 3, JSON.stringify(out));
       const m = sent[2] || { subject: '', text: '', html: '' };
+      ok('and it is not headed as a summary', !/daily summary/.test(m.subject) && !/This is the daily summary/.test(m.text), m.subject);
       ok('the subject says a client did it', /^Attempted hack detected — a signed-in client tried to reach what clients cannot$/.test(m.subject), m.subject);
       ok('it is marked as aimed at the platform', /AIMED AT THE PLATFORM/.test(m.text) && /aimed at the platform/.test(m.html));
       ok('it names the account', /Signed in as aa-atk@aa\.example\.test/.test(m.text));
@@ -360,28 +396,31 @@ const DIRECTORS = 'directors@svcapital.co.za';
       /* One forbidden write is the whole threshold. The ordinary portal and
          app never send one — a month of production shows none. */
       const IP = '64.227.104.166';
+      setTime(1513);
       const r = await raw('DELETE', '/api/tables/transactions/SOME-TX', { ip: IP, token: T.atk });
       ok('a client deleting a transaction is refused', r.status === 403, `HTTP ${r.status}`);
       await settle();
-      const due = alerts.dueSources(await rowsFor(IP), at(72));
+      const due = alerts.dueSources(await rowsFor(IP), at(1516));
       ok('and that one request is enough to be reported', due.length === 1 && due[0].serious === true && due[0].score >= alerts.THRESHOLD
         && alerts.KINDS.forbidden_write.weight >= alerts.THRESHOLD, JSON.stringify(due.map(d => d.score)));
-      const soon = await alerts.sweep({ now: at(75), send: capture });
+      const soon = await alerts.sweep({ now: at(1517), send: capture });
       ok('five minutes after the last one, it waits', soon.sent === false && soon.reason === 'spaced' && sent.length === 3, JSON.stringify(soon));
-      const out = await alerts.sweep({ now: at(86), send: capture });
-      ok('and goes at fifteen', out.sent === true && sent.length === 4 && alerts.SERIOUS_SPACING_MIN === 15, JSON.stringify(out));
+      const out = await alerts.sweep({ now: at(1528), send: capture });
+      ok('and goes at fifteen', out.sent === true && out.daily === false && sent.length === 4 && alerts.SERIOUS_SPACING_MIN === 15, JSON.stringify(out));
     }
     {
       const IP = '203.0.113.50';
+      setTime(1530);
       for (let i = 0; i < 9; i++) await raw('POST', '/api/withdrawals/request', { ip: IP, token: T.stuck, body: { amount: 100 } });
       await settle();
-      ok('a stuck client refused nine times is not reported', alerts.dueSources(await rowsFor(IP), at(200)).length === 0);
+      ok('a stuck client refused nine times is not reported', alerts.dueSources(await rowsFor(IP), at(1540)).length === 0);
       await raw('POST', '/api/withdrawals/request', { ip: IP, token: T.stuck, body: { amount: 100 } });
       await settle();
-      const due = alerts.dueSources(await rowsFor(IP), at(200));
-      ok('at ten, it is — and not as an attack', due.length === 1 && due[0].serious === false, JSON.stringify(due.map(d => [d.score, d.serious])));
-      const mail = alerts.compose(due);
-      ok('the email says a client was refused unusually often', /a client was refused an unusual number of times$/.test(mail.subject), mail.subject);
+      const due = alerts.dueSources(await rowsFor(IP), at(1540));
+      ok('at ten, it is — and not as an attack, and not as something that cannot wait', due.length === 1 && due[0].serious === false
+        && due[0].urgent === false, JSON.stringify(due.map(d => [d.score, d.serious, d.urgent])));
+      const mail = alerts.compose(due, { daily: true });
+      ok('the summary says a client was refused unusually often', /daily summary: a client was refused an unusual number of times$/.test(mail.subject), mail.subject);
       ok('and suggests they may simply be stuck', /it may simply be a client who is stuck and needs a call/.test(mail.text));
       ok('without the words "aimed at"', !/AIMED AT/.test(mail.text));
     }
@@ -407,6 +446,7 @@ const DIRECTORS = 'directors@svcapital.co.za';
     }
 
     console.log('\na payment notification Paystack did not sign');
+    setTime(1540);
     {
       const IP = '45.155.205.9';
       const payload = { event: 'charge.success', data: { reference: 'SVC-FORGED', amount: 5000000, metadata: { investor_id: 'AA-ATK' } } };
@@ -420,8 +460,8 @@ const DIRECTORS = 'directors@svcapital.co.za';
       const rows = await rowsFor(IP);
       ok('the forgery is counted', rows.length === 1 && rows[0].kind === 'forged_webhook', JSON.stringify(rows.map(x => x.kind)));
       ok('the genuine one is not', (await rowsFor('52.31.139.75')).length === 0);
-      const due = alerts.dueSources(rows, at(300));
-      ok('one forgery is enough to be reported', due.length === 1 && due[0].serious === true);
+      const due = alerts.dueSources(rows, at(1545));
+      ok('one forgery is enough to be reported, and at once', due.length === 1 && due[0].serious === true && due[0].urgent === true);
       const mail = alerts.compose(due);
       ok('the email says what it was', /a forged payment notification was refused$/.test(mail.subject)
         && /Sent a payment notification that Paystack did not sign — 1 time\b/.test(mail.text), mail.subject);
@@ -436,21 +476,29 @@ const DIRECTORS = 'directors@svcapital.co.za';
       for (let i = 0; i < 9; i++) await raw('POST', '/api/auth/login', { ip: IP, body: { email: `aa-victim${i % 3}@aa.example.test`, password: 'x', locked: true } });
       await settle();
       ok('nine refusals are counted', hitsOf(await rowsFor(IP), 'client_signin') === 9);
-      ok('and are not yet worth an email', alerts.dueSources(await rowsFor(IP), at(300)).length === 0);
+      ok('and are not yet worth an email', alerts.dueSources(await rowsFor(IP), at(1550)).length === 0);
       await raw('POST', '/api/auth/login', { ip: IP, body: { email: 'aa-victim0@aa.example.test', password: 'x', locked: true } });
       await settle();
-      const due = alerts.dueSources(await rowsFor(IP), at(300));
-      ok('ten are', due.length === 1 && due[0].serious === false);
-      const mail = alerts.compose(due);
+      const due = alerts.dueSources(await rowsFor(IP), at(1550));
+      ok('ten are — for the summary: the accounts lock themselves, and nobody has got in', due.length === 1 && due[0].serious === false && due[0].urgent === false);
+      const mail = alerts.compose(due, { daily: true });
       ok('the email lists the accounts that were tried', /Accounts tried: /.test(mail.text) && ['0', '1', '2'].every(n => mail.text.includes(`aa-victim${n}@aa.example.test`)), mail.text.slice(0, 500));
       ok('and calls it what it is', /repeated sign-in attempts were refused$/.test(mail.subject) && /password\s+guessing/.test(mail.text), mail.subject);
 
       const IP2 = '185.220.101.5';
       for (let i = 0; i < 4; i++) await raw('POST', '/api/auth/staff-token', { ip: IP2, body: { email: 'emp-aa-dir@svcapital.co.za', locked: true } });
       await settle();
-      const due2 = alerts.dueSources(await rowsFor(IP2), at(300));
+      const due2 = alerts.dueSources(await rowsFor(IP2), at(1550));
       ok('a staff sign-in counts for more: four refusals are reported', due2.length === 1 && hitsOf(await rowsFor(IP2), 'staff_signin') === 4);
-      ok('and the advice is to ask the person', /Ask the staff member named whether it was them/.test(alerts.compose(due2).text));
+      /* Not "aimed at the platform" — a member of staff mistyping looks the
+         same — but if somebody is guessing at a director's sign-in, the
+         director should hear today and not in tomorrow's summary. */
+      ok('AND IT DOES NOT WAIT FOR THE SUMMARY, though it is not called an attack', due2[0].urgent === true && due2[0].serious === false
+        && alerts.KINDS.staff_signin.now === true && alerts.KINDS.client_signin.now === false);
+      const staffMail = alerts.compose(due2);
+      ok('the alert says what it is', /repeated staff sign-in attempts were refused$/.test(staffMail.subject) && !/daily summary/.test(staffMail.subject)
+        && /repeatedly failed to sign in to a staff account/.test(staffMail.text) && !/AIMED AT THE PLATFORM/.test(staffMail.text), staffMail.subject);
+      ok('and the advice is to ask the person', /Ask the staff member named whether it was them/.test(staffMail.text));
       const AUTH = read('server/routes/auth.js');
       ok('routes/auth.js still answers a locked account with 429 — the status this reads',
          /return res\.status\(429\)\.json\(\{\s*error: `Account locked after too many failed attempts/.test(AUTH)
@@ -470,7 +518,8 @@ const DIRECTORS = 'directors@svcapital.co.za';
       await settle();
       const rows = await rowsFor(IP);
       ok('script, SQL, traversal, and a JNDI lookup are each recognised', hitsOf(rows, 'injection') === tries.length, JSON.stringify(rows.map(r => `${r.kind}×${r.hits}`)));
-      ok('four of them are worth an email', alerts.KINDS.injection.weight * 4 >= alerts.THRESHOLD && alerts.dueSources(rows, at(300)).length === 1);
+      ok('four of them are worth a line in the summary', alerts.KINDS.injection.weight * 4 >= alerts.THRESHOLD
+        && alerts.dueSources(rows, at(1555)).length === 1 && alerts.dueSources(rows, at(1555))[0].urgent === false);
       const innocent = '203.0.113.90';
       for (const p of ['/login?next=%2Fportal%2F', '/register?ref=SVC-ABC123', '/insights?q=union%20buildings', '/groups?utm_source=linkedin', '/insights/select-committee-report']) {
         await raw('GET', p, { ip: innocent });
@@ -480,17 +529,23 @@ const DIRECTORS = 'directors@svcapital.co.za';
     }
 
     /* ─────────────────────────────────────────────────────────────── */
-    console.log('\none email for everything that is due');
+    console.log('\nwhat cannot wait goes together, and what can wait is not sent with it');
     {
+      /* Waiting now: a forged payment notification and a run at a staff
+         sign-in (both urgent); and a stuck client, a client sign-in being
+         guessed at and a burst of attack strings (none of them urgent). */
       const before = sent.length;
-      const out = await alerts.sweep({ now: at(400), send: capture });
-      ok('the sources waiting are sent together', out.sent === true && out.sources >= 4 && sent.length === before + 1, JSON.stringify(out));
+      const out = await alerts.sweep({ now: at(1560), send: capture });
+      ok('the two urgent sources are sent together, now', out.sent === true && out.daily === false && out.sources === 2 && sent.length === before + 1, JSON.stringify(out));
       const m = sent[sent.length - 1];
-      ok('numbered, the ones aimed at us first', /^1\. From .*AIMED AT THE PLATFORM/m.test(m.text) && /^2\. From /m.test(m.text), m.text.slice(0, 300));
-      ok('the subject counts them', /^Attempted hack detected — \d+ sources, \d+ of them aimed at the platform$/.test(m.subject), m.subject);
-      const { rows: left } = await db.query(`SELECT source FROM attack_attempts WHERE alert_id IS NULL`);
-      const stillDue = alerts.dueSources((await db.query('SELECT * FROM attack_attempts WHERE alert_id IS NULL')).rows, at(400));
-      ok('nothing due is left unreported', stillDue.length === 0, JSON.stringify(left));
+      ok('numbered, the one aimed at us first', /^1\. From 45\.155\.205\.9.*AIMED AT THE PLATFORM/m.test(m.text) && /^2\. From 185\.220\.101\.5\s*$/m.test(m.text), m.text.slice(0, 400));
+      ok('the subject counts them', /^Attempted hack detected — 2 sources, 1 of them aimed at the platform$/.test(m.subject), m.subject);
+      ok('THE THREE THAT CAN WAIT ARE NOT IN IT — or every urgent email would arrive carrying a list of scanners',
+         !m.text.includes('203.0.113.50') && !m.text.includes('185.220.101.4') && !m.text.includes('91.199.118.57') && out.waiting === 3, m.text);
+      const pending = (await db.query('SELECT * FROM attack_attempts WHERE alert_id IS NULL')).rows;
+      const stillDue = alerts.dueSources(pending, at(1560));
+      ok('they are still there for the morning, and nothing urgent is left behind', stillDue.length === 3 && stillDue.every(d => !d.urgent),
+         JSON.stringify(stillDue.map(d => [d.source, d.urgent])));
     }
     {
       /* Many sources at once: the email shows ten and counts the rest. */
@@ -498,21 +553,45 @@ const DIRECTORS = 'directors@svcapital.co.za';
       for (let i = 0; i < 14; i++) {
         many.push({ id: 'x' + i, source: `10.9.8.${i}`, kind: 'probe', account: '', hits: 20, first_seen: at(0), last_seen: at(1), samples: ['GET /.env'], user_agent: '', host: '' });
       }
-      const mail = alerts.compose(alerts.dueSources(many, at(10)));
+      const mail = alerts.compose(alerts.dueSources(many, at(10)), { daily: true });
       ok('fourteen scanners are one email showing ten', (mail.text.match(/^\d+\. From /gm) || []).length === 10 && /…and 4 more sources doing the same/.test(mail.text), mail.subject);
-      ok('and the subject says fourteen', /14 automated scans were refused/.test(mail.subject), mail.subject);
+      ok('and the subject says fourteen', /daily summary: 14 automated scans were refused$/.test(mail.subject), mail.subject);
     }
 
-    console.log('\nwhat arrives after an email is in the next one');
+    console.log('\nthe next morning\'s summary carries everything that waited');
     {
-      const before = sent.length;
+      setTime(1570);
       for (let i = 0; i < 12; i++) await raw('GET', '/.git/config', { ip: SCAN_IP });
       await settle();
       const rows = await rowsFor(SCAN_IP);
       ok('new probes from a source already reported start a fresh count', rows.filter(r => !r.alert_id).length === 1 && hitsOf(rows.filter(r => !r.alert_id), 'probe') === 12,
          JSON.stringify(rows.map(r => [r.hits, !!r.alert_id])));
-      const out = await alerts.sweep({ now: at(500), send: capture });
-      ok('and are reported as twelve, not added to the old total', out.sent === true && sent.length === before + 1 && /— 12 times/.test(sent[sent.length - 1].text), sent[sent.length - 1].text.slice(0, 400));
+      const before = sent.length;
+      const tonight = await alerts.sweep({ now: at(2000), send: capture });
+      const early = await alerts.sweep({ now: at(2939), send: capture });
+      ok('nothing goes that evening, nor at a minute to seven', tonight.sent === false && early.sent === false && sent.length === before, JSON.stringify([tonight, early]));
+      const out = await alerts.sweep({ now: at(2941), send: capture });
+      ok('at seven, ONE email carries all four', out.sent === true && out.daily === true && out.sources === 4 && sent.length === before + 1, JSON.stringify(out));
+      const m = sent[sent.length - 1];
+      ok('the scanner, as twelve and not added to its old total', m.text.includes(SCAN_IP) && /— 12 times/.test(m.text), m.text.slice(0, 500));
+      ok('the stuck client, the guessed-at sign-ins and the attack strings', m.text.includes('203.0.113.50') && m.text.includes('185.220.101.4') && m.text.includes('91.199.118.57'));
+      ok('headed for what it is: a summary, with nothing aimed at the platform', /^Attempted hack detected — daily summary: 4 sources were refused, none aimed at the platform$/.test(m.subject)
+        && !/AIMED AT THE PLATFORM/.test(m.text), m.subject);
+      const left = alerts.dueSources((await db.query('SELECT * FROM attack_attempts WHERE alert_id IS NULL')).rows, at(2941));
+      ok('nothing due is left unreported', left.length === 0, JSON.stringify(left.map(d => d.source)));
+      const { rows: days } = await db.query(`SELECT (sent_at AT TIME ZONE 'Africa/Johannesburg')::date::text AS d, count(*)::int AS n FROM attack_alerts WHERE daily GROUP BY 1 ORDER BY 1`);
+      ok('three days, three summaries — one each', days.length === 3 && days.every(x => x.n === 1), JSON.stringify(days));
+    }
+    {
+      /* A day on which nothing was tried. */
+      const before = sent.length;
+      const quietDay = await alerts.sweep({ now: at(4381), send: capture });
+      ok('a day with nothing to report sends nothing', quietDay.sent === false && quietDay.reason === 'nothing due' && sent.length === before, JSON.stringify(quietDay));
+    }
+    {
+      /* The server was down at seven and came back at three in the afternoon. */
+      const late = alerts.dueSources([{ id: 'l', source: '10.11.12.13', kind: 'probe', account: '', hits: 30, first_seen: at(2950), last_seen: at(2950), samples: [], user_agent: '', host: '' }], at(3420));
+      ok('a summary that could not go at seven goes when the hour has passed, the same day', late.length === 1 && alerts.summaryHourHasCome(at(3420)) === true);
     }
 
     console.log('\nold evidence is not reported, and is not kept for ever');
@@ -520,53 +599,61 @@ const DIRECTORS = 'directors@svcapital.co.za';
       await db.query(`INSERT INTO attack_attempts (id, source, kind, account, bucket, hits, first_seen, last_seen, samples)
                       VALUES ('aa-old', '10.1.1.1', 'forbidden_write', '', date_trunc('hour', $1::timestamptz), 5, $1, $1, '[]'),
                              ('aa-ancient', '10.1.1.2', 'probe', '', date_trunc('hour', $2::timestamptz), 50, $2, $2, '[]')`,
-        [new Date(T0 - 30 * 3600000), new Date(T0 - 120 * 86400000)]);
+        [new Date(at(2950).getTime() - 40 * 3600000), new Date(at(2950).getTime() - 120 * 86400000)]);
       const before = sent.length;
-      const out = await alerts.sweep({ now: at(600), send: capture });
-      ok('something that happened thirty hours ago is not announced as news', out.sent === false && sent.length === before && alerts.PENDING_HOURS === 24, JSON.stringify(out));
-      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: '10.1.1.3' });
+      const out = await alerts.sweep({ now: at(2950), send: capture });
+      ok('something that happened forty hours ago is not announced as news', out.sent === false && sent.length === before && alerts.PENDING_HOURS === 36, JSON.stringify(out));
+      setTime(2955);
+      await raw('PUT', '/api/tables/investors/AA-ATK', { ip: '10.1.1.3', token: T.atk, body: { wallet_balance: 1 } });
       await settle();
-      await alerts.sweep({ now: at(700), send: capture });
+      await alerts.sweep({ now: at(2960), send: capture });
       const { rows } = await db.query(`SELECT id FROM attack_attempts WHERE id IN ('aa-old', 'aa-ancient')`);
-      ok('and a row four months old is deleted at the next email', rows.length === 1 && rows[0].id === 'aa-old', JSON.stringify(rows));
+      ok('and a row four months old is deleted at the next email', sent.length === before + 1 && rows.length === 1 && rows[0].id === 'aa-old', JSON.stringify(rows));
     }
 
     /* ─────────────────────────────────────────────────────────────── */
+    /* From here on each scenario needs an email to go NOW, so each uses the
+       one thing that always does: a client writing what a client cannot. */
+    const forbidden = ip => raw('PUT', '/api/tables/investors/AA-ATK', { ip, token: T.atk, body: { wallet_balance: 1 } });
+
     console.log('\na send that fails is tried again; one that is switched off is not retried for ever');
     {
       const IP = '10.2.2.1';
-      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: IP });
+      setTime(2980);
+      await forbidden(IP);
       await settle();
       let threw = null;
-      try { await alerts.sweep({ now: at(800), send: async () => { throw new Error('network down'); } }); } catch (e) { threw = e; }
+      try { await alerts.sweep({ now: at(2990), send: async () => { throw new Error('network down'); } }); } catch (e) { threw = e; }
       ok('a send that throws is passed up, to become an incident', threw && /network down/.test(threw.message));
       ok('and leaves the evidence unreported', (await rowsFor(IP)).every(r => r.alert_id === null));
-      const { rows: a1 } = await db.query('SELECT COUNT(*)::int AS n FROM attack_alerts WHERE sent_at = $1', [at(800)]);
+      const { rows: a1 } = await db.query('SELECT COUNT(*)::int AS n FROM attack_alerts WHERE sent_at = $1', [at(2990)]);
       ok('with no email on record', a1[0].n === 0);
       const before = sent.length;
-      const out = await alerts.sweep({ now: at(801), send: capture });
+      const out = await alerts.sweep({ now: at(2991), send: capture });
       ok('the next minute it goes', out.sent === true && out.delivered === true && sent.length === before + 1);
 
       const IP2 = '10.2.2.2';
-      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: IP2 });
+      setTime(3000);
+      await forbidden(IP2);
       await settle();
-      const off = await alerts.sweep({ now: at(900), send: async () => false });
+      const off = await alerts.sweep({ now: at(3010), send: async () => false });
       ok('a send that answers "not sent" is recorded as undelivered', off.sent === true && off.delivered === false, JSON.stringify(off));
       const { rows: a2 } = await db.query('SELECT delivered FROM attack_alerts WHERE id = $1', [off.id]);
       ok('on the record too', a2[0] && a2[0].delivered === false);
       let calls = 0;
-      await alerts.sweep({ now: at(1000), send: async () => { calls++; return false; } });
+      await alerts.sweep({ now: at(3030), send: async () => { calls++; return false; } });
       ok('and is not tried again every minute', calls === 0);
     }
 
     console.log('\ntwo instances send one email');
     {
       const IP = '10.3.3.1';
-      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: IP });
+      setTime(3040);
+      await forbidden(IP);
       await settle();
       let n = 0;
       const slow = async () => { n++; await new Promise(r => setTimeout(r, 150)); return true; };
-      const [a, b] = await Promise.all([alerts.sweep({ now: at(1100), send: slow }), alerts.sweep({ now: at(1100), send: slow })]);
+      const [a, b] = await Promise.all([alerts.sweep({ now: at(3050), send: slow }), alerts.sweep({ now: at(3050), send: slow })]);
       ok('one of them sends', n === 1 && [a, b].filter(x => x.sent).length === 1, JSON.stringify([a, b].map(x => x.sent + ':' + x.reason)));
       ok('the other stands back', [a, b].some(x => x.sent === false && /another instance|nothing due/.test(x.reason)));
     }
@@ -574,10 +661,11 @@ const DIRECTORS = 'directors@svcapital.co.za';
     console.log('\nthe real email');
     {
       const IP = '10.4.4.1';
-      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: IP });
+      setTime(3060);
+      await forbidden(IP);
       await settle();
       const before = outbox.length;
-      const out = await alerts.sweep({ now: at(1200) });
+      const out = await alerts.sweep({ now: at(3070) });
       ok('with no stand-in, the platform\'s own mailer sends it', out.sent === true && out.delivered === true && outbox.length === before + 1, JSON.stringify(out));
       const m = outbox[outbox.length - 1] || {};
       ok('to directors@svcapital.co.za', m.to === DIRECTORS, m.to);
@@ -596,14 +684,16 @@ const DIRECTORS = 'directors@svcapital.co.za';
     console.log('\nonly production emails the directors');
     {
       /* Staging and Future Developments are scanned as often as production.
-         They count and record; they send nothing. */
+         They count and record; they send nothing — neither kind of message. */
+      let T = 3100;
       for (const [name, ip] of [['staging', '10.5.5.1'], ['Future Developments', '10.5.5.2'], ['STAGING ', '10.5.5.3']]) {
         process.env.RAILWAY_ENVIRONMENT_NAME = name;
+        setTime(T);
         for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip });
-        const forged = await raw('PUT', '/api/tables/investors/AA-ATK', { ip, token: T.atk, body: { wallet_balance: 1 } });
+        const forged = await forbidden(ip);
         await settle();
         let stub = 0; const mailsBefore = outbox.length;
-        const viaStub = await alerts.sweep({ now: at(1220), send: async () => { stub++; return true; } });
+        const viaStub = await alerts.sweep({ now: at(T + 20), send: async () => { stub++; return true; } });
         ok(`on "${name.trim()}" the attempts are still refused and counted`, forged.status === 403 && hitsOf(await rowsFor(ip), 'probe') === 10 && hitsOf(await rowsFor(ip), 'forbidden_write') === 1);
         ok(`on "${name.trim()}" the alert is written down`, viaStub.sent === true && viaStub.serious === true && !!viaStub.id, JSON.stringify(viaStub));
         ok(`and nothing is sent`, stub === 0 && outbox.length === mailsBefore && viaStub.delivered === false && viaStub.emailedFromHere === false, `stub ${stub}`);
@@ -611,21 +701,30 @@ const DIRECTORS = 'directors@svcapital.co.za';
         ok('the record says undelivered', rows[0] && rows[0].delivered === false && /^Attempted hack detected/.test(rows[0].subject), JSON.stringify(rows));
         ok('and the evidence is marked reported, so it is not weighed again every minute', (await rowsFor(ip)).every(r => r.alert_id === viaStub.id));
         ok('emailsFromHere says no', alerts.emailsFromHere() === false && alerts.environmentName() === name.trim().toLowerCase());
-        /* The platform's own mailer, with no stand-in, sends nothing either. */
-        for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip });
+        await db.query('DELETE FROM attack_alerts WHERE id = $1', [viaStub.id]);
+        T += 100;
+      }
+      {
+        /* The summary is not sent from there either. The next one is due at
+           07:00 on the fourth day, minute 4380. */
+        process.env.RAILWAY_ENVIRONMENT_NAME = 'staging';
+        setTime(3450);
+        for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: '10.5.5.4' });
         await settle();
-        const real = await alerts.sweep({ now: at(1295) });
-        ok('nor does the real mailer', outbox.length === mailsBefore && real.delivered !== true, JSON.stringify(real));
-        await db.query('DELETE FROM attack_alerts WHERE id = ANY($1::text[])', [[viaStub.id, real.id].filter(Boolean)]);
+        const mailsBefore = outbox.length;
+        const real = await alerts.sweep({ now: at(4381) });
+        ok('nor is the daily summary — with the real mailer and no stand-in', real.sent === true && real.daily === true && real.delivered === false
+          && outbox.length === mailsBefore, JSON.stringify(real));
+        await db.query('DELETE FROM attack_alerts WHERE id = $1', [real.id]);
       }
       process.env.RAILWAY_ENVIRONMENT_NAME = 'production';
       {
         const ip = '10.5.5.9';
-        for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip });
+        setTime(4400);
+        await forbidden(ip);
         await settle();
         const before = outbox.length;
-        /* Within a day of the start: evidence older than that is not news. */
-        const out = await alerts.sweep({ now: at(1380) });
+        const out = await alerts.sweep({ now: at(4420) });
         ok('production does email', alerts.emailsFromHere() === true && out.sent === true && out.delivered === true && outbox.length === before + 1
           && outbox[outbox.length - 1].to === DIRECTORS, JSON.stringify(out));
         ok('with no environment tag in the subject', /^Attempted hack detected — /.test(out.subject), out.subject);
@@ -642,6 +741,63 @@ const DIRECTORS = 'directors@svcapital.co.za';
         && /NOT emailed — this is /.test(CRON) && /only production emails the directors/.test(CRON));
     }
 
+    console.log('\nan urgent alert does not use up the day\'s summary, and a late summary loses nothing');
+    {
+      /* Day four, five in the morning: a scan, and a client writing what a
+         client cannot, from two different addresses. */
+      setTime(5700);
+      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: '10.20.0.1' });
+      await forbidden('10.20.0.2');
+      await settle();
+      const before = sent.length;
+      const urgent = await alerts.sweep({ now: at(5710), send: capture });
+      ok('the forbidden write goes at ten past five', urgent.sent === true && urgent.daily === false && sent.length === before + 1
+        && sent[sent.length - 1].text.includes('10.20.0.2') && !sent[sent.length - 1].text.includes('10.20.0.1'), JSON.stringify(urgent));
+      const summary = await alerts.sweep({ now: at(5821), send: capture });
+      ok('AND THE SUMMARY STILL GOES AT SEVEN — an alert that morning is not "today\'s summary"', summary.sent === true && summary.daily === true
+        && sent.length === before + 2 && sent[sent.length - 1].text.includes('10.20.0.1'), JSON.stringify(summary));
+
+      /* Ten past seven: another scan, just too late for that summary. Then
+         the server is down the next morning and comes back at one o'clock. */
+      setTime(5830);
+      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: '10.20.0.3' });
+      await settle();
+      const sameDay = await alerts.sweep({ now: at(5900), send: capture });
+      ok('a scan ten minutes after the summary waits for the next', sameDay.sent === false && sameDay.reason === 'held for the daily summary' && sent.length === before + 2, JSON.stringify(sameDay));
+      const late = await alerts.sweep({ now: at(7620), send: capture });
+      ok('a summary that goes six hours late still carries it — thirty hours on', late.sent === true && late.daily === true && sent.length === before + 3
+        && sent[sent.length - 1].text.includes('10.20.0.3') && (7620 - 5830) / 60 > 24 && alerts.PENDING_HOURS > (7620 - 5830) / 60, JSON.stringify(late));
+      const again = await alerts.sweep({ now: at(7700), send: capture });
+      ok('and that was that day\'s summary: nothing more goes that afternoon', again.sent === false && sent.length === before + 3, JSON.stringify(again));
+    }
+
+    console.log('\nwhen the two coincide, the summary does not swallow what is urgent');
+    {
+      /* Day six. An urgent alert goes at ten to seven; a second forbidden
+         write arrives two minutes later and has to wait out the fifteen
+         minutes; and at seven the summary is due, with a scan in it. */
+      setTime(8650);
+      await forbidden('10.21.0.1');
+      for (let i = 0; i < 10; i++) await raw('GET', '/.env', { ip: '10.21.0.2' });
+      await settle();
+      const before = sent.length;
+      const first = await alerts.sweep({ now: at(8690), send: capture });
+      ok('the first forbidden write goes at ten to seven', first.sent === true && first.daily === false && sent.length === before + 1, JSON.stringify(first));
+      setTime(8692);
+      await forbidden('10.21.0.3');
+      await settle();
+      const summary = await alerts.sweep({ now: at(8701), send: capture });
+      const sm = sent[sent.length - 1];
+      ok('at seven the summary goes, with the scan', summary.sent === true && summary.daily === true && summary.sources === 1
+        && sent.length === before + 2 && sm.text.includes('10.21.0.2'), JSON.stringify(summary));
+      ok('AND WITHOUT THE SECOND FORBIDDEN WRITE — which is waiting its fifteen minutes, not for a summary',
+         !sm.text.includes('10.21.0.3') && !/AIMED AT THE PLATFORM/.test(sm.text) && (await rowsFor('10.21.0.3')).every(r => r.alert_id === null), sm.text.slice(0, 300));
+      const second = await alerts.sweep({ now: at(8706), send: capture });
+      ok('it goes on its own, as an alert, when the fifteen minutes are up', second.sent === true && second.daily === false && second.serious === true
+        && sent.length === before + 3 && sent[sent.length - 1].text.includes('10.21.0.3') && !/daily summary/.test(sent[sent.length - 1].subject), JSON.stringify(second));
+    }
+
+    setTime(8800);
     /* ─────────────────────────────────────────────────────────────── */
     console.log('\nnothing an attacker types reaches the email as markup');
     {
@@ -650,7 +806,7 @@ const DIRECTORS = 'directors@svcapital.co.za';
       for (let i = 0; i < 6; i++) await raw('GET', '/%3Cimg%20src=x%20onerror=alert(1)%3E/.env', { ip: IP, ua: evilUa });
       for (let i = 0; i < 6; i++) await raw('GET', '/.env%0D%0ASubject:%20You%20have%20won', { ip: IP, ua: evilUa });
       await settle();
-      const due = alerts.dueSources(await rowsFor(IP), at(1300));
+      const due = alerts.dueSources(await rowsFor(IP), at(8900));
       ok('the requests were counted', due.length === 1 && due[0].score >= 10, JSON.stringify(due.map(d => d.score)));
       const mail = alerts.compose(due);
       ok('the HTML carries no tag of the attacker\'s', !/<script|<img|onerror=alert\(1\)>/i.test(mail.html.replace(/&lt;[^<]*?&gt;/g, '')) && /&lt;script&gt;/.test(mail.html), mail.html.slice(0, 300));
@@ -663,7 +819,7 @@ const DIRECTORS = 'directors@svcapital.co.za';
       await settle();
       const rawRows = await rowsFor(IPB);
       ok('a path with raw brackets is recorded as sent', rawRows.length >= 1 && rawRows[0].samples.some(x => x.includes('<b>pwned</b>')), JSON.stringify(rawRows.map(r => r.samples)));
-      const rawMail = alerts.compose(alerts.dueSources(rawRows, at(1300)));
+      const rawMail = alerts.compose(alerts.dueSources(rawRows, at(8900)));
       ok('and shown escaped', rawMail.html.includes('&lt;b&gt;pwned&lt;/b&gt;') && !rawMail.html.includes('<b>pwned</b>'));
       /* An account name is whatever was typed into the sign-in form. */
       const nl = alerts.compose(alerts.dueSources([{ id: 'n', source: '10.6.6.9', kind: 'client_signin',
@@ -756,8 +912,44 @@ const DIRECTORS = 'directors@svcapital.co.za';
         && /Console → Clients → search/.test(ann[0].where_to_find) && ann[0].area === 'admin' && ann[0].audience === 'staff');
       ok('the notice says what an alert does NOT mean', ann[0] && /it is not a report that anything was read, changed or taken/.test(ann[0].body)
         && /It blocks nobody and suspends no account/.test(ann[0].body));
-      ok('and the intervals it promises are the ones in the code', ann[0] && /at most every 15 minutes/.test(ann[0].body) && /at most once an hour/.test(ann[0].body)
-        && alerts.SERIOUS_SPACING_MIN === 15 && alerts.QUIET_SPACING_MIN === 60 && alerts.GATHER_SECONDS === 60);
+      ok('and the intervals it promises are the ones in the code', ann[0] && /at most every 15 minutes/.test(ann[0].body)
+        && /held for one summary a day, at 07:00/.test(ann[0].body) && !/once an hour/.test(ann[0].body)
+        && alerts.SERIOUS_SPACING_MIN === 15 && alerts.DAILY_HOUR === 7 && alerts.GATHER_SECONDS === 60);
+      const { rows: ann2 } = await db.query(`SELECT * FROM feature_announcements WHERE id = 'attack-alerts-daily-2026-12'`);
+      ok('staff are told that scans now come once a day', ann2.length === 1 && /once a day/.test(ann2[0].title) && /still immediate/.test(ann2[0].title),
+         JSON.stringify(ann2.map(a => a.title)));
+      ok('why, what stays immediate, and how to tell the two apart', ann2[0] && /sixteen emails/.test(ann2[0].body) && /IMMEDIATE, as before/.test(ann2[0].body)
+        && /staff sign-ins refused again and again/.test(ann2[0].body) && /ONE SUMMARY A DAY, at 07:00/.test(ann2[0].body)
+        && /daily summary: …/.test(ann2[0].body) && /A DAY WITH NOTHING TO REPORT SENDS NOTHING/.test(ann2[0].body));
+      ok('and where it arrives', ann2[0] && /directors@svcapital\.co\.za inbox, at about 07:00/.test(ann2[0].where_to_find)
+        && /Console → Clients → search/.test(ann2[0].where_to_find) && ann2[0].area === 'admin' && ann2[0].audience === 'staff');
+      /* The first notice is already on production with the old sentence in
+         it. The statement that corrects it is lifted from setup and run here
+         against a row put back the way production has it. */
+      const SETUPSRC = read('server/db/setup.js');
+      const fix = (SETUPSRC.match(/await pool\.query\(\s*`(UPDATE feature_announcements\s+SET body = replace\(body,[\s\S]*?)`\);/) || [])[1];
+      ok('setup carries the correction to the first notice', !!fix && /WHERE id = 'attack-alerts-2026-12'/.test(fix) && /AND body LIKE '%background scanning at most once an hour%'/.test(fix));
+      const OLD = 'it continues; background scanning at most once an hour. A single stray request is not reported at all.';
+      const NEW = 'it continues; background scanning is held for one summary a day, at 07:00. A single stray request is not reported at all.';
+      await db.query(`UPDATE feature_announcements SET body = replace(body, $1, $2) WHERE id = 'attack-alerts-2026-12'`, [NEW, OLD]);
+      const { rows: [asProd] } = await db.query(`SELECT body FROM feature_announcements WHERE id = 'attack-alerts-2026-12'`);
+      ok('(the row is first put back as production has it)', asProd.body.includes(OLD) && !asProd.body.includes(NEW));
+      await db.query(fix);
+      const { rows: [fixed] } = await db.query(`SELECT body FROM feature_announcements WHERE id = 'attack-alerts-2026-12'`);
+      ok('run against it, the old sentence becomes the new one', fixed.body.includes(NEW) && !fixed.body.includes('once an hour'));
+      ok('and nothing else in the notice moves', fixed.body.replace(NEW, OLD) === asProd.body);
+      await db.query(fix);
+      const { rows: [twice] } = await db.query(`SELECT body FROM feature_announcements WHERE id = 'attack-alerts-2026-12'`);
+      ok('run again, it changes nothing', twice.body === fixed.body);
+      await db.query(`UPDATE feature_announcements SET body = 'Reworded by a director.' WHERE id = 'attack-alerts-2026-12'`);
+      await db.query(fix);
+      const { rows: [edited] } = await db.query(`SELECT body FROM feature_announcements WHERE id = 'attack-alerts-2026-12'`);
+      ok('and wording somebody has edited is left as they left it', edited.body === 'Reworded by a director.');
+      await db.query(`UPDATE feature_announcements SET body = $1 WHERE id = 'attack-alerts-2026-12'`, [fixed.body]);
+      ok('the alerts table knows a summary from an alert', /ALTER TABLE attack_alerts ADD COLUMN IF NOT EXISTS daily BOOLEAN NOT NULL DEFAULT false;/.test(SETUPSRC));
+      ok('every kind says whether it can wait', Object.values(alerts.KINDS).every(k => typeof k.now === 'boolean')
+        && Object.values(alerts.KINDS).filter(k => k.serious).every(k => k.now === true)
+        && alerts.KINDS.probe.now === false && alerts.KINDS.injection.now === false && alerts.KINDS.refused.now === false);
       ok('every kind has a weight and a label a director can read', Object.values(alerts.KINDS).every(k => k.weight >= 1 && typeof k.serious === 'boolean' && k.label.length > 20));
     }
   } catch (err) {

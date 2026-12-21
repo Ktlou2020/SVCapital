@@ -28,10 +28,18 @@
 
    · Not flooding. An alert people learn to ignore is no alert. Evidence is
      gathered for GATHER_SECONDS so one email describes the burst rather
-     than its first request; every source due at the same moment goes in ONE
-     email; and emails are spaced — at most one every SERIOUS_SPACING_MIN
-     for an attack that is aimed at us, one every QUIET_SPACING_MIN for
-     background scanning.
+     than its first request, and every source due at the same moment goes in
+     ONE email.
+
+   · Two speeds. What is aimed at us — a client reaching for what clients
+     cannot, a forged payment notification, guessing at a STAFF sign-in — is
+     sent within a couple of minutes, at most every SERIOUS_SPACING_MIN
+     while it goes on. What every public site gets — scans for secret files,
+     attack strings, client sign-ins refused for too many tries — waits for
+     ONE summary a day, at DAILY_HOUR South African time. In its first six
+     days this sent sixteen emails, every one about an automated scan, six of
+     them on one day: an inbox being taught to be ignored. A quiet day sends
+     nothing at all.
 
    · Not accusing clients. A refusal that is part of ordinary use — FICA not
      finished, bank account not verified — is one point, never ten. A staff
@@ -59,36 +67,45 @@ const recipient = () => (process.env.SECURITY_ALERT_EMAIL || '').trim() || DEFAU
 
 const THRESHOLD           = 10;    // points of unreported evidence from one source
 const GATHER_SECONDS      = 60;    // let a burst finish before describing it
-const SERIOUS_SPACING_MIN = 15;    // between emails about an aimed attack
-const QUIET_SPACING_MIN   = 60;    // between emails about background scanning
-const PENDING_HOURS       = 24;    // evidence older than this is no longer reported
+const SERIOUS_SPACING_MIN = 15;    // between emails about something that cannot wait
+const DAILY_HOUR          = 7;     // the daily summary goes at 07:00 South African time…
+const SAST_OFFSET_HOURS   = 2;     // …which is UTC+2 all year: South Africa has no summer time
+const PENDING_HOURS       = 36;    // evidence older than this is no longer reported. More than a
+                                   // day, so what arrived just after one summary is still there
+                                   // for the next even if that one is a little late.
 const KEEP_DAYS           = 90;    // and older than this is deleted
 const FLUSH_MS            = 5000;
 const MAX_SOURCES_IN_EMAIL = 10;
 const MAX_SAMPLES         = 6;
 
 /* serious: this is aimed at SV Capital in particular, by somebody who has an
-   account or knows our endpoints. Not serious: what every public site gets. */
+   account or knows our endpoints. Not serious: what every public site gets.
+
+   now: it cannot wait for tomorrow morning. Everything serious, and one
+   thing that is not: a refused STAFF sign-in. Nobody has got in, and a
+   member of staff mistyping looks the same — but if it is somebody guessing
+   at a director's account, the director should hear today. Everything else
+   goes in the daily summary. */
 const KINDS = {
-  forbidden_write: { weight: 10, serious: true,
+  forbidden_write: { weight: 10, serious: true,  now: true,
     label: 'Tried to change records a client cannot change' },
-  forged_webhook:  { weight: 10, serious: true,
+  forged_webhook:  { weight: 10, serious: true,  now: true,
     label: 'Sent a payment notification that Paystack did not sign' },
-  forged_callback: { weight: 5,  serious: true,
+  forged_callback: { weight: 5,  serious: true,  now: true,
     label: 'Sent an identity-check result that Smile ID did not sign' },
-  staff_area:      { weight: 5,  serious: true,
+  staff_area:      { weight: 5,  serious: true,  now: true,
     label: 'Called functions only staff may use, while signed in as a client' },
-  forbidden_read:  { weight: 4,  serious: true,
+  forbidden_read:  { weight: 4,  serious: true,  now: true,
     label: 'Tried to read records a client cannot read' },
-  injection:       { weight: 3,  serious: false,
+  injection:       { weight: 3,  serious: false, now: false,
     label: 'Sent attack strings in a web address' },
-  staff_signin:    { weight: 3,  serious: false,
+  staff_signin:    { weight: 3,  serious: false, now: true,
     label: 'Staff sign-in attempts refused — locked out, or too many tries' },
-  refused:         { weight: 1,  serious: false,
+  refused:         { weight: 1,  serious: false, now: false,
     label: 'Other requests refused while signed in as a client' },
-  client_signin:   { weight: 1,  serious: false,
+  client_signin:   { weight: 1,  serious: false, now: false,
     label: 'Client sign-in attempts refused — locked out, or too many tries' },
-  probe:           { weight: 1,  serious: false,
+  probe:           { weight: 1,  serious: false, now: false,
     label: 'Looked for secret files, backups or the platform’s source code' },
 };
 const SIGNED_IN_KINDS = new Set(['forbidden_write', 'staff_area', 'forbidden_read', 'refused']);
@@ -187,6 +204,11 @@ function ordinary(res) {
    scanned is a handful of writes, not one per request. */
 const buffer = new Map();
 let flushTimer = null;
+/* When an attempt happened. Replaceable so check-attack-alerts can place
+   evidence on a particular day: a rule about "once a day at seven" cannot be
+   tested against whatever time the suite happens to run. */
+let clock = () => new Date();
+function _setClock(fn) { clock = typeof fn === 'function' ? fn : () => new Date(); }
 let _pool = null;
 const pool = () => _pool || (_pool = require('../db/pool'));
 
@@ -200,7 +222,7 @@ function note(ev) {
     const source  = String(ev.source || 'unknown').slice(0, 64);
     const account = String(ev.account || '').slice(0, 120);
     const key = `${source}|${ev.kind}|${account}`;
-    const at  = ev.at instanceof Date ? ev.at : new Date();
+    const at  = ev.at instanceof Date ? ev.at : clock();
     let e = buffer.get(key);
     if (!e) {
       if (buffer.size >= 5000) return;            // under a flood, stop counting rather than grow
@@ -270,13 +292,14 @@ function summarise(rows) {
     if (!k) continue;
     let s = by.get(r.source);
     if (!s) {
-      s = { source: r.source, score: 0, serious: false, first: new Date(r.first_seen), last: new Date(r.last_seen),
+      s = { source: r.source, score: 0, serious: false, urgent: false, first: new Date(r.first_seen), last: new Date(r.last_seen),
             kinds: new Map(), accounts: new Set(), ua: r.user_agent || '', host: r.host || '', ids: [] };
       by.set(r.source, s);
     }
     const hits = Number(r.hits) || 0;
     s.score += k.weight * hits;
     if (k.serious) s.serious = true;
+    if (k.now) s.urgent = true;
     if (new Date(r.first_seen) < s.first) s.first = new Date(r.first_seen);
     if (new Date(r.last_seen) > s.last) s.last = new Date(r.last_seen);
     if (r.account) s.accounts.add(r.account);
@@ -290,7 +313,7 @@ function summarise(rows) {
       if (kd.samples.length < MAX_SAMPLES && !kd.samples.includes(x)) kd.samples.push(String(x));
     }
   }
-  return [...by.values()].sort((a, b) => (b.serious - a.serious) || (b.score - a.score));
+  return [...by.values()].sort((a, b) => (b.serious - a.serious) || (b.urgent - a.urgent) || (b.score - a.score));
 }
 
 function dueSources(rows, now = new Date()) {
@@ -345,16 +368,27 @@ function advice(s) {
   }
   if (has('refused')) {
     return 'These are refusals a client can meet in ordinary use — an unfinished FICA check, an unverified '
-      + 'bank account — but this many in an hour is unusual. Worth a look at the account; it may simply '
+      + 'bank account — but this many is unusual. Worth a look at the account; it may simply '
       + 'be a client who is stuck and needs a call.';
   }
   return 'No action is needed. This is an automated scan of the kind every public website receives; it is '
     + 'reported so that you know it happened and where it came from.';
 }
 
-function headline(due) {
+function headline(due, { daily = false } = {}) {
   const serious = due.filter(s => s.serious);
   const n = due.length;
+  if (daily) {
+    /* The summary is whatever was not urgent: mostly scans, sometimes a
+       client address refused for too many sign-ins or a client refused an
+       unusual number of times. Called scans only when that is all it is. */
+    const all = test => due.every(s => [...s.kinds.keys()].every(test));
+    if (all(k => k === 'probe' || k === 'injection')) return n === 1 ? 'an automated scan was refused' : `${n} automated scans were refused`;
+    if (all(k => k === 'client_signin')) return 'repeated sign-in attempts were refused';
+    if (all(k => k === 'refused')) return 'a client was refused an unusual number of times';
+    return n === 1 ? 'one source was refused, not aimed at the platform'
+                   : `${n} sources were refused, none aimed at the platform`;
+  }
   if (serious.length === 1 && n === 1) {
     const s = serious[0];
     if (s.kinds.has('forged_webhook')) return 'a forged payment notification was refused';
@@ -392,16 +426,21 @@ function emailsFromHere() {
 }
 
 /* { subject, text, html } for the sources that are due. */
-function compose(due, { host } = {}) {
+function compose(due, { host, daily = false } = {}) {
   const shown = due.slice(0, MAX_SOURCES_IN_EMAIL);
   const more  = due.length - shown.length;
   const site  = flat(host || (due.find(s => s.host) || {}).host || 'platform.svcapital.co.za');
   const anySerious = due.some(s => s.serious);
-  const subject = `Attempted hack detected — ${headline(due)}`;
+  const subject = `Attempted hack detected — ${daily ? 'daily summary: ' : ''}${headline(due, { daily })}`;
 
-  const intro = anySerious
-    ? `Somebody has tried to get at things on ${site} that they are not allowed to reach.`
-    : `${site} has been scanned by somebody looking for a way in.`;
+  const intro = daily
+    ? `This is the daily summary for ${site}: what was tried in the last day that was not aimed at the `
+      + 'platform in particular — automated scans, and sign-ins or requests refused more often than usual.'
+    : anySerious
+      ? `Somebody has tried to get at things on ${site} that they are not allowed to reach.`
+      : due.some(s => s.kinds.has('staff_signin'))
+        ? `Somebody has repeatedly failed to sign in to a staff account on ${site}.`
+        : `${site} has been scanned by somebody looking for a way in.`;
   const reassurance = 'Every request described here was REFUSED. This message means somebody tried — '
     + 'not that they got in, and not that anything was read, changed or taken.';
 
@@ -443,9 +482,11 @@ function compose(due, { host } = {}) {
     const line = `…and ${more} more ${more === 1 ? 'source' : 'sources'} doing the same. All were refused.`;
     text.push(line, ''); html.push(`<p>${esc(line)}</p>`);
   }
+  const hh = String(DAILY_HOUR).padStart(2, '0') + ':00';
   const foot = 'You are receiving this because it is sent to ' + recipient() + ' whenever the platform '
-    + 'detects an attempted hack. Repeats from the same source are folded into one message, and messages '
-    + 'are spaced so this inbox is not flooded during a long attack.';
+    + 'detects an attempted hack. Anything aimed at the platform is sent within minutes, and at most every '
+    + SERIOUS_SPACING_MIN + ' minutes while it continues. Automated scans are held for one summary a day, at '
+    + hh + ' South African time; a day with none sends nothing.';
   text.push(foot); html.push(`<p style="font-size:0.8rem;color:#888">${esc(foot)}</p>`);
   return { subject, text: text.join('\n'), html: html.join('\n') };
 }
@@ -454,6 +495,11 @@ function compose(due, { host } = {}) {
    Run every minute by jobs/attackAlertCron. Safe on more than one instance:
    the whole decision is made under an advisory lock, and the rows are marked
    reported in the same transaction as the record of the email. */
+/* Has the hour for today's summary come, South African time? */
+function summaryHourHasCome(now, dailyHour = DAILY_HOUR) {
+  return new Date(now.getTime() + SAST_OFFSET_HOURS * 3600000).getUTCHours() >= dailyHour;
+}
+
 async function sweep({ now = new Date(), send = null } = {}) {
   await flush();
   const client = await pool().connect();
@@ -470,17 +516,35 @@ async function sweep({ now = new Date(), send = null } = {}) {
     const due = dueSources(rows, now);
     if (!due.length) { await client.query('COMMIT'); return { sent: false, reason: 'nothing due', pending: rows.length }; }
 
-    const serious = due.some(s => s.serious);
+    /* TWO SPEEDS. What cannot wait goes now, on its own — the scans that
+       happen to be waiting are not added to it, or every urgent email would
+       arrive carrying a list of scanners and read like the daily one. What
+       can wait goes once, after DAILY_HOUR, on a day that has not had its
+       summary yet. */
+    const urgent = due.filter(s => s.urgent);
+    const quiet  = due.filter(s => !s.urgent);
     const { rows: lastRows } = await client.query(
-      `SELECT MAX(sent_at) AS last_any, MAX(sent_at) FILTER (WHERE serious) AS last_serious FROM attack_alerts`);
+      `SELECT MAX(sent_at) FILTER (WHERE NOT daily) AS last_urgent,
+              bool_or(daily AND (sent_at AT TIME ZONE 'Africa/Johannesburg')::date
+                                = ($1::timestamptz AT TIME ZONE 'Africa/Johannesburg')::date) AS summary_sent_today
+         FROM attack_alerts`, [now]);
     const since = t => (t ? (now.getTime() - new Date(t).getTime()) / 60000 : Infinity);
-    if (serious ? since(lastRows[0].last_serious) < SERIOUS_SPACING_MIN
-                : since(lastRows[0].last_any) < QUIET_SPACING_MIN) {
-      await client.query('COMMIT');
-      return { sent: false, reason: 'spaced', due: due.length, serious };
-    }
 
-    const mail = compose(due);
+    let batch = null, daily = false, held = null;
+    if (urgent.length) {
+      if (since(lastRows[0].last_urgent) >= SERIOUS_SPACING_MIN) batch = urgent;
+      else held = 'spaced';
+    }
+    if (!batch && quiet.length) {
+      if (summaryHourHasCome(now) && !lastRows[0].summary_sent_today) { batch = quiet; daily = true; }
+      else held = held || 'held for the daily summary';
+    }
+    if (!batch) {
+      await client.query('COMMIT');
+      return { sent: false, reason: held, due: due.length, urgent: urgent.length, waiting: quiet.length };
+    }
+    const serious = batch.some(s => s.serious);
+    const mail = compose(batch, { daily });
     const to   = recipient();
     /* A send that THROWS leaves everything unreported, to be tried again in
        a minute. A send that answers "not sent" — email switched off, no key
@@ -491,18 +555,19 @@ async function sweep({ now = new Date(), send = null } = {}) {
     const delivered = here ? !!(await deliver(to, mail)) : false;
 
     const { rows: made } = await client.query(
-      `INSERT INTO attack_alerts (id, sent_at, serious, sources, score, recipient, delivered, subject, body)
-       VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-      [now, serious, due.length, due.reduce((a, s) => a + s.score, 0), to, delivered, mail.subject, mail.text]);
+      `INSERT INTO attack_alerts (id, sent_at, serious, daily, sources, score, recipient, delivered, subject, body)
+       VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+      [now, serious, daily, batch.length, batch.reduce((a, s) => a + s.score, 0), to, delivered, mail.subject, mail.text]);
     await client.query('UPDATE attack_attempts SET alert_id = $1 WHERE id = ANY($2::text[])',
-      [made[0].id, due.flatMap(s => s.ids)]);
+      [made[0].id, batch.flatMap(s => s.ids)]);
     await client.query(`DELETE FROM attack_attempts WHERE last_seen < $1::timestamptz - ($2 || ' days')::interval`,
       [now, String(KEEP_DAYS)]);
     await client.query('COMMIT');
     console.log(`[attack-alerts] ${delivered ? `emailed ${to}`
       : here ? `COULD NOT EMAIL ${to}` : `recorded, not emailed (${environmentName()} — only production emails the directors)`}: `
-      + `${due.length} source(s), ${serious ? 'aimed at the platform' : 'scanning'} — "${mail.subject}"`);
-    return { sent: true, delivered, emailedFromHere: here, serious, sources: due.length, subject: mail.subject, to, id: made[0].id };
+      + `${batch.length} source(s), ${daily ? 'daily summary' : serious ? 'aimed at the platform' : 'urgent'} — "${mail.subject}"`);
+    return { sent: true, delivered, emailedFromHere: here, serious, daily, sources: batch.length,
+             waiting: daily ? 0 : quiet.length, subject: mail.subject, to, id: made[0].id };
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -514,7 +579,8 @@ async function sweep({ now = new Date(), send = null } = {}) {
 module.exports = {
   observe, classify, note, flush, flag, ordinary, sweep, compose, summarise, dueSources, advice, headline,
   recipient, emailsFromHere, environmentName, esc,
-  KINDS, THRESHOLD, GATHER_SECONDS, SERIOUS_SPACING_MIN, QUIET_SPACING_MIN, PENDING_HOURS, DEFAULT_RECIPIENT,
+  KINDS, THRESHOLD, GATHER_SECONDS, SERIOUS_SPACING_MIN, DAILY_HOUR, PENDING_HOURS, DEFAULT_RECIPIENT,
+  summaryHourHasCome, _setClock,
   SCANNER_NAME, ATTACK_STRING,
   _buffer: buffer,
 };

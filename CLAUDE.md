@@ -52,6 +52,16 @@ attempt and `server/jobs/attackAlertCron.js` emails
 weights are in `KINDS`). It reads responses after they have gone and blocks
 nothing.
 
+**Two speeds, set per kind by `now` in `KINDS`.** What cannot wait is emailed
+within about two minutes, at most every 15 while it continues: everything
+aimed at the platform (`serious`), and a refused **staff** sign-in. Everything
+else — scans, attack strings, refused client sign-ins, a client refused
+unusually often — is held for ONE summary a day at 07:00 South African time,
+headed "daily summary:". A day with nothing due sends nothing. In its first six
+days the hourly version sent sixteen emails, all about scans; that is why. A
+new kind needs `now` decided, and the default for anything every public site
+receives is `false`.
+
 **Only production emails.** Staging and Future Developments count the attempts
 and write the alert to `attack_alerts` marked undelivered, so the feature can
 be watched working there; they send nothing. The test is
