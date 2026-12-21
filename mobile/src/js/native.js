@@ -33,6 +33,14 @@
     }
   } catch (_) {}
 
+  /* ── A copy of the session that should not be there ───────────────
+     Builds up to 95 wrote the session token and the user's details into
+     `svc_bio_token` at sign-in, for a biometric sign-in that was never
+     built. Nothing read it and signing out left it behind. The sign-in page
+     no longer writes it; this removes the copy an earlier build left on a
+     phone that has since been updated. */
+  try { localStorage.removeItem('svc_bio_token'); } catch (_) {}
+
   /* ── Links to pages the bundle does not carry ─────────────────────
      The app ships five pages: the portal, sign-in, sign-up, password reset
      and a redirect. Everything else on the site — the terms, the POPIA and

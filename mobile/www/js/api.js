@@ -183,6 +183,9 @@ const Auth = {
    * Calling Auth.clear() logs out from both auth systems.
    */
   clear() {
+    /* svc_bio_token: a second copy of the token older app builds kept and
+       signing out never removed. Nothing writes it now. */
+    try { localStorage.removeItem('svc_bio_token'); } catch (_) {}
     ['svc_token', 'svc_user'].forEach(k => {
       localStorage.removeItem(k);
       sessionStorage.removeItem(k);

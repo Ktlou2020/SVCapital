@@ -3581,3 +3581,13 @@ body.dark-mode .sa-detail-scroll > .sa-normal-detail {
 .ref-person__badges { display: flex; gap: 6px; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
 body.dark-mode .ref-person { border-bottom-color: rgba(255,255,255,0.08); }
 body.dark-mode .ref-person__name { color: #e2e8f0; }
+
+/* ─── Profile: the address suggestions ────────────────────────────────
+   Section 5 above makes every direct child of a panel body its own scroll
+   box (`.panel__body > * { overflow-x: auto }`), so a wide table scrolls
+   inside its card instead of stretching the page. A scroll box also CLIPS:
+   the suggestions list hangs below the search field, outside its form
+   group, and was cut off entirely — the search ran, the results arrived,
+   and nothing appeared. This one group has nothing wide in it and must
+   let its list out. */
+.panel__body > .form-group.addr-search { overflow: visible !important; }

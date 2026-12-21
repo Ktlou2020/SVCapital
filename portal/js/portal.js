@@ -2351,74 +2351,7 @@ function printStatement() {
 
 
 /* ─── Profile ─── */
-function _initAddressSearch(searchId, dropId, fields) {
-  const searchEl = document.getElementById(searchId);
-  const dropEl   = document.getElementById(dropId);
-  if (!searchEl || !dropEl) return;
-
-  let _timer = null;
-  let _results = [];
-
-  const _hide = () => { dropEl.style.display = 'none'; };
-
-  const _show = items => {
-    _results = items;
-    if (!items.length) { _hide(); return; }
-    dropEl.innerHTML = items.map((r, i) => {
-      const line1 = [r.housenumber, r.street].filter(Boolean).join(' ') || r.city || r.formatted || '';
-      const line2 = [r.suburb || r.quarter, r.city || r.town, r.postcode].filter(Boolean).join(', ');
-      return `<div data-idx="${i}" style="padding:9px 14px;cursor:pointer;font-size:0.82rem;border-bottom:1px solid rgba(255,255,255,0.06);transition:background 0.12s" onmouseover="this.style.background='rgba(237,165,255,0.12)'" onmouseout="this.style.background=''">
-        <div style="font-weight:600;color:#e8edf2">${_esc(line1)}</div>
-        ${line2 ? `<div style="font-size:0.74rem;color:#8aa0b8;margin-top:2px">${_esc(line2)}</div>` : ''}
-      </div>`;
-    }).join('');
-    dropEl.style.display = 'block';
-  };
-
-  const _fill = r => {
-    const _s = (id, val) => { const el = document.getElementById(id); if (el && val != null) el.value = val; };
-    if (fields.street)   _s(fields.street,  [r.housenumber, r.street].filter(Boolean).join(' '));
-    if (fields.suburb)   _s(fields.suburb,   r.suburb || r.quarter || r.neighbourhood || '');
-    if (fields.city)     _s(fields.city,     r.city || r.town || r.municipality || '');
-    if (fields.postal)   _s(fields.postal,   r.postcode || '');
-    if (fields.province) {
-      const sel = document.getElementById(fields.province);
-      if (sel && r.state) {
-        const opt = [...sel.options].find(o => o.value.toLowerCase() === r.state.toLowerCase() || o.text.toLowerCase() === r.state.toLowerCase());
-        if (opt) opt.selected = true;
-      }
-    }
-    _hide();
-    searchEl.value = '';
-    if (!_profileHydrating) _persistProfileDraft();
-  };
-
-  searchEl.addEventListener('input', () => {
-    clearTimeout(_timer);
-    const q = searchEl.value.trim();
-    if (q.length < 3) { _hide(); return; }
-    _timer = setTimeout(async () => {
-      try {
-        const token = localStorage.getItem('svc_token');
-        const r = await fetch(`/api/address/autocomplete?q=${encodeURIComponent(q)}`, {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
-        });
-        if (!r.ok) return;
-        const d = await r.json();
-        _show(d.results || []);
-      } catch (_) {}
-    }, 300);
-  });
-
-  dropEl.addEventListener('mousedown', e => {
-    const row = e.target.closest('[data-idx]');
-    if (row) { e.preventDefault(); _fill(_results[+row.dataset.idx]); }
-  });
-
-  document.addEventListener('click', e => {
-    if (!searchEl.contains(e.target) && !dropEl.contains(e.target)) _hide();
-  });
-}
+/* _initAddressSearch lives in js/portal-core.js, so the app has it too. */
 
 async function saveProfile() {
   const inv = PORTAL.investor;

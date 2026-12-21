@@ -51,8 +51,11 @@ console.log('\nwithout a database');
   ok('the upload endpoint has a body limit that fits a 5 MB file',
      /stokvels\\\/\[\^\/\]\+\\\/documents\$\/, express\.json\(\{ limit: '15mb' \}\)/.test(read('server/index.js')));
   const SIGNUP = read('signup.html');
+  /* Through the API base. This used to require the page-relative form,
+     fetch('/api/invite-preview/' + …), which is the server on the web and
+     the phone itself inside the app — where an invited person saw nothing. */
   ok('sign-up reads the invitation from its link',
-     /fetch\('\/api\/invite-preview\/' \+ encodeURIComponent\(id\)\)/.test(SIGNUP));
+     /fetch\(\(window\.__SVC_API_BASE__ \|\| '\/api\/'\) \+ 'invite-preview\/' \+ encodeURIComponent\(id\)\)/.test(SIGNUP));
   ok('and lands an invited person on My Groups',
      /window\.__SVINVITE \? '\/portal\/index\.html\?view=groups'/.test(SIGNUP));
   ok('the preview endpoint is rate-limited',

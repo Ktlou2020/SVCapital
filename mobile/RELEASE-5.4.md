@@ -166,24 +166,52 @@ Found and fixed, all in this build:
   product's benchmark before the pool's own target. It now matches the web:
   the pool's target, under "target return".
 
-Still different from the web, and NOT fixed in this build:
-
-- **No street address on the profile.** The web profile has street, suburb
-  and postal code with an address search; the app's has city and province
-  only.
-- **No ID-document type on the KYC upload.** The web asks which kind of ID is
-  being uploaded; the app sends none.
-- **Six libraries are fetched from a public CDN** (charts, PDF, QR code)
-  before the page can draw, with nothing bundled as a fallback. On a poor
-  connection the app waits on them.
-- **The iOS permission list promises more than the app does.** It declares a
-  location purpose ("to comply with financial regulations") and a Face ID
-  purpose; the app asks for neither. Sign-in also saves a spare copy of the
-  session for a biometric sign-in that does not exist.
+The four differences from the web listed here on 17 December were closed on
+21 December — see the next section.
 
 `scripts/check-app-bundle-wiring.cjs` now holds the first list: every tap
 handler in the app names a function the app has, and the shared code writes to
 no element the app's page lacks.
+
+---
+
+## The remaining gaps, closed — 21 December
+
+All in this build (96). Driven again at Pixel and iPhone sizes afterwards,
+this time with the real libraries rather than stand-ins: no script error, and
+no request to any server but the API, Paystack and analytics.
+
+- **Nothing is fetched from a CDN at launch.** Chart.js, jsPDF and its tables,
+  html2canvas, Font Awesome and the three typefaces are carried in the app
+  (about 1.8 MB). The build rewrites each tag and refuses a CDN address it
+  does not know.
+- **The profile takes a full address** — search, street, suburb, postal code —
+  saved to the same fields as the web.
+- **An ID can be uploaded.** The dialog now asks which kind of ID, which the
+  upload has always required; without it the app could not submit one.
+  "Selfie" is no longer offered.
+- **Six calls that went to the phone instead of the server now reach it:**
+  viewing an agreement, the "already registered" ID check and the address
+  search at sign-up, an invitation's details, and two funnels' analytics.
+- **The app claims only what it does.** The Face ID and location purpose
+  strings are gone from iOS, the two biometric permissions from Android, and
+  sign-in no longer keeps a spare copy of the session (the app deletes the one
+  an older build left). The iOS privacy manifest now declares the address, the
+  identity documents, the ID number and analytics.
+- **The 2FA setup code is drawn on the phone.** It was being drawn by an
+  outside service, with the client's secret in the request — on the web as
+  well. See `scripts/check-2fa-secret-stays-home.cjs`.
+
+**Before submitting, two store forms must agree with the build**, and only a
+person with the store accounts can fill them in:
+
+- App Store Connect → App Privacy: add Physical Address, Photos or Videos,
+  Other Data (ID number) under App Functionality, and Product Interaction
+  under Analytics — all linked to the user, none used for tracking.
+- Google Play Console → Data safety: the same four.
+
+Held by `check-app-vendored`, `check-app-parity` and
+`check-2fa-secret-stays-home`.
 
 ---
 

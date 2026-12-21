@@ -1,0 +1,370 @@
+{
+  "_comment": [
+    "Third-party files the app carries instead of fetching from a CDN at launch.",
+    "Each was copied unmodified out of the npm package named, at the version named.",
+    "scripts/check-app-vendored.cjs verifies every hash, so a file edited here by hand fails the suite.",
+    "To update one: install the new version from npm, copy the file, and update its entry."
+  ],
+  "files": [
+    {
+      "file": "mobile/src/vendor/chartjs/chart.umd.js",
+      "package": "chart.js",
+      "version": "4.4.0",
+      "from": "dist/chart.umd.js",
+      "bytes": 204948,
+      "sha256": "321e3a3fa98da4aaa957d10be57cbb514de0989eed8f9d726b5d05902cd01904"
+    },
+    {
+      "file": "mobile/src/vendor/html2canvas/html2canvas.min.js",
+      "package": "html2canvas",
+      "version": "1.4.1",
+      "from": "dist/html2canvas.min.js",
+      "bytes": 198689,
+      "sha256": "e87e550794322e574a1fda0c1549a3c70dae5a93d9113417a429016838eab8cb"
+    },
+    {
+      "file": "mobile/src/vendor/jspdf/jspdf.umd.min.js",
+      "package": "jspdf",
+      "version": "2.5.1",
+      "from": "dist/jspdf.umd.min.js",
+      "bytes": 364463,
+      "sha256": "98ccf17aa10c20bb1301762618fcc9b6ab3a4e7f26b6071d64d0b41154df3875"
+    },
+    {
+      "file": "mobile/src/vendor/jspdf/jspdf.plugin.autotable.min.js",
+      "package": "jspdf-autotable",
+      "version": "3.8.2",
+      "from": "dist/jspdf.plugin.autotable.min.js",
+      "bytes": 38976,
+      "sha256": "27a9c3b61843c6312b87f142d40fe77c0f0f054c9f3cdeccc4bfd5f3322859c8"
+    },
+    {
+      "file": "mobile/src/vendor/fontawesome/css/all.min.css",
+      "package": "@fortawesome/fontawesome-free",
+      "version": "6.5.0",
+      "from": "css/all.min.css",
+      "bytes": 102526,
+      "sha256": "c880eb3d25c765d399840aa204fec22b3230310991089f14781f09a35ed80b8a"
+    },
+    {
+      "file": "mobile/src/vendor/fontawesome/webfonts/fa-solid-900.woff2",
+      "package": "@fortawesome/fontawesome-free",
+      "version": "6.5.0",
+      "from": "webfonts/fa-solid-900.woff2",
+      "bytes": 156532,
+      "sha256": "f4c5a5b297e623bc159679563a4d1eb16e409ca3b57698fbc00fd2c907dadae0"
+    },
+    {
+      "file": "mobile/src/vendor/fontawesome/webfonts/fa-regular-400.woff2",
+      "package": "@fortawesome/fontawesome-free",
+      "version": "6.5.0",
+      "from": "webfonts/fa-regular-400.woff2",
+      "bytes": 25480,
+      "sha256": "3a74c08d486310c03731b458616f0172375fe3780e96165f8a1adc02d1355eaa"
+    },
+    {
+      "file": "mobile/src/vendor/fontawesome/webfonts/fa-brands-400.woff2",
+      "package": "@fortawesome/fontawesome-free",
+      "version": "6.5.0",
+      "from": "webfonts/fa-brands-400.woff2",
+      "bytes": 116672,
+      "sha256": "b66b3da5ff7b2db79b6cb5a22c3e762e2bf16958a11987e69eeb1980bbbcdfb0"
+    },
+    {
+      "file": "mobile/src/vendor/fontawesome/webfonts/fa-v4compatibility.woff2",
+      "package": "@fortawesome/fontawesome-free",
+      "version": "6.5.0",
+      "from": "webfonts/fa-v4compatibility.woff2",
+      "bytes": 4796,
+      "sha256": "33e73fb0656f23945b0d160507dba4dbcd315c3c18eedd0c1fd128ba88272b41"
+    },
+    {
+      "file": "js/vendor/qrcode.js",
+      "package": "qrcode",
+      "version": "1.5.1",
+      "from": "build/qrcode.js",
+      "bytes": 23468,
+      "sha256": "ba588dfaf738bf8980e5da3b680ab1ce3f205af7577454c16f9c0506fe744df4"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-300-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-300-normal.woff2",
+      "bytes": 5524,
+      "sha256": "33ff412e573782b800c68bb81a6be6f987ad40c36b681aeeaf188e723a9fc46c"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-300-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-300-normal.woff2",
+      "bytes": 7840,
+      "sha256": "78bc3aa78faec288bbb3bf26c9a0fa4eb67b1e69da94a17233c5cab60525efdb"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-400-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-400-normal.woff2",
+      "bytes": 5644,
+      "sha256": "0b1fcab42c18b69bcfe9ce4799fcbff5af1621c53ffcfdc4723c6f5ec4ee3ffb"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-400-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-400-normal.woff2",
+      "bytes": 7884,
+      "sha256": "7d93459d86585bfcdbb7e0376056226adb25821ee54b96236fe2123e9560929f"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-400-italic.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-400-italic.woff2",
+      "bytes": 5964,
+      "sha256": "1e91b430ebe5aa347934e70dcd76ca3c594e34d41d14ba3e2f1a7e1dcbc0cfc6"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-400-italic.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-400-italic.woff2",
+      "bytes": 8668,
+      "sha256": "50d0c1742d80ac71f4cde20e8c04d41a24806af342831f479938b527fbff0972"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-500-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-500-normal.woff2",
+      "bytes": 5484,
+      "sha256": "af5fda16a19169e029a132374616728e1bf326d90bef5a552395c5053e21cd0f"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-500-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-500-normal.woff2",
+      "bytes": 7748,
+      "sha256": "cd36de204aca2d5fa263a731f7c20009b5e3d754ba1f1e03c33e93a48f3e7446"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-600-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-600-normal.woff2",
+      "bytes": 5524,
+      "sha256": "bb1f2d582e7fba586ab70c91ef062d3becaf78b887654953863521b73665d171"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-600-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-600-normal.woff2",
+      "bytes": 8000,
+      "sha256": "f4e80d9dfd374d02989b87a27b5ed4cb78fbb177c27f1478e9a8b0afb7513149"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-700-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-700-normal.woff2",
+      "bytes": 5432,
+      "sha256": "ccfd87f69ef00d811da3d06488cec4e79ec99d289cfbcbe4be42031cecae775a"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-700-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-700-normal.woff2",
+      "bytes": 7816,
+      "sha256": "9338e65fc077355c7a87ae0d64cc101e23b9bf8ad78ae65f0f319c857311b526"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-800-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-800-normal.woff2",
+      "bytes": 5492,
+      "sha256": "a72eccfa6cfa9c26b4004e98dbf8592ea0fb3704b2fc749e8bd60a996e2e5a7c"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-800-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-800-normal.woff2",
+      "bytes": 7824,
+      "sha256": "60bf0aba6526436f3930c58c12047687fbb6bff4dd180cce4613458ed3439ea2"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-ext-900-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-ext-900-normal.woff2",
+      "bytes": 5380,
+      "sha256": "0270140e6150b816366ba81ba043edb066089bea037a34516105d281722e772f"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/poppins-latin-900-normal.woff2",
+      "package": "@fontsource/poppins",
+      "version": "5.3.1",
+      "from": "files/poppins-latin-900-normal.woff2",
+      "bytes": 7632,
+      "sha256": "17ea10196a490a8d3b8da162c7d4af9c301c5229f70af90dad6fa33eb951d83f"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-ext-300-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-ext-300-normal.woff2",
+      "bytes": 35880,
+      "sha256": "b11def546ac052fad7993e39c53801b55af99b0fd51a9ac0e72884b5c3fcaa3f"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-300-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-300-normal.woff2",
+      "bytes": 23916,
+      "sha256": "be0276550393a72b94d673505567dceba801511d5e1ca5a87793190dc5d5a6ca"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-ext-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-ext-400-normal.woff2",
+      "bytes": 35000,
+      "sha256": "6744a7f509ebc6ab220a6cd4ea77e898adf014f03d88dcda5d45d8a9feefb4e9"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-400-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-400-normal.woff2",
+      "bytes": 23664,
+      "sha256": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-ext-500-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-ext-500-normal.woff2",
+      "bytes": 36024,
+      "sha256": "2c6fbc42d315528beb06c1096df45487bf4186c4b78b8111d12c9c951f8acca2"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-500-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-500-normal.woff2",
+      "bytes": 24272,
+      "sha256": "f3779f1efccc4bdcdf9c0a02ab95bf6bd092ed09c48c08cedc725889edd1d19f"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-ext-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-ext-600-normal.woff2",
+      "bytes": 36260,
+      "sha256": "e4bdf67b0cd15ca9e184509275be95db942195d3cc2b17f6a0452f2adf75d0bf"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-600-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-600-normal.woff2",
+      "bytes": 24452,
+      "sha256": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-ext-700-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-ext-700-normal.woff2",
+      "bytes": 36244,
+      "sha256": "143f9504f1377012aa3e39c90c4354ef429cb0494b9ac0e1437f1a81e5412236"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-700-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-700-normal.woff2",
+      "bytes": 24356,
+      "sha256": "6f56409fd3d64bb85f7d070bce20749db2d66b6d63cec586cc22d1c761be2491"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-ext-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-ext-800-normal.woff2",
+      "bytes": 36128,
+      "sha256": "eade55593308b9e4916dd7f47826929ce3e40cad85a2b338d56e5fd1e7bf8e5e"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-800-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-800-normal.woff2",
+      "bytes": 24400,
+      "sha256": "a7d0a50f15d389cad679238466bdb5fc9787aa0715719064ce25abaff042820d"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-ext-900-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-ext-900-normal.woff2",
+      "bytes": 35328,
+      "sha256": "de536299a1eeca46fe494787380486ec890627e0d50e1be18ef6001cbd1e5105"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/inter-latin-900-normal.woff2",
+      "package": "@fontsource/inter",
+      "version": "5.3.2",
+      "from": "files/inter-latin-900-normal.woff2",
+      "bytes": 23900,
+      "sha256": "d5c0ed7b8b5dde97d48b97947d740bbd8ad3ba9f2c5cc6b8280f16acba2d828e"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/dm-serif-display-latin-ext-400-normal.woff2",
+      "package": "@fontsource/dm-serif-display",
+      "version": "5.3.1",
+      "from": "files/dm-serif-display-latin-ext-400-normal.woff2",
+      "bytes": 10804,
+      "sha256": "3af47815d6183efcee27a5717970acfe31153365e9b842e62d30c04e86c0613a"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/dm-serif-display-latin-400-normal.woff2",
+      "package": "@fontsource/dm-serif-display",
+      "version": "5.3.1",
+      "from": "files/dm-serif-display-latin-400-normal.woff2",
+      "bytes": 24744,
+      "sha256": "fdf61e20fd2c0108e0ea28da4daca0035205b4b7fc031a3974b865b704de160a"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/dm-serif-display-latin-ext-400-italic.woff2",
+      "package": "@fontsource/dm-serif-display",
+      "version": "5.3.1",
+      "from": "files/dm-serif-display-latin-ext-400-italic.woff2",
+      "bytes": 11124,
+      "sha256": "e026521e59b7b3e5d3257cc76069916111683b97c24e75f0c7a9f07621aa9460"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/files/dm-serif-display-latin-400-italic.woff2",
+      "package": "@fontsource/dm-serif-display",
+      "version": "5.3.1",
+      "from": "files/dm-serif-display-latin-400-italic.woff2",
+      "bytes": 24572,
+      "sha256": "ed8b291611e32fa2d2900488dd48fc95faf0957b2ef7ddf1527e8d21dd9cf2df"
+    },
+    {
+      "file": "mobile/src/vendor/fonts/fonts.css",
+      "package": "(generated from @fontsource css)",
+      "version": "-",
+      "from": "-",
+      "bytes": 11635,
+      "sha256": "c439e29216146f3c27da16adf0d473c3883e42f4951a0639ccada0daf0752e53"
+    }
+  ]
+}

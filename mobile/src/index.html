@@ -27,7 +27,12 @@
   <link href="https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,400&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.0/css/all.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+  <!-- Served by us, not a CDN. This draws the code that carries a client's
+       two-factor secret. The CDN address it used to have (qrcode@1.5.3/build/…)
+       never existed — that version was published without its browser file —
+       so the library never loaded, and the code that falls back when it is
+       missing sent the secret to an outside QR service instead. -->
+  <script src="../js/vendor/qrcode.js?v=1"></script>
   <script src="https://js.paystack.co/v2/inline.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
@@ -71,8 +76,8 @@
     window.__SVC_NATIVE__ = true;
     window.__SVC_API_BASE__ = 'https://svcapital-production.up.railway.app/api/';
   </script>
-  <script src="/js/native.js?v=1"></script>
-  <link rel="stylesheet" href="/css/mobile-app.css?v=27">
+  <script src="/js/native.js?v=2"></script>
+  <link rel="stylesheet" href="/css/mobile-app.css?v=28">
   <!-- Kill viewFadeIn animation synchronously before first paint — prevents Android WebView blank screen -->
   <script>
   (function(){
@@ -834,8 +839,21 @@
                 </div>
                 <div class="form-group"><label class="form-label">Email</label><input type="email" class="form-input" id="profEmail" /></div>
                 <div class="form-group"><label class="form-label">Phone</label><input type="text" class="form-input" id="profPhone" /></div>
+                <div class="form-group addr-search" style="position:relative;z-index:10">
+                  <label class="form-label">Address Search <span style="color:var(--text-muted);font-weight:400;text-transform:none;letter-spacing:0">(auto-fills fields below)</span></label>
+                  <input type="text" class="form-input" id="profAddressSearch" placeholder="Start typing your address…" autocomplete="off" />
+                  <div id="profAddressDrop" style="display:none;position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:9999;background:#303030;border:1px solid rgba(237,165,255,0.25);border-radius:8px;box-shadow:0 8px 32px rgba(0,0,0,0.5);overflow:hidden"></div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Street Address</label>
+                  <input type="text" class="form-input" id="profStreetAddress" placeholder="e.g. 10 Main Road" autocomplete="street-address" />
+                </div>
                 <div class="form-row form-row--2">
-                  <div class="form-group"><label class="form-label">City</label><input type="text" class="form-input" id="profCity" /></div>
+                  <div class="form-group"><label class="form-label">Suburb</label><input type="text" class="form-input" id="profSuburb" placeholder="e.g. Sandton" /></div>
+                  <div class="form-group"><label class="form-label">City</label><input type="text" class="form-input" id="profCity" placeholder="e.g. Johannesburg" /></div>
+                </div>
+                <div class="form-row form-row--2">
+                  <div class="form-group"><label class="form-label">Postal Code</label><input type="text" class="form-input" id="profPostalCode" placeholder="e.g. 2196" inputmode="numeric" maxlength="10" /></div>
                   <div class="form-group"><label class="form-label">Province</label>
                     <select class="form-select" id="profProvince">
                       <option value="">Select province</option>
@@ -3045,14 +3063,25 @@
       </p>
       <div class="form-group">
         <label class="form-label">Document Type <span style="color:#ef4444">*</span></label>
-        <select class="form-select" id="kycDocType">
+        <select class="form-select" id="kycDocType" onchange="_kycDocTypeChanged(this.value)">
           <option value="">— Select document type —</option>
           <option value="id_document">South African ID / Passport</option>
           <option value="proof_of_address">Proof of Address (bank statement, utility bill)</option>
           <option value="proof_of_bank">Proof of Bank Account (confirmation letter / statement)</option>
-          <option value="selfie">Selfie / Liveness Photo</option>
           <option value="tax_certificate">Tax Certificate (IT3b)</option>
           <option value="other">Other Supporting Document</option>
+        </select>
+      </div>
+      <!-- Which identity document it is. The shared upload code refuses an
+           identity document without this, and the app's dialog did not have
+           it — so from the app an ID could not be submitted at all. -->
+      <div class="form-group" id="kycDocSubtypeGroup" style="display:none">
+        <label class="form-label">ID Document Type <span style="color:#ef4444">*</span></label>
+        <select class="form-select" id="kycDocSubtype">
+          <option value="">— Select —</option>
+          <option value="rsa_id">South African ID (Green Book / Smart Card)</option>
+          <option value="passport">Passport</option>
+          <option value="asylum_permit">Asylum Seeker / Refugee Permit</option>
         </select>
       </div>
       <div class="form-group">
@@ -3062,7 +3091,7 @@
           <div style="font-size:0.85rem;font-weight:600;color:#1a1a1a">Click to browse or drag & drop</div>
           <div style="font-size:0.72rem;color:#9ca3af;margin-top:4px">JPG, PNG or PDF · Max 10 MB</div>
         </div>
-        <input type="file" id="kycFileInput" accept="image/*,.pdf" style="display:none" onchange="_kycFileSelected(this.files[0])">
+        <input type="file" id="kycFileInput" accept="image/*,.pdf" style="display:none" required onchange="_kycFileSelected(this.files[0])">
         <div id="kycFileStatus" style="display:none;margin-top:10px;padding:10px 12px;background:rgba(34,197,94,0.07);border:1px solid rgba(34,197,94,0.25);border-radius:8px;align-items:center;gap:10px">
           <i class="fa-solid fa-file-check" style="color:#22c55e;font-size:1rem"></i>
           <span id="kycFileName" style="font-size:0.82rem;color:#1a1a1a;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
@@ -3124,10 +3153,10 @@
   </div>
 </nav>
 
-<script src="../js/api.js?v=33"></script>
-<script src="../js/portal-core.js?v=105"></script>
+<script src="../js/api.js?v=34"></script>
+<script src="../js/portal-core.js?v=106"></script>
 <script src="../js/investor-documents.js?v=14"></script>
-<script src="js/portal.js?v=72"></script>
+<script src="js/portal.js?v=73"></script>
 <!-- sv-intelligence.js hidden -->
 <script>
 if ('serviceWorker' in navigator && !window.__SVC_NATIVE__) {

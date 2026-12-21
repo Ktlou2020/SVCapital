@@ -274,7 +274,10 @@ function _profileFields() {
     first_name: document.getElementById('profFirstName')?.value?.trim() || '',
     last_name: document.getElementById('profLastName')?.value?.trim() || '',
     phone: document.getElementById('profPhone')?.value?.trim() || '',
+    street_address: document.getElementById('profStreetAddress')?.value?.trim() || '',
+    suburb: document.getElementById('profSuburb')?.value?.trim() || '',
     city: document.getElementById('profCity')?.value?.trim() || '',
+    postal_code: document.getElementById('profPostalCode')?.value?.trim() || '',
     province: document.getElementById('profProvince')?.value || '',
     risk_profile: document.querySelector('input[name="riskProf"]:checked')?.value || '',
   };
@@ -287,7 +290,10 @@ function _applyProfileDraft(data) {
   set('profFirstName', data.first_name || '');
   set('profLastName', data.last_name || '');
   set('profPhone', data.phone || '');
+  set('profStreetAddress', data.street_address || '');
+  set('profSuburb', data.suburb || '');
   set('profCity', data.city || '');
+  set('profPostalCode', data.postal_code || '');
   set('profProvince', data.province || '');
   if (data.risk_profile) {
     const radio = document.querySelector(`input[name="riskProf"][value="${data.risk_profile}"]`);
@@ -300,11 +306,16 @@ function _applyProfileDraft(data) {
 function bindProfileDraft() {
   if (document.body.dataset.profileDraftBound === '1') return;
   document.body.dataset.profileDraftBound = '1';
-  ['profFirstName','profLastName','profPhone','profCity','profProvince'].forEach(id => {
+  ['profFirstName','profLastName','profPhone','profStreetAddress','profSuburb','profCity','profPostalCode','profProvince'].forEach(id => {
     const el = document.getElementById(id);
     if (!el) return;
     el.addEventListener('input', () => { if (!_profileHydrating) _persistProfileDraft(); });
     el.addEventListener('change', () => { if (!_profileHydrating) _persistProfileDraft(); });
+  });
+  /* The search itself is the shared one in js/portal-core.js. */
+  _initAddressSearch('profAddressSearch', 'profAddressDrop', {
+    street: 'profStreetAddress', suburb: 'profSuburb',
+    city: 'profCity', postal: 'profPostalCode', province: 'profProvince',
   });
   document.querySelectorAll('input[name="riskProf"]').forEach(el => {
     el.addEventListener('change', () => { if (!_profileHydrating) _persistProfileDraft(); });
@@ -2639,6 +2650,11 @@ async function saveProfile() {
     last_name:  lastName,
     phone:      phone || inv.phone,
     address:    city || inv.address,
+    /* The same three the web portal sends. Without them a client using the
+       app had a city and a province and nothing else on file. */
+    street_address: document.getElementById('profStreetAddress')?.value?.trim() || null,
+    suburb:         document.getElementById('profSuburb')?.value?.trim() || null,
+    postal_code:    document.getElementById('profPostalCode')?.value?.trim() || null,
     province:   document.getElementById('profProvince')?.value || inv.province,
     risk_profile: risk,
   };
@@ -3870,7 +3886,10 @@ function renderRiskProfile() {
   _set('profLastName',  inv.last_name);
   _set('profEmail',     inv.email);
   _set('profPhone',     inv.phone);
+  _set('profStreetAddress', inv.street_address || '');
+  _set('profSuburb',        inv.suburb || '');
   _set('profCity',      inv.address || inv.city);
+  _set('profPostalCode',    inv.postal_code || '');
 
   // Province dropdown: select matching option
   const provSel = document.getElementById('profProvince');

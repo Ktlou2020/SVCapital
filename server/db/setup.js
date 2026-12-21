@@ -6761,6 +6761,35 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("85. Announce the address and ID type in the app", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'portal','staff','fa-mobile-screen', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['app-address-id-type-2026-12',
+         'The app now takes a full address, and an ID can be uploaded from it',
+         'WHAT CHANGED. Two things a client could do on the website and not in the app.\u000A'
+         + '• ADDRESS. The app\u2019s profile had city and province only. It now has the same '
+         + 'address search, street address, suburb and postal code as the website, saved to the '
+         + 'same place.\u000A'
+         + '• IDENTITY DOCUMENTS. Uploading an ID from the app did not work: the upload asks '
+         + 'which kind of ID it is (SA ID, passport, or asylum permit), and the app had nowhere '
+         + 'to answer. It has now. The app also no longer offers \u201CSelfie\u201D as a '
+         + 'document type, which the website stopped offering some time ago.\u000A\u000A'
+         + 'WHO HAS IT. Clients on app version 5.4 (build 96) or later, once that build is in '
+         + 'the stores. A client on an older version still sees the old profile and still cannot '
+         + 'upload an ID from the app \u2014 ask them to update, or to use the website for that '
+         + 'one step.\u000A\u000A'
+         + 'IF A CLIENT SAYS THE APP WOULD NOT TAKE THEIR ID, that was this, and it is not '
+         + 'something they did wrong.',
+         'In the app: Profile \u2192 Personal Information \u2192 Address Search. And Profile \u2192 '
+         + 'Upload Document \u2192 Document Type \u201CSouth African ID / Passport\u201D \u2192 ID '
+         + 'Document Type. What a client enters shows where it always has: Console \u2192 Clients '
+         + '\u2192 open a client \u2192 Street Address, and the KYC queue for the document.']);
+      if (rowCount) console.log('✅ Announced the address and ID type in the app.');
+    });
+
     await step("84. Announce that scan alerts are now one daily summary", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

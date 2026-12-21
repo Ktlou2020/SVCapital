@@ -112,6 +112,36 @@ one, check whether the difference is something `build.js` already injects —
 it adds the Capacitor native config to every HTML file it copies. Delete a
 file from `mobile/src/` to hand it back to the shared layer.
 
+**The app loads nothing it could carry.** Charts, PDF, screenshots, icons and
+fonts are copies in `mobile/src/vendor/` (what each is, and its hash, in
+`VENDORED.json`); `mobile/scripts/vendored.js` points each CDN tag at its copy
+as the bundle is built, so the pages themselves still name the CDN and the web
+is untouched. **The build fails on a CDN address it does not know.** To add a
+library: install it from npm, copy the file in, add it to `LOCAL` and to
+`VENDORED.json`. The only hosts a page may still load from are in
+`STILL_REMOTE`, each with its reason (Paystack's card form; analytics).
+
+**Inside the app, `/api/…` is an address on the phone.** Shared code that
+calls the server must go through `API._fetch`, or build the address as
+`(window.__SVC_API_BASE__ || '/api/') + 'path'`. A page-relative call works on
+the web, fails silently in the app, and looks fine in review.
+`check-app-parity` reads every script the app loads for one.
+
+**The app declares only what it does.** A purpose string in
+`ios-config/…/Info.plist`, a permission in the Android manifest, and a data
+type in `PrivacyInfo.xcprivacy` are each a claim a store reviewer tests and a
+client reads. Add one in the change that adds the feature, never ahead of it;
+`check-app-parity` has the table of what entitles the app to each.
+
+## Two-Factor Secrets
+The QR code shown when a client sets up 2FA encodes the secret itself. It is
+drawn on the device by `js/vendor/qrcode.js`, a file this site serves, and by
+nothing else: if it cannot be drawn the client types the key in. Never draw it
+with an outside service — the secret would be in the address of the request.
+That is exactly what the portal did until 21 December 2026 (see
+`check-2fa-secret-stays-home.cjs`), and the security policy no longer admits
+any image host that could do it.
+
 ## Web Portal Versioning
 Bump `portal/index.html` query string (`js/portal.js?v=N`) with every web portal JS change.
 

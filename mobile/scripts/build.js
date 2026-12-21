@@ -39,6 +39,8 @@ const WWW = (() => {
 })();
 
 // Production API URL — update if your Railway domain changes
+const { localise } = require('./vendored');
+
 const API_BASE = process.env.SVC_API_URL || 'https://svcapital-production.up.railway.app/api/';
 
 function copyDir(src, dest) {
@@ -192,6 +194,13 @@ for (const htmlFile of htmlFilesToPatch) {
     );
     // Idempotent: if already patched, the replace is a no-op
   }
+
+  // Layer 5: nothing the app needs in order to draw comes from a CDN. Each
+  // library, the icon set and the fonts are pointed at the copy the app
+  // carries; an address this does not know stops the build. See vendored.js.
+  const localised = localise(html, htmlFile);
+  if (localised !== html) console.log(`[build] Pointed ${htmlFile} at the app's own libraries, icons and fonts`);
+  html = localised;
 
   fs.writeFileSync(htmlPath, html, 'utf8');
 }

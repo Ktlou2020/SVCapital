@@ -51,8 +51,13 @@ app.use(helmet({
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc:      ["'self'", "'unsafe-inline'", 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'cdnjs.cloudflare.com'],
       fontSrc:       ["'self'", 'fonts.gstatic.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com'],
-      // Narrowed from '*' — external images only allowed from trusted chart/QR sources
-      imgSrc:        ["'self'", 'data:', 'blob:', 'api.qrserver.com', 'chart.googleapis.com', 'img.youtube.com', 'i.ytimg.com', 'www.google-analytics.com'],
+      /* Narrowed from '*'. api.qrserver.com and chart.googleapis.com were
+         admitted here as "trusted chart/QR sources"; the only thing that
+         ever used either was the two-factor setup screen, which sent the
+         client's secret to the first of them to have a QR code drawn. The
+         code is drawn on the device now (js/vendor/qrcode.js), and with
+         these gone the browser refuses anything that tries it again. */
+      imgSrc:        ["'self'", 'data:', 'blob:', 'img.youtube.com', 'i.ytimg.com', 'www.google-analytics.com'],
       /* The analytics hosts are the other half of admitting gtag: the
          script loads from googletagmanager and then POSTs its events to
          google-analytics. Allowing only the script would have swapped a

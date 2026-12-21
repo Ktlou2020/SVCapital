@@ -222,6 +222,96 @@ function _profileDraftHasValue(data) {
   return !!Object.values(data || {}).find(Boolean);
 }
 
+/* ─── Address search ───
+   Shared by the web portal and the app. It used to live in the web portal's
+   own portal.js, so the app — which carries its own copy of that file —
+   never had it, and a client using the app could not give a street address,
+   suburb or postal code at all.
+
+   Two things differ from the copy it replaces, both for the app's sake:
+   the lookup goes through the API base (a page-relative /api/ inside the
+   app is an address on the phone), and a result is chosen on `click` as
+   well as `mousedown` — a finger does not reliably produce the second. */
+function _initAddressSearch(searchId, dropId, fields) {
+  const searchEl = document.getElementById(searchId);
+  const dropEl   = document.getElementById(dropId);
+  if (!searchEl || !dropEl) return;
+
+  let _timer = null;
+  let _results = [];
+  const esc = s => (typeof Utils !== 'undefined' && Utils.esc) ? Utils.esc(s)
+    : String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+
+  const _hide = () => { dropEl.style.display = 'none'; };
+
+  const _show = items => {
+    _results = items;
+    if (!items.length) { _hide(); return; }
+    dropEl.innerHTML = items.map((r, i) => {
+      const line1 = [r.housenumber, r.street].filter(Boolean).join(' ') || r.city || r.formatted || '';
+      const line2 = [r.suburb || r.quarter, r.city || r.town, r.postcode].filter(Boolean).join(', ');
+      return `<div data-idx="${i}" style="padding:11px 14px;cursor:pointer;font-size:0.82rem;border-bottom:1px solid rgba(255,255,255,0.06);transition:background 0.12s" onmouseover="this.style.background='rgba(237,165,255,0.12)'" onmouseout="this.style.background=''">
+        <div style="font-weight:600;color:#e8edf2">${esc(line1)}</div>
+        ${line2 ? `<div style="font-size:0.74rem;color:#8aa0b8;margin-top:2px">${esc(line2)}</div>` : ''}
+      </div>`;
+    }).join('');
+    dropEl.style.display = 'block';
+  };
+
+  const _fill = r => {
+    if (!r) return;
+    const _s = (id, val) => { const el = document.getElementById(id); if (el && val != null) el.value = val; };
+    if (fields.street)   _s(fields.street,  [r.housenumber, r.street].filter(Boolean).join(' '));
+    if (fields.suburb)   _s(fields.suburb,   r.suburb || r.quarter || r.neighbourhood || '');
+    if (fields.city)     _s(fields.city,     r.city || r.town || r.municipality || '');
+    if (fields.postal)   _s(fields.postal,   r.postcode || '');
+    if (fields.province) {
+      const sel = document.getElementById(fields.province);
+      if (sel && r.state) {
+        const opt = [...sel.options].find(o => o.value.toLowerCase() === r.state.toLowerCase() || o.text.toLowerCase() === r.state.toLowerCase());
+        if (opt) opt.selected = true;
+      }
+    }
+    _hide();
+    searchEl.value = '';
+    if (typeof _profileHydrating === 'undefined' || !_profileHydrating) _persistProfileDraft();
+  };
+
+  searchEl.addEventListener('input', () => {
+    clearTimeout(_timer);
+    const q = searchEl.value.trim();
+    if (q.length < 3) { _hide(); return; }
+    _timer = setTimeout(async () => {
+      try {
+        const token = localStorage.getItem('svc_token');
+        const r = await fetch((window.__SVC_API_BASE__ || '/api/') + `address/autocomplete?q=${encodeURIComponent(q)}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!r.ok) return;
+        const d = await r.json();
+        _show(d.results || []);
+      } catch (_) {}
+    }, 300);
+  });
+
+  /* mousedown fires before the field loses focus, which is what keeps the
+     list open long enough to be chosen from with a mouse; click is what a
+     touch screen sends. Whichever arrives first fills the form, and the
+     list is hidden by then so the other finds nothing to choose. */
+  const _choose = e => {
+    const row = e.target.closest('[data-idx]');
+    if (!row || dropEl.style.display === 'none') return;
+    e.preventDefault();
+    _fill(_results[+row.dataset.idx]);
+  };
+  dropEl.addEventListener('mousedown', _choose);
+  dropEl.addEventListener('click', _choose);
+
+  document.addEventListener('click', e => {
+    if (!searchEl.contains(e.target) && !dropEl.contains(e.target)) _hide();
+  });
+}
+
 function _persistProfileDraft() {
   const data = _profileFields();
   if (!_profileDraftHasValue(data)) {
@@ -2991,7 +3081,7 @@ async function loadPaymentConfig() {
 function _trackFunnel(event_type, params = {}) {
   const token = localStorage.getItem('svc_token') || sessionStorage.getItem('svc_token');
   if (!token) return;
-  fetch('/api/analytics/invest-funnel', {
+  fetch((window.__SVC_API_BASE__ || '/api/') + 'analytics/invest-funnel', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     credentials: 'include',
@@ -9158,6 +9248,26 @@ async function toggle2FA() {
   }
 }
 
+/* Draws the two-factor setup code into `el`, locally. Returns true if it
+   drew one. Never builds an address from `uri` — see open2FASetupModal. */
+async function _draw2FAQr(el, uri) {
+  if (!el) return false;
+  try {
+    if (typeof QRCode === 'undefined' || typeof QRCode.toDataURL !== 'function') throw new Error('QR library not loaded');
+    const url = await QRCode.toDataURL(uri, { width: 180, margin: 1, color: { dark: '#000000', light: '#ffffff' } });
+    if (!/^data:image\//.test(url)) throw new Error('QR library returned something that is not an image');
+    const img = document.createElement('img');
+    img.src = url; img.width = 180; img.height = 180; img.alt = 'Two-factor setup code';
+    img.style.cssText = 'border-radius:8px;display:block';
+    el.replaceChildren(img);
+    return true;
+  } catch (_qrErr) {
+    el.style.padding = '10px 14px';
+    el.innerHTML = '<div style="font-size:0.78rem;color:#656565;max-width:220px">The code could not be drawn on this device. Type the key below into your authenticator app instead — it does the same thing.</div>';
+    return false;
+  }
+}
+
 async function open2FASetupModal() {
   const body   = document.getElementById('twoFAModalBody');
   const footer = document.getElementById('twoFAModalFooter');
@@ -9188,21 +9298,19 @@ async function open2FASetupModal() {
       <button class="btn btn--secondary" onclick="Modal.close('twoFAModal')">Cancel</button>
       <button class="btn btn--primary" onclick="confirm2FASetup()"><i class="fa-solid fa-check"></i> Enable 2FA</button>
     `;
-    // Render QR code
-    const qrEl = document.getElementById('qrCodeCanvas');
-    try {
-      if (typeof QRCode !== 'undefined' && typeof QRCode.toDataURL === 'function') {
-        // Promise-based (more reliable than callback in some browsers)
-        const url = await QRCode.toDataURL(data.uri, { width: 180, margin: 1, color: { dark: '#000000', light: '#ffffff' } });
-        qrEl.innerHTML = `<img src="${url}" width="180" height="180" style="border-radius:8px;display:block">`;
-      } else {
-        throw new Error('QRCode library not available');
-      }
-    } catch (_qrErr) {
-      // Fallback: generate QR via image service (no JS library needed)
-      const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&margin=1&data=${encodeURIComponent(data.uri)}`;
-      qrEl.innerHTML = `<img src="${qrUrl}" width="180" height="180" style="border-radius:8px;display:block" onerror="this.parentElement.innerHTML='<div style=\\'font-size:0.78rem;color:var(--text-muted)\\'>Use the manual key below to set up your authenticator app.</div>'">`;
-    }
+    /* The code is drawn HERE, on the client's own device, and nowhere else.
+       What it encodes is the two-factor secret itself: whoever holds it can
+       produce this client's codes for good.
+
+       This used to fall back, when the QR library was missing, to an <img>
+       whose address was an outside QR service with the whole secret in the
+       query string — and the library was ALWAYS missing: the page asked a
+       CDN for qrcode@1.5.3/build/qrcode.min.js, and that version was
+       published without a build/ folder. So the fallback was the only path
+       that ever ran. The library is now js/vendor/qrcode.js, served by us.
+       If it still cannot draw, the client types the key in, which every
+       authenticator app accepts. The secret is never put in an address. */
+    _draw2FAQr(document.getElementById('qrCodeCanvas'), data.uri);
   } catch (e) {
     body.innerHTML = '<div style="color:#ef4444;text-align:center;padding:20px">Failed to generate 2FA secret. Please try again.</div>';
     Toast.error('Could not set up 2FA');
@@ -10338,7 +10446,7 @@ async function viewAgreement(id) {
 
 async function _agreementHtml(id) {
   const token = Auth.getToken();
-  const res = await fetch(`/api/agreements/${encodeURIComponent(id)}/document`, {
+  const res = await fetch((window.__SVC_API_BASE__ || '/api/') + `agreements/${encodeURIComponent(id)}/document`, {
     credentials: 'include',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });

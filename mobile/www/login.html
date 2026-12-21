@@ -8,9 +8,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SV Capital — Sign In</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.0/css/all.min.css" />
+  <link rel="stylesheet" href="/vendor/fonts/fonts.css" />
+  <link rel="stylesheet" href="/vendor/fontawesome/css/all.min.css" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     :root {
@@ -744,7 +743,7 @@
 
 </div>
 
-<script src="js/api.js?v=17"></script>
+<script src="js/api.js?v=18"></script>
 <script>
   'use strict';
 
@@ -968,11 +967,10 @@
       localStorage.setItem('svc_user',  JSON.stringify(data.user));
       localStorage.setItem('svc_last_login_email', email);
 
-      // Save for biometric re-login
-      if (window.__SVC_NATIVE__) {
-        const bioRedirect = data.user?.role === 'investor' ? 'index.html' : (data.redirect || 'index.html');
-        localStorage.setItem('svc_bio_token', JSON.stringify({ token: data.token, user: data.user, redirect: bioRedirect }));
-      }
+      /* No second copy of the session is kept. This used to write the token
+         and the user into `svc_bio_token` "for biometric re-login" — a
+         feature that was never built, so nothing read it, and signing out
+         did not remove it. native.js deletes any copy an older build left. */
 
       // For investors: pre-populate the portal cache right now so the portal
       // opens to instant data. The login API call already woke the Railway server

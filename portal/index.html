@@ -23,7 +23,12 @@
   <link href="https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,400;0,500;0,600;0,700;0,800;0,900;1,400&family=DM+Serif+Display:ital@0;1&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6.5.0/css/all.min.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+  <!-- Served by us, not a CDN. This draws the code that carries a client's
+       two-factor secret. The CDN address it used to have (qrcode@1.5.3/build/…)
+       never existed — that version was published without its browser file —
+       so the library never loaded, and the code that falls back when it is
+       missing sent the secret to an outside QR service instead. -->
+  <script src="../js/vendor/qrcode.js?v=1"></script>
   <script src="https://js.paystack.co/v2/inline.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
@@ -3068,7 +3073,7 @@
   </div>
 </nav>
 
-<script src="../js/api.js?v=33"></script>
+<script src="../js/api.js?v=34"></script>
 <!-- Capacitor native bridge — detects Capacitor WebView and activates native features
      (push notifications, haptics, status bar, back button, network monitoring) -->
 <script>
@@ -3079,9 +3084,9 @@ if (window.Capacitor) {
 </script>
 <script src="/js/native.js"></script>
 <script src="../js/ledger-constants.js?v=1"></script>
-<script src="../js/portal-core.js?v=116"></script>
+<script src="../js/portal-core.js?v=117"></script>
 <script src="../js/investor-documents.js?v=14"></script>
-<script src="js/portal.js?v=147"></script>
+<script src="js/portal.js?v=148"></script>
 <!-- sv-intelligence.js hidden -->
 <script>
 // Service worker: web browsers only (not Capacitor). Handles web push notifications.

@@ -778,7 +778,7 @@ if (window.Capacitor) {
 }
 </script>
 <script src="/js/native.js"></script>
-<script src="js/api.js?v=17"></script>
+<script src="js/api.js?v=18"></script>
 <script>
   'use strict';
 
@@ -1000,10 +1000,6 @@ if (window.Capacitor) {
       localStorage.setItem('svc_user',  JSON.stringify(data.user));
       localStorage.setItem('svc_last_login_email', email);
 
-      // Save for biometric re-login
-      if (window.__SVC_NATIVE__) {
-        localStorage.setItem('svc_bio_token', JSON.stringify({ token: data.token, user: data.user, redirect: data.redirect || '/portal/' }));
-      }
 
       btnText.innerHTML = '<i class="fa-solid fa-check" style="margin-right:8px"></i>Redirecting…';
       // On native Android, bypass the /portal/ → / redirect chain and go straight

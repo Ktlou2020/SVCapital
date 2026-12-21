@@ -98,15 +98,19 @@
         <string>fetch</string>
     </array>
 
-    <!-- Privacy usage descriptions (App Store requirement) -->
+    <!-- Privacy usage descriptions (App Store requirement).
+         One for each thing the app actually asks the phone for, and no more.
+         There were two others here — Face ID ("to securely authenticate you")
+         and location ("to comply with financial regulations"). The app has
+         no biometric sign-in and never reads a location: no plugin for
+         either is installed. A purpose string for something the app does
+         not do is a claim a reviewer can test and a client can read, and
+         both were untrue. Add one back in the same change that adds the
+         feature. -->
     <key>NSCameraUsageDescription</key>
     <string>SV Capital uses your camera to scan documents for identity verification (FICA/KYC).</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>SV Capital uses your photo library to upload identity verification documents.</string>
-    <key>NSFaceIDUsageDescription</key>
-    <string>SV Capital uses Face ID to securely authenticate you into your investment account.</string>
-    <key>NSLocationWhenInUseUsageDescription</key>
-    <string>SV Capital may use your location to comply with financial regulations.</string>
 
     <!-- ATS: allow HTTPS only -->
     <key>NSAppTransportSecurity</key>
