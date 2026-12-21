@@ -110,7 +110,7 @@ let db = null, srv = null, browser = null;
     }
     ok('the flow puts the new key in no address', !/https?:\/\//.test(flow) && !/encodeURIComponent/.test(flow));
     ok('the new code is drawn by the same local drawer as first setup', /_draw2FAQr\(document\.getElementById\('qrCodeCanvas'\), data\.uri\)/.test(lift(CORE, '_tfaReplaceStep2') || ''));
-    ok('what the server sends back is escaped before it is shown', /Utils\.esc\(data\.secret\)/.test(flow) && /Utils\.esc\(c\)/.test(flow) && /Utils\.esc\(message\)/.test(flow));
+    ok('what the server sends back is escaped before it is shown', /Utils\.esc\(secret\)/.test(lift(CORE, '_tfaKeyBlock') || '') && /_tfaKeyBlock\('tfaReplaceKey', data\.secret\)/.test(flow) && /Utils\.esc\(c\)/.test(flow) && /Utils\.esc\(message\)/.test(flow));
     ok('it carries no purple', !/#eda5ff|purple/i.test(flow));
   }
 
@@ -536,6 +536,70 @@ let db = null, srv = null, browser = null;
 
     /* An address is not always given (a server older than the page, say):
        the key alone must still be usable. */
+    /* ═══ the key can be copied ═════════════════════════════════════════ */
+    console.log('\nthe key can be copied');
+    {
+      /* On a phone the authenticator app is on the same screen as the QR
+         code, so there is nothing to scan it with: the client switches apps
+         and pastes. Thirty-two characters typed by hand is where this goes
+         wrong. */
+      const K = 'KRSXG5DJNZTSA2LTEBUGC4TEEB2G6IDU';
+      await v.ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+      await v.page.evaluate(async key => {
+        await _tfaReplaceStep2({ secret: key, label: 'Dec 2026' });
+        window.__reads = 0;
+        const c = navigator.clipboard, read = c.readText.bind(c);
+        Object.defineProperty(c, 'readText', { configurable: true, value: (...a) => { window.__reads++; return read(...a); } });
+        await c.writeText('something the client copied earlier');
+      }, K);
+      const btn = v.page.locator('#twoFAModalBody button', { hasText: 'Copy key' });
+      ok('step two offers to copy the key', await btn.count() === 1 && (await v.page.evaluate(() => document.getElementById('tfaReplaceKey').textContent)) === K);
+      await btn.click();
+      await v.page.waitForTimeout(200);
+      const reads = await v.page.evaluate(() => window.__reads);
+      const got = await v.page.evaluate(() => ({ label: document.querySelector('#twoFAModalBody button span').textContent, hint: document.getElementById('tfaReplaceKeyHint').textContent,
+        hintShown: getComputedStyle(document.getElementById('tfaReplaceKeyHint')).display }));
+      ok('copying never asks to READ the clipboard', reads === 0, `${reads} read(s) — in a browser that is a permission prompt in the middle of a security step`);
+      ok('the whole key is on the clipboard, and nothing else', (await v.page.evaluate(() => navigator.clipboard.readText())) === K);
+      ok('the button says it worked, and the client is told what to do with it', got.label === 'Copied' && got.hintShown === 'block' && /paste/i.test(got.hint), JSON.stringify(got));
+      ok('the key is not left in an address, a cookie or storage by copying it', await v.page.evaluate(key => !location.href.includes(key) && !document.cookie.includes(key) && !JSON.stringify(Object.assign({}, localStorage, sessionStorage)).includes(key), K));
+
+      /* First setup has the same button. */
+      const first = await v.page.evaluate(async () => { await open2FASetupModal(); await new Promise(r => setTimeout(r, 400));
+        const el = document.getElementById('tfaSetupKey'); const b = [...document.querySelectorAll('#twoFAModalBody button')].find(x => /Copy key/.test(x.textContent));
+        if (b) b.click(); await new Promise(r => setTimeout(r, 250));
+        return { key: el ? el.textContent : null, button: !!b, clip: await navigator.clipboard.readText(), qr: !!document.querySelector('#qrCodeCanvas img') }; });
+      ok('first setup offers it too, beside its QR code', first.button && first.qr && /^[A-Z2-7]{32}$/.test(first.key || ''), JSON.stringify(first));
+      ok('…and it copies that screen\'s key, not the last one', first.clip === first.key && first.key !== K);
+
+      /* A WebView with no clipboard API: the older route. */
+      const old = await v.page.evaluate(async key => {
+        await _tfaReplaceStep2({ secret: key });
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+        let seenValue = null; const real = document.execCommand.bind(document);
+        document.execCommand = cmd => { if (cmd === 'copy') { seenValue = (document.activeElement || {}).value; return true; } return real(cmd); };
+        const r = await _tfaCopyKey('tfaReplaceKey', document.querySelector('#twoFAModalBody button'));
+        return { r, seenValue, label: document.querySelector('#twoFAModalBody button span').textContent, left: document.querySelectorAll('body > textarea').length };
+      }, K);
+      ok('where there is no clipboard API, it copies the older way', old.r === true && old.seenValue === K && old.label === 'Copied', JSON.stringify(old));
+      ok('…and leaves nothing holding the key in the page', old.left === 0);
+
+      /* Nothing can copy at all. */
+      const none = await v.page.evaluate(async key => {
+        await _tfaReplaceStep2({ secret: key });
+        document.execCommand = () => false;
+        const r = await _tfaCopyKey('tfaReplaceKey', document.querySelector('#twoFAModalBody button'));
+        return { r, label: document.querySelector('#twoFAModalBody button span').textContent, hint: document.getElementById('tfaReplaceKeyHint').textContent,
+                 selected: String(window.getSelection()).replace(/\s/g, '') };
+      }, K);
+      ok('where nothing can copy, it does not say it did', none.r === false && none.label === 'Copy key', JSON.stringify(none));
+      ok('…it selects the key and says how to copy it by hand', none.selected === K && /could not copy/i.test(none.hint) && /selected/.test(none.hint), JSON.stringify(none));
+      await v.page.evaluate(() => { delete navigator.clipboard; });
+      const fn = lift(CORE, '_tfaCopyKey') || '';
+      ok('the copier is written so that it cannot read the clipboard', !/readText/.test(fn) && /writeText: t => real\.writeText\(t\)/.test(fn));
+      ok('the key can also be selected whole with one tap', /user-select:all/.test(lift(CORE, '_tfaKeyBlock') || ''));
+    }
+
     const bare = await v.page.evaluate(async () => { await _tfaReplaceStep2({ secret: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567' });
       return { qr: !!document.getElementById('qrCodeCanvas'), key: document.getElementById('tfaReplaceKey').textContent, input: !!document.getElementById('tfaReplaceNew') }; });
     ok('with no setup address, the key is shown to type in and no empty box is left', bare.qr === false && bare.key === 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567' && bare.input === true);

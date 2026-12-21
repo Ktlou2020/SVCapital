@@ -102,7 +102,10 @@ console.log('\nthe code that draws it never builds an address');
   ok('the setup screen draws through it', /_draw2FAQr\(document\.getElementById\('qrCodeCanvas'\), data\.uri\)/.test(setup));
   ok('the setup screen itself puts the secret in no address', !/https?:\/\//.test(setup.replace(/\/\*[\s\S]*?\*\//g, '')) && !/encodeURIComponent/.test(setup));
   ok('…and neither does the drawing function', !!fn && !/https?:\/\//.test(fn) && !/encodeURIComponent/.test(fn));
-  ok('the manual key is still shown, for when a code cannot be drawn', /Or enter this key manually/.test(setup) && /\$\{data\.secret\}/.test(setup));
+  const keyBlock = lift(CORE, '_tfaKeyBlock') || '';
+  ok('the manual key is still shown, for when a code cannot be drawn',
+     /\$\{_tfaKeyBlock\('tfaSetupKey', data\.secret\)\}/.test(setup) && /Or enter this key manually/.test(keyBlock) && /\$\{Utils\.esc\(secret\)\}/.test(keyBlock));
+  ok('…and copying it puts it in no address either', !/https?:\/\//.test(keyBlock + (lift(CORE, '_tfaCopyKey') || '')));
 
   /* Run it against a stand-in page that records everything it makes. */
   const run = async QRCode => {

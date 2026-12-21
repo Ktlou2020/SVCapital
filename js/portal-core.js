@@ -9292,6 +9292,53 @@ function _render2FAResetNotice(due) {
   row.parentElement.insertBefore(box, row);
 }
 
+/* The key, for somebody who cannot or would rather not scan — and a button
+   that copies it. Typing thirty-two characters of capitals and digits from
+   one screen into another is where setting up two-factor goes wrong, and on
+   a phone the authenticator app is on the SAME screen, so there is nothing
+   to scan with at all: the client has to switch apps and paste.
+
+   One block for first setup and for replacing a key, so the two cannot
+   drift. The element named `id` holds the key and nothing else. */
+function _tfaKeyBlock(id, secret) {
+  return `
+      <div style="font-size:0.72rem;color:#656565;margin-bottom:4px">Or enter this key manually:</div>
+      <div id="${id}" style="font-family:monospace;font-size:0.85rem;font-weight:700;background:rgba(0,0,0,0.035);padding:8px 14px;border-radius:8px;letter-spacing:0.08em;word-break:break-all;user-select:all;-webkit-user-select:all">${Utils.esc(secret)}</div>
+      <button type="button" class="btn btn--secondary btn--sm" style="margin-top:8px" onclick="_tfaCopyKey('${id}', this)"><i class="fa-regular fa-copy"></i> <span>Copy key</span></button>
+      <div id="${id}Hint" role="status" style="display:none;font-size:0.72rem;color:#656565;margin-top:6px"></div>`;
+}
+
+/* Copies the key shown in `id`. Only ever WRITES to the clipboard: the
+   shared copier reads back what it wrote where it can, to check it, and in
+   a browser that read is what brings up "allow this site to see your
+   clipboard?" — the wrong question to put to somebody in the middle of a
+   security step. So it is handed a clipboard that can only write.
+
+   If nothing can copy, the key is selected instead, so the phone's or the
+   browser's own "Copy" is one tap away, and the client is told so. */
+async function _tfaCopyKey(id, btn) {
+  const el = document.getElementById(id);
+  const key = el ? el.textContent.trim() : '';
+  if (!key) return false;
+  const hint = document.getElementById(id + 'Hint');
+  const say = t => { if (hint) { hint.textContent = t; hint.style.display = 'block'; } };
+  const real = (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') ? navigator.clipboard : null;
+  let copied = false;
+  try { copied = await svcCopyToClipboard(key, real ? { clipboard: { writeText: t => real.writeText(t) } } : {}); } catch (_) { copied = false; }
+  if (copied) {
+    const label = btn && btn.querySelector('span');
+    if (label) { label.textContent = 'Copied'; setTimeout(() => { label.textContent = 'Copy key'; }, 2500); }
+    say('Copied. In your authenticator app choose “Enter a setup key” and paste it.');
+    return true;
+  }
+  try {
+    const range = document.createRange(); range.selectNodeContents(el);
+    const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+  } catch (_) {}
+  say('We could not copy it for you. The key is selected — press and hold it (or Ctrl+C) and choose Copy.');
+  return false;
+}
+
 /* Is a dialog, or the guided tour, on the screen right now? */
 function _svcDialogOpen() {
   if (document.querySelector('.modal-overlay.open, .modal-overlay.active')) return true;
@@ -9400,8 +9447,7 @@ async function _tfaReplaceStep2(data) {
     <div style="text-align:center;margin-bottom:16px">
       <p style="font-size:0.84rem;color:#656565;margin:0 0 14px">In your authenticator app, <strong style="color:#303030">add a new account</strong> and scan this code. It will appear as a second SV Capital entry${data.label ? `, marked <strong style="color:#303030">${Utils.esc(data.label)}</strong>` : ''}.</p>
       <div id="qrCodeCanvas" style="display:inline-block;background:#fff;padding:14px;border-radius:12px;margin-bottom:12px"></div>
-      <div style="font-size:0.72rem;color:#656565;margin-bottom:4px">Or enter this key manually:</div>
-      <div id="tfaReplaceKey" style="font-family:monospace;font-size:0.85rem;font-weight:700;background:rgba(0,0,0,0.035);padding:8px 14px;border-radius:8px;letter-spacing:0.08em;word-break:break-all">${Utils.esc(data.secret)}</div>
+      ${_tfaKeyBlock('tfaReplaceKey', data.secret)}
     </div>
     <div class="form-group">
       <label class="form-label" for="tfaReplaceNew">Code from the NEW entry <span style="color:#ef4444">*</span></label>
@@ -9529,8 +9575,7 @@ async function open2FASetupModal() {
           3. Enter the 6-digit code to confirm setup.
         </p>
         <div id="qrCodeCanvas" style="display:inline-block;background:#fff;padding:14px;border-radius:12px;margin-bottom:12px"></div>
-        <div style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px">Or enter this key manually:</div>
-        <div style="font-family:monospace;font-size:0.85rem;font-weight:700;background:rgba(254,194,79,0.08);padding:8px 14px;border-radius:8px;letter-spacing:0.08em;word-break:break-all">${data.secret}</div>
+        ${_tfaKeyBlock('tfaSetupKey', data.secret)}
       </div>
       <div class="form-group">
         <label class="form-label">Verification Code <span style="color:#ef4444">*</span></label>
