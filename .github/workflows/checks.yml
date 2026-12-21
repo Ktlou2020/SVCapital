@@ -68,7 +68,12 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/svctest
       DATABASE_SSL: 'false'
-      COO_PASSWORD: svc-ci-coo-seed-password
+      # NO COO_PASSWORD, on purpose. The suite is written against a database
+      # seeded without one: the "ensure the COO account" step is MEANT to fail
+      # there, and check-setup-steps proves that every step after it still
+      # runs. Setting one here seeded an account the checks do not expect and
+      # failed two of them. The runner now removes the variable itself, so a
+      # machine that has it set for other reasons gets the same answer.
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -78,11 +83,46 @@ jobs:
         run: npm ci --prefix server || npm install --prefix server --no-audit --no-fund
       - name: Install Playwright at the repo root (the checks require its module)
         run: npm install --no-save playwright --no-audit --no-fund
-      - name: Best-effort headless Chromium (browser checks SKIP without it)
-        continue-on-error: true
+      # About forty checks drive a real browser, and the runner counts a check
+      # that skips its browser half as a failure — a skip that passes is how
+      # nineteen of them went unrun for weeks. So this is not best-effort.
+      # scripts/lib/chromium.cjs finds what this installs (~/.cache/ms-playwright)
+      # and falls back to the Chrome the runner image ships with.
+      - name: Install headless Chromium for the browser checks
         run: npx playwright install --with-deps chromium
+      # check-db-backup dumps and restores with pg_dump and pg_restore. The
+      # runner image carries whatever client its distribution ships, which is
+      # newer than the server below; a newer pg_restore sends settings an older
+      # server refuses, and the restore fails. Same script the nightly backup
+      # uses, same reason. Keep the number equal to the service image's.
+      - name: Install the Postgres client that matches the service container
+        run: bash ops/backup/install-pg-client.sh 16
       - name: Build dist/ (several checks assert what the Cloudflare build carries)
         run: |
           SVC_API_ORIGIN=https://svcapital-staging.up.railway.app npm run pages:build
       - name: Run the check suite
         run: npm run check
+      # The summary names each failing check and its first few assertions.
+      # The rest — the detail under each ✗, a stack trace — is in a file on
+      # this machine that nobody can open once the job ends. Print it.
+      - name: Show what each failing check said
+        if: failure()
+        run: |
+          shopt -s nullglob
+          for f in /tmp/svc-checks-*/*.log; do
+            if grep -q '✗' "$f" || ! grep -qE '^[0-9]+ passed, 0 failed' "$f"; then
+              echo "::group::$(basename "$f" .log)"
+              grep -n -E '✗|SKIP|threw|Error' -A4 "$f" | head -80 || true
+              echo '--- last lines ---'
+              tail -15 "$f"
+              echo "::endgroup::"
+            fi
+          done
+      - name: Keep the full output of every check
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-logs
+          path: /tmp/svc-checks-*/
+          if-no-files-found: ignore
+          retention-days: 7

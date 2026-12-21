@@ -50,9 +50,16 @@ function portal(over) {
   return ctx;
 }
 
+/* A closing date that is always twelve days away. It was the literal
+   '2026-12-20', and the code under test decides whether a pool is still open
+   by comparing that date with TODAY — so on 21 December 2026 the fixture's
+   one open pool closed by itself, and nine assertions about how an open pool
+   is shown began failing with nothing in the product having changed. A date
+   in a fixture is a date the check stops working on. */
+const CLOSES = new Date(Date.now() + 12 * 86400000).toISOString().slice(0, 10);
 const POOL = over => Object.assign({
   id: 'POOL-1', product_type: 'cattle', status: 'open', name: 'Cattle Q4',
-  min_investment: 5000, annual_rate: 0.13, term_months: 12, end_date: '2026-12-20',
+  min_investment: 5000, annual_rate: 0.13, term_months: 12, end_date: CLOSES,
 }, over || {});
 const PRODUCT = over => Object.assign({
   product_type: 'cattle', label: 'Cattle Investment', is_active: true, sort_order: 1,

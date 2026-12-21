@@ -58,6 +58,20 @@ if (!process.env.DATABASE_URL) {
 
 const SSL = process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false };
 
+/* THE SUITE RUNS AGAINST A DATABASE SEEDED WITHOUT A COO PASSWORD, wherever
+   it runs. Without one, setup's "ensure the COO account" step fails — that
+   is expected (see buildTemplate) and check-setup-steps is built on it: it
+   proves the steps AFTER a failing one still run. With one, the template
+   gains a director account that no check was written to find.
+
+   The first automated run of this suite set COO_PASSWORD to get past what
+   looked like a seed error, and two checks failed for it while passing on
+   every developer's machine. The answer should not depend on what happens
+   to be in the environment, so it is removed here, for the template build
+   and for every check started from it. */
+const HAD_COO_PASSWORD = !!process.env.COO_PASSWORD;
+delete process.env.COO_PASSWORD;
+
 /* Refuse to run against anything that looks like production. The runner's whole
    job is creating and dropping databases; pointed at the wrong host that is
    not a test failure, it is an incident. */
@@ -349,6 +363,7 @@ async function buildTemplate() {
   if (SHUFFLE) checks = shuffled(checks, SEED);
 
   console.log(`\n${checks.length} check(s)${SHUFFLE ? `, shuffled with seed ${SEED}` : ', in order'}`);
+  if (HAD_COO_PASSWORD) console.log('COO_PASSWORD was set and has been ignored: the suite runs on a database seeded without one.');
 
   const swept = await sweepAbandoned();
   if (swept.length) {

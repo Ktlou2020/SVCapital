@@ -88,7 +88,20 @@ const clearStaff = async () => {
       `SELECT count(*)::int n FROM users WHERE role IN ('admin','director','fund_manager')`);
     const { rows: [{ n: realStaff }] } = await db.query(
       `SELECT count(*)::int n FROM employees WHERE level IN ('executive','lead') AND COALESCE(status,'')='active'`);
-    await db.query(`UPDATE users SET role = 'chk_parked' WHERE role IN ('admin','director','fund_manager')`);
+    /* PARKED BY SWITCHING THEM OFF, which is a thing the resolver respects and
+       the table allows. This used to set role = 'chk_parked' — and the users
+       table has a constraint on role, so that statement can only succeed
+       when it matches no rows. It "worked" for as long as the database the
+       check ran in had no staff user at all, and threw the first time one
+       did: on GitHub, 17 December 2026, where the run seeds the COO account.
+       The restore was wrong as well — it made every parked user a director,
+       whatever they had been. Ids are remembered and put back as they were. */
+    const { rows: parkedUsers } = await db.query(
+      `UPDATE users SET is_active = false
+        WHERE role IN ('admin','director','fund_manager') AND COALESCE(is_active, true) = true
+        RETURNING id`);
+    const { rows: parkedStaff } = await db.query(
+      `SELECT id, level FROM employees WHERE level IN ('executive','lead')`);
     await db.query(`UPDATE employees SET level = 'chk_parked' WHERE level IN ('executive','lead')`);
     await clearStaff();
 
@@ -287,8 +300,16 @@ const clearStaff = async () => {
 
     await clearStaff();
     await db.query(`DELETE FROM employees WHERE id = 'EMP-COO-001'`);
-    await db.query(`UPDATE users SET role = 'director' WHERE role = 'chk_parked'`).catch(() => {});
-    await db.query(`UPDATE employees SET level = 'executive' WHERE level = 'chk_parked'`).catch(() => {});
+    await db.query(`UPDATE users SET is_active = true WHERE id = ANY($1::uuid[])`, [parkedUsers.map(u => u.id)]);
+    for (const e of parkedStaff) await db.query(`UPDATE employees SET level = $1 WHERE id = $2`, [e.level, e.id]);
+    {
+      const { rows: [{ n: back }] } = await db.query(
+        `SELECT count(*)::int n FROM users WHERE id = ANY($1::uuid[]) AND is_active = true
+            AND role IN ('admin','director','fund_manager')`, [parkedUsers.map(u => u.id)]);
+      const { rows: [{ n: stuck }] } = await db.query(`SELECT count(*)::int n FROM employees WHERE level = 'chk_parked'`);
+      ok('whoever was parked for this check is back as they were', back === parkedUsers.length && stuck === 0,
+         `${back} of ${parkedUsers.length} staff users active again, ${stuck} employee(s) still parked`);
+    }
     if (realUsers || realStaff) console.log(`  (restored ${realUsers} user(s) and ${realStaff} employee(s) parked for this check)`);
 
   } catch (err) {

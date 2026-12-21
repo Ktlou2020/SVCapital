@@ -98,7 +98,11 @@ const ROOT = path.join(__dirname, '..', '..');
 
     try {
       // Fresh boot: the COO step fails without COO_PASSWORD. Everything after
-      // it must still run — that is the whole point.
+      // it must still run — that is the whole point. So the variable is
+      // removed rather than assumed absent: with one set, the step succeeds,
+      // nothing fails, and this check has nothing to prove. That is what
+      // happened the first time the suite ran on GitHub.
+      delete process.env.COO_PASSWORD;
       delete require.cache[require.resolve(path.join(ROOT, 'server', 'db', 'setup.js'))];
       delete require.cache[require.resolve(path.join(ROOT, 'server', 'db', 'pool.js'))];
       process.env.DATABASE_URL = url;
