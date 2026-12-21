@@ -106,13 +106,20 @@ git pull
 cd mobile
 npm install
 npm run add:ios              # first time on this machine only
-npm run sync                 # rebuilds www/ and copies it into ios/
-npm run apply:ios            # version 5.4 / build 96 into Info.plist
-cp ios-config/App/App/Info.plist            ios/App/App/
-cp ios-config/App/App/PrivacyInfo.xcprivacy ios/App/App/
-npm run check:ios
-npm run open:ios
+npm run open:ios             # everything below, then opens Xcode
 ```
+
+`open:ios` rebuilds `www/`, copies the app's `Info.plist` and privacy
+manifest into the project, sets iOS 15.0 and version 5.4 / build 96, runs
+`pod install`, checks the result, and opens Xcode. Needs CocoaPods
+(`sudo gem install cocoapods` or `brew install cocoapods`).
+
+**If the build fails with "deployment target … is set to 13.0"** — as the
+first 5.4 build did, on Xcode 27 — the project on that Mac was set up by an
+older copy of these scripts, which left the Podfile with two `post_install`
+hooks. CocoaPods refuses that, so the pods were never rebuilt. `git pull`
+and run `npm run open:ios` again: it repairs the Podfile and rebuilds the
+pods. In Xcode, Product → Clean Build Folder once, then build.
 
 In Xcode: confirm **General → Identity** reads Version `5.4`, Build `96` — the
 Xcode project, not the plist, is what ships, and `apply:ios` cannot reach

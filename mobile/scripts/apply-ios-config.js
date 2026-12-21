@@ -64,6 +64,26 @@ function applyTo(file, label) {
 
 if (!applyTo(TEMPLATE, 'ios-config')) die('missing mobile/ios-config/App/App/Info.plist.');
 
+/* ── What the generated project is missing ──────────────────────────────
+ * `cap add ios` writes a stock Info.plist: no camera or photo-library
+ * purpose string (the document upload crashes the moment it opens the
+ * camera without one, and the store rejects the build), none of the app's
+ * own settings, and no privacy manifest at all. The release notes said to
+ * `cp` both across by hand, between two other commands; a step a person has
+ * to remember is a step that gets missed. Copied here, every time, before
+ * the version is written into it.
+ * ─────────────────────────────────────────────────────────────────────── */
+const APP_DIR = path.dirname(PROJECT);
+if (fs.existsSync(APP_DIR)) {
+  for (const name of ['Info.plist', 'PrivacyInfo.xcprivacy']) {
+    const from = path.join(MOBILE, 'ios-config', 'App', 'App', name);
+    const to   = path.join(APP_DIR, name);
+    if (!fs.existsSync(from)) { notes.push(`ios-config has no ${name}`); continue; }
+    const want = fs.readFileSync(from);
+    if (!fs.existsSync(to) || !fs.readFileSync(to).equals(want)) { fs.writeFileSync(to, want); changes.push(`ios: ${name} copied from ios-config`); }
+  }
+}
+
 const hasProject = applyTo(PROJECT, 'ios');
 if (!hasProject) {
   notes.push('mobile/ios/ not generated — run `npm run add:ios` on macOS, then copy ios-config/ in');
@@ -88,6 +108,9 @@ if (!hasProject) {
 const SETTINGS_FILE = path.join(MOBILE, 'ios-config', 'build-settings.json');
 const PBXPROJ = path.join(MOBILE, 'ios', 'App', 'App.xcodeproj', 'project.pbxproj');
 const PODFILE = path.join(MOBILE, 'ios', 'App', 'Podfile');
+const PODS_DIR = path.join(MOBILE, 'ios', 'App', 'Pods');
+const PODS_PBX = path.join(PODS_DIR, 'Pods.xcodeproj', 'project.pbxproj');
+const podfile  = require('./ios-podfile');
 
 function readDeploymentTarget() {
   if (!fs.existsSync(SETTINGS_FILE)) return null;
@@ -122,37 +145,74 @@ function applyDeploymentTarget(target) {
   }
 
   if (fs.existsSync(PODFILE)) {
-    let pod = fs.readFileSync(PODFILE, 'utf8');
-    const orig = pod;
-    if (/^platform :ios/m.test(pod)) {
-      pod = pod.replace(/^platform :ios, ?'[0-9.]+'/m, `platform :ios, '${target}'`);
-    } else {
-      pod = `platform :ios, '${target}'\n` + pod;
-    }
-    /* Pods override the app's target unless they are told not to. Without this
-       the archive reports the LOWEST target among its pods, which is the
-       number App Store Connect reads. */
-    const HOOK_MARK = '# svc: pin pod deployment targets';
-    if (!pod.includes(HOOK_MARK)) {
-      pod += `\n${HOOK_MARK}\npost_install do |installer|\n` +
-             `  installer.pods_project.targets.each do |t|\n` +
-             `    t.build_configurations.each do |c|\n` +
-             `      c.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '${target}'\n` +
-             `    end\n  end\nend\n`;
-    } else {
-      pod = pod.replace(/(IPHONEOS_DEPLOYMENT_TARGET'\] = ')[0-9.]+(')/, `$1${target}$2`);
-    }
-    if (pod !== orig) {
-      fs.writeFileSync(PODFILE, pod);
-      changes.push(`Podfile → iOS ${target} (run \`pod install\` in mobile/ios/App)`);
+    const before = fs.readFileSync(PODFILE, 'utf8');
+    /* Inside the post_install hook Capacitor already wrote — never a second
+       one, which CocoaPods refuses. See ios-podfile.js for what that cost. */
+    const repaired = podfile.hooks(before) > 1;
+    const after = podfile.pin(before, target);
+    if (after !== before) {
+      fs.writeFileSync(PODFILE, after);
+      changes.push(repaired
+        ? `Podfile → iOS ${target}, and REPAIRED: it had two post_install hooks, which is why \`pod install\` was failing`
+        : `Podfile → iOS ${target}`);
     }
   } else {
     notes.push('mobile/ios/App/Podfile not generated — platform line not applied');
   }
 }
 
+/* ── The pods themselves ─────────────────────────────────────────────────
+ * Editing the Podfile changes nothing Xcode builds from. The Pods project is
+ * written by `pod install`, and until that runs it still holds whatever the
+ * Podfile said last time — which is how a correct app target came to sit on
+ * top of eleven pods at 13.0. So this runs it, when the pods are not what
+ * the Podfile now asks for.
+ *
+ * Only where CocoaPods is installed. Without it (a Linux machine, a check)
+ * there is no Pods project to be wrong, and it says what to run on the Mac.
+ * ─────────────────────────────────────────────────────────────────────── */
+function podsAreStale(target) {
+  const lock = path.join(MOBILE, 'ios', 'App', 'Podfile.lock');
+  const manifest = path.join(PODS_DIR, 'Manifest.lock');
+  if (!fs.existsSync(PODS_PBX) || !fs.existsSync(lock) || !fs.existsSync(manifest)) return 'the pods have not been installed';
+  const built = podfile.builtTargets(fs.readFileSync(PODS_PBX, 'utf8'));
+  const low = built.filter(v => parseFloat(v) < parseFloat(target));
+  if (low.length) return `the pods are built for iOS ${low.join(', ')}`;
+  if (fs.readFileSync(lock, 'utf8') !== fs.readFileSync(manifest, 'utf8')) return 'the list of pods has changed since they were installed';
+  /* Every plugin the Podfile names must be in the project. */
+  const named = [...fs.readFileSync(PODFILE, 'utf8').matchAll(/^\s*pod '([^']+)'/gm)].map(m => m[1]);
+  const pbx = fs.readFileSync(PODS_PBX, 'utf8');
+  const missing = named.filter(n => !new RegExp(`name = ${n};`).test(pbx) && !pbx.includes(`/* ${n} */`));
+  if (missing.length) return `the pods project is missing ${missing.join(', ')}`;
+  /* `pod install` is also what puts the privacy manifest into the app. */
+  if (fs.existsSync(path.join(APP_DIR, 'PrivacyInfo.xcprivacy')) && fs.existsSync(PBXPROJ)
+      && !/PrivacyInfo\.xcprivacy/.test(fs.readFileSync(PBXPROJ, 'utf8'))) return 'the privacy manifest is not in the Xcode project yet';
+  return null;
+}
+
+function installPods(target) {
+  if (!fs.existsSync(PODFILE) || !target) return;
+  if (process.argv.includes('--no-pods')) { notes.push('`pod install` skipped (--no-pods)'); return; }
+  const why = podsAreStale(target);
+  if (!why) return;
+  const { spawnSync } = require('child_process');
+  const has = spawnSync('pod', ['--version'], { encoding: 'utf8' });
+  if (has.error || has.status !== 0) {
+    if (process.platform === 'darwin') die(`${why}, and CocoaPods is not installed — install it (\`sudo gem install cocoapods\` or \`brew install cocoapods\`) and run \`npm run apply:ios\` again.`);
+    notes.push(`${why} — run \`pod install\` in mobile/ios/App on the Mac (CocoaPods is not installed here)`);
+    return;
+  }
+  console.log(`[apply:ios] ${why} — running \`pod install\` in ios/App …`);
+  const run = spawnSync('pod', ['install'], { cwd: path.join(MOBILE, 'ios', 'App'), stdio: 'inherit' });
+  if (run.status !== 0) die('`pod install` failed — the output above says why. Nothing will build until it succeeds.');
+  const still = podsAreStale(target);
+  if (still) die(`\`pod install\` ran but ${still}. Do not archive this.`);
+  changes.push(`pods rebuilt for iOS ${target} (\`pod install\`)`);
+}
+
 const deploymentTarget = readDeploymentTarget();
 applyDeploymentTarget(deploymentTarget);
+installPods(deploymentTarget);
 
 console.log('[apply:ios] mobile/version.json → Info.plist');
 console.log(`            version ${v.versionName} · build ${v.iosBuildNumber}`);

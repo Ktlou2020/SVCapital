@@ -179,16 +179,17 @@ function main() {
       const PODFILE = path.join(MOBILE, 'ios', 'App', 'Podfile');
       if (fs.existsSync(PODFILE)) {
         const pod = fs.readFileSync(PODFILE, 'utf8');
-        const m = pod.match(/^platform :ios, ?'([0-9.]+)'/m);
-        if (!m) problems.push("Podfile declares no `platform :ios` line");
-        else if (m[1] !== String(want)) {
-          problems.push(`Podfile platform is ${m[1]}, ios-config says ${want}`);
-        }
-        /* Without the hook a pod built for 13.0 pulls the archive's effective
-           minimum down, whatever the app target says. */
-        if (!/IPHONEOS_DEPLOYMENT_TARGET'\] = '/.test(pod)) {
-          problems.push('Podfile has no post_install hook pinning pod deployment targets — ' +
-                        'a pod built lower sets the minimum for the whole archive');
+        const podfile = require('./ios-podfile');
+        for (const p of podfile.problems(pod, want)) problems.push(p);
+
+        /* And what was BUILT from it. The Podfile can say 15.0 while the
+           Pods project, written by the last successful `pod install`, still
+           says 13.0 — which is exactly the build that failed on Xcode 27. */
+        const PODS_PBX = path.join(MOBILE, 'ios', 'App', 'Pods', 'Pods.xcodeproj', 'project.pbxproj');
+        if (fs.existsSync(PODS_PBX)) {
+          for (const p of podfile.builtProblems(fs.readFileSync(PODS_PBX, 'utf8'), want)) problems.push(p);
+        } else {
+          notes.push('pods not installed yet — `npm run apply:ios` on the Mac installs them');
         }
       } else {
         notes.push('mobile/ios/App/Podfile not found — pod deployment targets unchecked');
@@ -231,6 +232,11 @@ function main() {
   // Required for App Store submission since May 2024.
   if (!fs.existsSync(PRIVACY)) {
     problems.push('PrivacyInfo.xcprivacy is missing from ios/App/App/ — App Store submissions require it');
+  } else if (pbx && !/PrivacyInfo\.xcprivacy/.test(pbx)) {
+    /* A file in the folder is not a file in the app. Xcode bundles only what
+       the project lists, and a regenerated project lists nothing of ours. */
+    problems.push('PrivacyInfo.xcprivacy is in ios/App/App/ but not in the Xcode project, so it is not shipped — ' +
+                  'run `npm run apply:ios`, which adds it (or in Xcode: right-click the App folder → Add Files to "App"…, target App ticked)');
   }
 
   const w = s => String(s == null ? '(unset)' : s);
