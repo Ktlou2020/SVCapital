@@ -1551,10 +1551,52 @@ router.post('/staff-2fa/disable', requireAuth, (req, res) => {
 /* ─── GET /api/auth/2fa/status ─── */
 router.get('/2fa/status', requireAuth, async (req, res) => {
   try {
-    const { rows } = await pool.query('SELECT totp_enabled FROM users WHERE id = $1', [req.user.id]);
-    res.json({ enabled: !!(rows[0]?.totp_enabled) });
+    const { rows } = await pool.query('SELECT totp_enabled, totp_set_at, role FROM users WHERE id = $1', [req.user.id]);
+    res.json({ enabled: !!(rows[0]?.totp_enabled), resetDue: totpResetDue(rows[0]) });
   } catch (err) { res.status(500).json({ error: 'Internal server error.' }); }
 });
+
+/* IS THIS KEY ONE THAT WAS SENT OUT?
+   Until 21 December 2026 the client portal drew the two-factor setup code by
+   asking an outside QR service for it, with the secret in the request (see
+   scripts/check-2fa-secret-stays-home.cjs). Every client key set up before
+   then has been seen by that service. They cannot be recalled, only replaced.
+
+   totp_set_at is written from now on whenever a key is put in place, and
+   nothing wrote it before. So a client whose two-factor is ON with NO date is
+   holding a key from the old path, and is asked to replace it. It answers
+   itself: replacing the key writes the date, and a client who turns
+   two-factor on for the first time today is never asked.
+
+   Staff accounts are left out. Their keys were set up on the sign-in pages,
+   which always drew the code in the browser. */
+function totpResetDue(user) {
+  return !!(user && user.totp_enabled && !user.totp_set_at && !['admin', 'director'].includes(user.role));
+}
+
+/* A key is base32, and ours are 32 characters of it. */
+const looksLikeTotpSecret = s => typeof s === 'string' && /^[A-Z2-7]{16,64}$/.test(s);
+const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
+
+/* THE SETUP ADDRESS GOES ONLY TO A CLIENT THAT DRAWS THE CODE ITSELF.
+   The fix to the portal does not reach a phone still running app build 95 or
+   earlier: its script is inside the app, and it will go on handing whatever
+   `uri` it is given to the outside QR service until the app is updated. A
+   client asked to replace their key who did it from that app would send the
+   new one out exactly as the old one went.
+
+   So the address is given only to a caller that says it draws the code on
+   the device (`localQr: true`, which the fixed script sends and the old one
+   cannot). An old app gets the key and no address: what it sends out is the
+   word "undefined", the picture it shows scans as nothing, and the client
+   types the key in — which the screen has always offered. Nothing here is
+   an access check; the caller is already signed in. It only decides whether
+   a convenience is safe to hand over. */
+function qrAddressFor(req, secret, email) {
+  if (!(req.body && req.body.localQr === true)) return {};
+  const { otpauthUri } = require('../services/totp');
+  return { uri: otpauthUri(secret, email) };
+}
 
 /* ─── POST /api/auth/2fa/setup ─── */
 // Generates a new secret. Does NOT save it yet — user must verify first.
@@ -1564,8 +1606,7 @@ router.post('/2fa/setup', requireAuth, async (req, res) => {
     if (!rows[0]) return res.status(404).json({ error: 'User not found.' });
     const { generateSecret, otpauthUri } = require('../services/totp');
     const secret = generateSecret();
-    const uri    = otpauthUri(secret, rows[0].email);
-    res.json({ secret, uri });
+    res.json({ secret, ...qrAddressFor(req, secret, rows[0].email) });
   } catch (err) { console.error('/2fa/setup error:', err.message); res.status(500).json({ error: 'Internal server error.' }); }
 });
 
@@ -1585,7 +1626,7 @@ router.post('/2fa/enable', requireAuth, async (req, res) => {
     }
     const { verify } = require('../services/totp');
     if (!verify(secret, token)) return res.status(400).json({ error: 'Invalid code — please try again.' });
-    await pool.query('UPDATE users SET totp_secret = $1, totp_enabled = true WHERE id = $2', [secret, req.user.id]);
+    await pool.query('UPDATE users SET totp_secret = $1, totp_enabled = true, totp_set_at = NOW() WHERE id = $2', [secret, req.user.id]);
     const codes = generateRecoveryCodes();
     // Delete any old codes for this user
     await pool.query('DELETE FROM totp_recovery_codes WHERE user_id = $1', [req.user.id]);
@@ -1618,9 +1659,133 @@ router.post('/2fa/disable', requireAuth, async (req, res) => {
     if (!rows[0]?.totp_enabled) return res.status(400).json({ error: '2FA is not currently enabled.' });
     const { verify } = require('../services/totp');
     if (!verify(rows[0].totp_secret, token)) return res.status(400).json({ error: 'Invalid code.' });
-    await pool.query('UPDATE users SET totp_secret = NULL, totp_enabled = false WHERE id = $1', [req.user.id]);
+    await pool.query('UPDATE users SET totp_secret = NULL, totp_enabled = false, totp_set_at = NULL WHERE id = $1', [req.user.id]);
     res.json({ success: true });
   } catch (err) { console.error('/2fa/disable error:', err.message); res.status(500).json({ error: 'Internal server error.' }); }
+});
+
+/* ─── POST /api/auth/2fa/replace/begin and /complete ────────────────────────
+   A new key in place of the one in use, with two-factor ON throughout.
+
+   Until now the only way to change a key was to turn two-factor off and on
+   again, which leaves the account with a password and nothing else in
+   between — the wrong thing to ask of clients whose key is being replaced
+   BECAUSE it may be known to somebody.
+
+   Two steps, because the two codes come from two entries in the client's
+   authenticator app and a code lasts thirty seconds: scanning the new one
+   would outlive the code typed from the old one.
+
+   begin     a code from the key in use  →  a new key, and a ticket good for
+             ten minutes. Nothing is changed yet.
+   complete  the ticket, the new key, and a code FROM the new key  →  the swap.
+
+   The ticket is signed and names the account, the key it was issued for and
+   the key it is for (by hash — it holds neither). So it cannot be used on
+   another account, cannot install a key other than the one this server
+   offered, and is void if the key in use changed in the meantime.
+
+   On success: fresh recovery codes (the old ones were issued under the old
+   key), and every OTHER session on the account ends — anybody who was in
+   with the old key is out. This device is handed a new token, as with a
+   changed password.
+   ──────────────────────────────────────────────────────────────────────── */
+const TOTP_REPLACE_TICKET_MIN = 10;
+
+router.post('/2fa/replace/begin', requireAuth, twoFaLimiter, async (req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT email, totp_secret, totp_enabled FROM users WHERE id = $1', [req.user.id]);
+    const user = rows[0];
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    if (!user.totp_enabled || !user.totp_secret)
+      return res.status(400).json({ error: 'Two-factor authentication is not on for this account.' });
+    const { verify, generateSecret } = require('../services/totp');
+    if (!verify(user.totp_secret, sixDigits(req.body.token)))
+      return res.status(400).json({ error: 'That code is not right. Use the 6 digits your authenticator app shows for SV Capital now.' });
+
+    const secret = generateSecret();
+    const ticket = jwt.sign(
+      { purpose: '2fa_replace', userId: req.user.id, was: sha(user.totp_secret), next: sha(secret) },
+      JWT_SECRET, { expiresIn: `${TOTP_REPLACE_TICKET_MIN}m` });
+    /* The new entry is named with the month, so that in an authenticator app
+       now holding two "SV Capital" entries the client can tell which to keep. */
+    const label = new Date().toLocaleDateString('en-ZA', { month: 'short', year: 'numeric' });
+    res.json({ ticket, secret, label, minutes: TOTP_REPLACE_TICKET_MIN,
+               ...qrAddressFor(req, secret, `${user.email} (${label})`) });
+  } catch (err) { console.error('/2fa/replace/begin error:', err.message); res.status(500).json({ error: 'Internal server error.' }); }
+});
+
+router.post('/2fa/replace/complete', requireAuth, twoFaLimiter, async (req, res) => {
+  try {
+    const { ticket, secret } = req.body || {};
+    const token = sixDigits(req.body && req.body.token);
+    if (!ticket || !secret || !token) return res.status(400).json({ error: 'The ticket, the new key and a code are all required.' });
+
+    let t;
+    try { t = jwt.verify(ticket, JWT_SECRET, { algorithms: ['HS256'] }); }
+    catch { return res.status(401).json({ error: 'That took longer than ten minutes. Please start again.', restart: true }); }
+    if (t.purpose !== '2fa_replace' || String(t.userId) !== String(req.user.id))
+      return res.status(401).json({ error: 'Please start again.', restart: true });
+    if (!looksLikeTotpSecret(secret) || sha(secret) !== t.next)
+      return res.status(400).json({ error: 'Please start again.', restart: true });
+
+    const { rows } = await pool.query('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    const user = rows[0];
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+    if (!user.totp_enabled || !user.totp_secret || sha(user.totp_secret) !== t.was)
+      return res.status(409).json({ error: 'Two-factor authentication on this account has changed since you started. Please start again.', restart: true });
+
+    const { verify } = require('../services/totp');
+    if (!verify(secret, token)) {
+      /* The commonest slip by far: the code from the entry they already had. */
+      const fromOld = verify(user.totp_secret, token);
+      return res.status(400).json({ error: fromOld
+        ? 'That code is from your OLD entry. Use the one from the entry you have just added.'
+        : 'That code is not right. Use the 6 digits shown for the entry you have just added.' });
+    }
+
+    const codes = generateRecoveryCodes();
+    const hashes = [];
+    for (const c of codes) hashes.push(await bcrypt.hash(c, 10));
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      /* Only if the key is still the one the ticket was issued against: two
+         of these racing must not both succeed. */
+      const { rowCount } = await client.query(
+        'UPDATE users SET totp_secret = $1, totp_set_at = NOW() WHERE id = $2 AND totp_enabled = true AND totp_secret = $3',
+        [secret, user.id, user.totp_secret]);
+      if (!rowCount) { await client.query('ROLLBACK'); return res.status(409).json({ error: 'Please start again.', restart: true }); }
+      await client.query('DELETE FROM totp_recovery_codes WHERE user_id = $1', [user.id]);
+      for (const h of hashes) await client.query('INSERT INTO totp_recovery_codes (user_id, code_hash) VALUES ($1, $2)', [user.id, h]);
+      await client.query('COMMIT');
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
+
+    setImmediate(() => audit.log({
+      actorId: user.id, actorEmail: user.email,
+      action: 'user.2fa_replaced', entityType: 'users', entityId: user.id,
+      description: `${user.email} replaced their two-factor key`
+        + (totpResetDue(user) ? ' (asked to: the key was set up before 21 December 2026)' : ''),
+      ip: req.ip,
+    }).catch(() => {}));
+
+    /* Everybody else out; this device kept, exactly as /change-password. */
+    const keep = req.cookies?.svc_refresh || null;
+    const { rows: kept } = keep
+      ? await pool.query('SELECT * FROM sessions WHERE refresh_token = $1 AND user_id = $2', [keep, user.id])
+      : { rows: [] };
+    await sessionGuard.revokeAccount(pool, { userId: user.id });
+    if (kept[0]) {
+      await pool.query(
+        'INSERT INTO sessions (user_id,refresh_token,expires_at,ip_address,user_agent) VALUES ($1,$2,$3,$4,$5)',
+        [kept[0].user_id, kept[0].refresh_token, kept[0].expires_at, kept[0].ip_address, kept[0].user_agent]
+      ).catch(() => {});
+    }
+    const fresh = signToken(user, req);
+    res.cookie('svc_token', fresh, { httpOnly: true, secure: IS_PROD, sameSite: 'lax', maxAge: 30 * 60 * 1000 });
+    res.json({ success: true, recoveryCodes: codes, token: fresh });
+  } catch (err) { console.error('/2fa/replace/complete error:', err.message); res.status(500).json({ error: 'Internal server error.' }); }
 });
 
 /* ─── POST /api/auth/2fa/enrol-complete ─────────────────────────────────────
@@ -1655,7 +1820,7 @@ router.post('/2fa/enrol-complete', twoFaLimiter, async (req, res) => {
     if (!verify(secret, String(token).replace(/\s/g, '')))
       return res.status(400).json({ error: 'That code is not right. Check the 6 digits and try again.' });
 
-    await pool.query('UPDATE users SET totp_secret = $1, totp_enabled = true WHERE id = $2', [secret, user.id]);
+    await pool.query('UPDATE users SET totp_secret = $1, totp_enabled = true, totp_set_at = NOW() WHERE id = $2', [secret, user.id]);
     const codes = generateRecoveryCodes();
     await pool.query('DELETE FROM totp_recovery_codes WHERE user_id = $1', [user.id]);
     for (const code of codes) {

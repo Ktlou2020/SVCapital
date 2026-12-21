@@ -7772,6 +7772,10 @@ async function checkFirstDepositPrompt() {
      they are on the dashboard rather than silently spent. */
   setTimeout(() => {
     if (!_svcOnDashboard()) return;
+    /* Nor on top of another dialog. The request to replace a two-factor key
+       can be open by now, and a client shown two dialogs at once reads
+       neither. Skipped, not spent: it is shown the next time. */
+    if (_svcDialogOpen()) return;
     const m = document.getElementById('depositPromptModal');
     if (m) { m.style.display = 'flex'; m.classList.add('open'); }
   }, 2500);
@@ -9238,6 +9242,242 @@ function downloadTaxCertPDF(htmlContent) {
   });
 }
 
+/* ═══════════════════════════════════════════════════════════════════════
+   REPLACING A TWO-FACTOR KEY
+
+   Until 21 December 2026 this portal drew the setup QR code by asking an
+   outside service for it, so every client's key was sent out (the comment
+   in _draw2FAQr has the detail). A key that has been sent cannot be called
+   back. The server knows which clients hold one — /auth/2fa/status answers
+   resetDue — and this asks them to replace it.
+
+   It ASKS. Nothing is locked: a client can say "later", and is asked again
+   the next day and shown a notice on their profile until it is done.
+   Whether to insist is a decision for the directors, not for this file.
+
+   Everything here is built by script and shown in the two-factor dialog
+   both pages already have, on purpose: the app carries its own copy of the
+   portal page, and markup added to one page is markup the other never gets.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* The dialog's heading. It is fixed text in both pages, written for first
+   setup; the replacement needs its own. */
+function _tfaModalTitle(title, sub) {
+  const head = document.querySelector('#twoFAModal .modal__title');
+  if (!head) return;
+  head.textContent = title;
+  const under = head.nextElementSibling;
+  if (under) under.textContent = sub || '';
+}
+
+function _tfaLaterKey() { return 'svc_2fa_reset_later'; }
+function _tfaToday() { return new Date().toISOString().slice(0, 10); }
+
+/* The notice on the profile, above the two-factor row. There until it is done. */
+function _render2FAResetNotice(due) {
+  const existing = document.getElementById('twoFAResetNotice');
+  if (!due) { if (existing) existing.remove(); return; }
+  if (existing) return;
+  const anchor = document.getElementById('twoFAStatusText');
+  const row = anchor && anchor.parentElement && anchor.parentElement.parentElement && anchor.parentElement.parentElement.parentElement;
+  if (!row || !row.parentElement) return;
+  const box = document.createElement('div');
+  box.id = 'twoFAResetNotice';
+  box.setAttribute('role', 'status');
+  box.style.cssText = 'padding:12px 14px;border-radius:8px;border:1px solid #ff9b0c;background:rgba(255,155,12,0.07);overflow:visible';
+  box.innerHTML = `
+    <div style="font-size:0.84rem;font-weight:700;color:#303030;margin-bottom:4px"><i class="fa-solid fa-rotate" style="color:#ff9b0c;margin-right:6px"></i>Please set up two-factor again</div>
+    <div style="font-size:0.76rem;color:#656565;line-height:1.5;margin-bottom:10px">The key behind your two-factor codes was set up in a way we have since made safer. It takes about a minute, and two-factor stays on while you do it.</div>
+    <button class="btn btn--primary btn--sm" onclick="open2FAReplaceModal()"><i class="fa-solid fa-shield-halved"></i> Set up two-factor again</button>`;
+  row.parentElement.insertBefore(box, row);
+}
+
+/* Is a dialog, or the guided tour, on the screen right now? */
+function _svcDialogOpen() {
+  if (document.querySelector('.modal-overlay.open, .modal-overlay.active')) return true;
+  const tour = document.getElementById('tourOverlay');
+  return !!(tour && tour.style.display === 'block');
+}
+
+/* Asked once when the portal opens — not on every refresh of the status —
+   and not again the same day once they have said "later".
+
+   NEVER ON TOP OF ANOTHER DIALOG, and never under one. The portal opens
+   several things by itself as it loads — the first-deposit prompt, the
+   non-resident declaration, the tour — each on its own timer, none knowing
+   about the others. This one waits until the screen has been clear for two
+   looks running (about three seconds), so whatever was going to open has
+   opened and been dealt with first. It keeps looking for ten minutes and
+   then leaves it for the next visit; the notice on the profile is there
+   either way. */
+function _prompt2FAReset() {
+  if (typeof PORTAL === 'undefined' || PORTAL._tfaResetAsked) return;
+  PORTAL._tfaResetAsked = true;
+  let later = null;
+  try { later = localStorage.getItem(_tfaLaterKey()); } catch (_) {}
+  if (later === _tfaToday()) return;
+  let clear = 0, looks = 0;
+  const look = () => {
+    if (++looks > 400) return;
+    clear = _svcDialogOpen() ? 0 : clear + 1;
+    if (clear >= 2) return open2FAReplaceModal();
+    setTimeout(look, 1500);
+  };
+  setTimeout(look, 1500);
+}
+
+function later2FAReplace() {
+  try { localStorage.setItem(_tfaLaterKey(), _tfaToday()); } catch (_) {}
+  Modal.close('twoFAModal');
+}
+
+/* Step 0 — what is being asked, and why, in plain words. */
+function open2FAReplaceModal() {
+  const body   = document.getElementById('twoFAModalBody');
+  const footer = document.getElementById('twoFAModalFooter');
+  if (!body || !footer) return;
+  if (typeof PORTAL !== 'undefined') PORTAL._tfaReplace = null;
+  _tfaModalTitle('Please set up two-factor again', 'About a minute — two-factor stays on throughout');
+  body.innerHTML = `
+    <div style="font-size:0.86rem;color:#303030;line-height:1.6">
+      <p style="margin:0 0 12px">When you turned on two-factor authentication, the QR code you scanned was drawn for us by an outside service. That meant the key behind your codes was sent outside SV Capital.</p>
+      <p style="margin:0 0 12px">We have changed this — the code is now drawn on your own device and goes nowhere — and to be safe we are asking you to replace the key with a new one.</p>
+      <div style="padding:10px 14px;border-radius:8px;background:rgba(0,0,0,0.035);border:1px solid rgba(0,0,0,0.08);font-size:0.8rem;color:#656565">
+        <strong style="color:#303030">You will need</strong> the authenticator app you use for SV Capital. You will type one code from it as it is now, scan a new QR code, then type one code from the new entry.
+      </div>
+    </div>`;
+  footer.innerHTML = `
+    <button class="btn btn--secondary" onclick="later2FAReplace()">Remind me later</button>
+    <button class="btn btn--primary" onclick="_tfaReplaceStep1()"><i class="fa-solid fa-arrow-right"></i> Set it up again</button>`;
+  Modal.open('twoFAModal');
+}
+
+/* Step 1 — a code from the key in use. */
+function _tfaReplaceStep1(message) {
+  const body   = document.getElementById('twoFAModalBody');
+  const footer = document.getElementById('twoFAModalFooter');
+  if (!body || !footer) return;
+  _tfaModalTitle('Step 1 of 2 — confirm it is you', 'A code from your authenticator app as it is now');
+  body.innerHTML = `
+    <p style="font-size:0.84rem;color:#656565;margin:0 0 14px">Open your authenticator app and type the 6 digits it shows for <strong style="color:#303030">SV Capital</strong>.</p>
+    <div class="form-group">
+      <label class="form-label" for="tfaReplaceCurrent">Current code <span style="color:#ef4444">*</span></label>
+      <input type="text" class="form-input" id="tfaReplaceCurrent" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="text-align:center;font-size:1.3rem;letter-spacing:0.2em;font-weight:700" onkeydown="if(event.key==='Enter')_tfaReplaceBegin()" />
+      <div id="tfaReplaceError" style="${message ? '' : 'display:none;'}color:#ef4444;font-size:0.78rem;margin-top:6px">${message ? Utils.esc(message) : ''}</div>
+    </div>
+    <p style="font-size:0.74rem;color:#656565;margin:0">Lost the phone it was on? Close this, and sign in next time with one of your backup codes.</p>`;
+  footer.innerHTML = `
+    <button class="btn btn--secondary" onclick="later2FAReplace()">Remind me later</button>
+    <button class="btn btn--primary" id="tfaReplaceBeginBtn" onclick="_tfaReplaceBegin()">Continue <i class="fa-solid fa-arrow-right"></i></button>`;
+  const input = document.getElementById('tfaReplaceCurrent');
+  if (input) setTimeout(() => input.focus(), 50);
+}
+
+async function _tfaReplaceBegin() {
+  const code  = (document.getElementById('tfaReplaceCurrent')?.value || '').replace(/\s/g, '');
+  const errEl = document.getElementById('tfaReplaceError');
+  const say = t => { if (errEl) { errEl.textContent = t; errEl.style.display = 'block'; } };
+  if (!/^\d{6}$/.test(code)) return say('Please enter the 6 digits.');
+  const btn = document.getElementById('tfaReplaceBeginBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const data = await API._fetch('POST', 'auth/2fa/replace/begin', { token: code, localQr: true });
+    PORTAL._tfaReplace = { ticket: data.ticket, secret: data.secret, label: data.label || '' };
+    await _tfaReplaceStep2(data);
+  } catch (e) {
+    say(e.message || 'That code is not right — please try again.');
+    if (btn) btn.disabled = false;
+  }
+}
+
+/* Step 2 — the new key, drawn here, and a code from it. */
+async function _tfaReplaceStep2(data) {
+  const body   = document.getElementById('twoFAModalBody');
+  const footer = document.getElementById('twoFAModalFooter');
+  if (!body || !footer) return;
+  _tfaModalTitle('Step 2 of 2 — add the new key', 'Scan it, then type the code it gives you');
+  body.innerHTML = `
+    <div style="text-align:center;margin-bottom:16px">
+      <p style="font-size:0.84rem;color:#656565;margin:0 0 14px">In your authenticator app, <strong style="color:#303030">add a new account</strong> and scan this code. It will appear as a second SV Capital entry${data.label ? `, marked <strong style="color:#303030">${Utils.esc(data.label)}</strong>` : ''}.</p>
+      <div id="qrCodeCanvas" style="display:inline-block;background:#fff;padding:14px;border-radius:12px;margin-bottom:12px"></div>
+      <div style="font-size:0.72rem;color:#656565;margin-bottom:4px">Or enter this key manually:</div>
+      <div id="tfaReplaceKey" style="font-family:monospace;font-size:0.85rem;font-weight:700;background:rgba(0,0,0,0.035);padding:8px 14px;border-radius:8px;letter-spacing:0.08em;word-break:break-all">${Utils.esc(data.secret)}</div>
+    </div>
+    <div class="form-group">
+      <label class="form-label" for="tfaReplaceNew">Code from the NEW entry <span style="color:#ef4444">*</span></label>
+      <input type="text" class="form-input" id="tfaReplaceNew" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="000000" style="text-align:center;font-size:1.3rem;letter-spacing:0.2em;font-weight:700" onkeydown="if(event.key==='Enter')_tfaReplaceComplete()" />
+      <div id="tfaReplaceError" style="display:none;color:#ef4444;font-size:0.78rem;margin-top:6px"></div>
+    </div>
+    <p style="font-size:0.74rem;color:#656565;margin:0">Nothing has changed yet. Your current codes keep working until you finish this step.</p>`;
+  footer.innerHTML = `
+    <button class="btn btn--secondary" onclick="later2FAReplace()">Cancel</button>
+    <button class="btn btn--primary" id="tfaReplaceDoBtn" onclick="_tfaReplaceComplete()"><i class="fa-solid fa-check"></i> Replace my key</button>`;
+  if (data.uri) await _draw2FAQr(document.getElementById('qrCodeCanvas'), data.uri);
+  else { const q = document.getElementById('qrCodeCanvas'); if (q) q.remove(); }
+}
+
+async function _tfaReplaceComplete() {
+  const code  = (document.getElementById('tfaReplaceNew')?.value || '').replace(/\s/g, '');
+  const errEl = document.getElementById('tfaReplaceError');
+  const say = t => { if (errEl) { errEl.textContent = t; errEl.style.display = 'block'; } };
+  const held = (typeof PORTAL !== 'undefined') && PORTAL._tfaReplace;
+  if (!held) return _tfaReplaceStep1('Please start again.');
+  if (!/^\d{6}$/.test(code)) return say('Please enter the 6 digits shown for the new entry.');
+  const btn = document.getElementById('tfaReplaceDoBtn');
+  if (btn) btn.disabled = true;
+  let res;
+  try {
+    /* Asked for directly rather than through API._fetch, which throws away
+       everything in a refusal but its message — and this one says whether
+       the client can simply try another code or has to begin again. */
+    const token = Auth.getToken();
+    const r = await fetch((window.__SVC_API_BASE__ || '/api/') + 'auth/2fa/replace/complete', {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ ticket: held.ticket, secret: held.secret, token: code }),
+    });
+    res = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if (res.restart) { PORTAL._tfaReplace = null; return _tfaReplaceStep1(res.error || 'Please start again.'); }
+      say(res.error || 'That code is not right — please try again.');
+      if (btn) btn.disabled = false;
+      return;
+    }
+  } catch (e) {
+    say('We could not reach the server. Nothing has changed — please try again.');
+    if (btn) btn.disabled = false;
+    return;
+  }
+  const label = held.label;
+  PORTAL._tfaReplace = null;
+  /* Every other session was just ended; this is the token for this one. */
+  if (res.token) { try { Auth.setToken(res.token); } catch (_) {} }
+  try { localStorage.removeItem(_tfaLaterKey()); } catch (_) {}
+  _tfaReplaceDone(res.recoveryCodes || [], label);
+}
+
+function _tfaReplaceDone(codes, label) {
+  const body   = document.getElementById('twoFAModalBody');
+  const footer = document.getElementById('twoFAModalFooter');
+  if (!body || !footer) return;
+  _tfaModalTitle('Your two-factor key has been replaced', 'Two things left to do');
+  body.innerHTML = `
+    <div style="font-size:0.84rem;color:#303030;line-height:1.55">
+      <p style="margin:0 0 10px"><strong>1. Delete the old SV Capital entry</strong> from your authenticator app. It no longer works. Keep the one you have just added${label ? ` — it is marked <strong>${Utils.esc(label)}</strong>` : ' — it is the one whose code you typed a moment ago'}.</p>
+      <p style="margin:0 0 10px"><strong>2. Save these new backup codes.</strong> Your old backup codes have stopped working. Each of these can be used once if you lose your authenticator.</p>
+    </div>
+    <div style="background:#f8f9fa;border-radius:10px;padding:14px;margin-bottom:12px;display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      ${codes.map(c => `<div style="font-family:monospace;font-size:0.88rem;font-weight:700;text-align:center;padding:6px 10px;background:#fff;border-radius:6px;border:1px solid #e5e7eb">${Utils.esc(c)}</div>`).join('')}
+    </div>
+    <p style="font-size:0.75rem;color:#ef4444;text-align:center;margin:0 0 8px"><i class="fa-solid fa-triangle-exclamation"></i> These codes will not be shown again.</p>
+    <p style="font-size:0.74rem;color:#656565;text-align:center;margin:0">For your safety you have been signed out on every other device.</p>`;
+  footer.innerHTML = `<button class="btn btn--primary btn--full" onclick="Modal.close('twoFAModal');load2FAStatus()"><i class="fa-solid fa-check"></i> I've saved my backup codes</button>`;
+  /* Now, not only on that button: the dialog can also be closed by its
+     cross, and the notice behind it must not go on asking for something
+     that has been done. */
+  load2FAStatus();
+}
+
 async function toggle2FA() {
   const enabled = await load2FAStatus();
   if (enabled) {
@@ -9275,8 +9515,12 @@ async function open2FASetupModal() {
   footer.innerHTML = '';
   Modal.open('twoFAModal');
   try {
-    const data = await API._fetch('POST', 'auth/2fa/setup');
+    /* localQr: this script draws the code on the device, so the server may
+       give it the setup address. A caller that does not say so is given the
+       key alone — see qrAddressFor in server/routes/auth.js. */
+    const data = await API._fetch('POST', 'auth/2fa/setup', { localQr: true });
     _2faSecret = data.secret;
+    _tfaModalTitle('Set Up Two-Factor Authentication', 'Protect your account with an authenticator app');
     body.innerHTML = `
       <div style="text-align:center;margin-bottom:18px">
         <p style="font-size:0.84rem;color:var(--text-muted);margin-bottom:14px">
@@ -11255,13 +11499,19 @@ async function load2FAStatus() {
     // Update status row
     const statusText = document.getElementById('twoFAStatusText');
     const statusBadge = document.getElementById('twoFAStatusBadge');
-    if (statusText) statusText.textContent = enabled ? 'Enabled — your account is protected' : 'Not enabled — recommended for security';
+    const resetDue = enabled && !!data.resetDue;
+    if (statusText) statusText.textContent = resetDue ? 'On — but please set it up again (see above)'
+      : enabled ? 'Enabled — your account is protected' : 'Not enabled — recommended for security';
     if (statusBadge) {
       statusBadge.style.display = 'inline-block';
-      statusBadge.innerHTML = enabled
+      statusBadge.innerHTML = resetDue
+        ? '<span class="badge badge--gold"><i class="fa-solid fa-rotate"></i> Set up again</span>'
+        : enabled
         ? '<span class="badge badge--green"><i class="fa-solid fa-check"></i> Enabled</span>'
         : '<span class="badge badge--gray">Disabled</span>';
     }
+    _render2FAResetNotice(resetDue);
+    if (resetDue) _prompt2FAReset();
 
     return enabled;
   } catch (e) {

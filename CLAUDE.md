@@ -142,6 +142,24 @@ That is exactly what the portal did until 21 December 2026 (see
 `check-2fa-secret-stays-home.cjs`), and the security policy no longer admits
 any image host that could do it.
 
+**Clients holding a key from before that are asked to replace it.**
+`users.totp_set_at` is written whenever a key is put in place and was written
+by nothing before the fix, so two-factor ON with no date means a key that was
+sent out: `/auth/2fa/status` answers `resetDue`, and the portal asks. **Never
+backfill that column** — a date on an old key says it is safe. Replacing goes
+through `/auth/2fa/replace/begin` and `/complete`, which keep two-factor on
+throughout; do not send a client through off-and-on instead. It asks and does
+not lock: whether to insist is the directors' decision.
+
+**The setup address (`uri`) goes only to a caller that sends `localQr: true`.**
+App builds up to 95 carry the old script and hand any `uri` they are given to
+the outside service; without one they send the word "undefined" and the client
+types the key in. A new caller of `/2fa/setup` that draws a QR code must draw
+it locally and say so. `check-2fa-replace.cjs` holds all of this.
+
+**A dialog the portal opens by itself must not land on another.** Use
+`_svcDialogOpen()` before opening one on a timer.
+
 ## Web Portal Versioning
 Bump `portal/index.html` query string (`js/portal.js?v=N`) with every web portal JS change.
 

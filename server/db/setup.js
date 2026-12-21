@@ -638,6 +638,12 @@ DO $$ BEGIN
   -- TOTP 2FA columns for users table
   BEGIN ALTER TABLE users ADD COLUMN totp_secret TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE users ADD COLUMN totp_enabled BOOLEAN DEFAULT false; EXCEPTION WHEN duplicate_column THEN NULL; END;
+  -- When the key in use was put in place. Written from 21 December 2026 on
+  -- and by nothing before, which is the point: two-factor ON with no date
+  -- here is a key from when the portal sent setup secrets to an outside QR
+  -- service, and that client is asked to replace it (totpResetDue, auth.js).
+  -- NEVER backfill this column — a date on an old key says it is safe.
+  BEGIN ALTER TABLE users ADD COLUMN totp_set_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
   -- Login lockout and tracking columns for users table
   BEGIN ALTER TABLE users ADD COLUMN login_attempts INT DEFAULT 0; EXCEPTION WHEN duplicate_column THEN NULL; END;
   BEGIN ALTER TABLE users ADD COLUMN login_locked_until TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
@@ -6759,6 +6765,46 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("86. Announce the two-factor key replacement, and count who is still to do it", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'portal','staff','fa-shield-halved', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['totp-replace-2026-12',
+         'Clients with two-factor on are being asked to set it up again',
+         'WHY. Until 21 December the client portal drew the two-factor setup QR code by asking '
+         + 'an outside service for it, which meant each client\u2019s setup key was sent outside '
+         + 'SV Capital. That has been stopped, but a key already sent cannot be recalled \u2014 '
+         + 'only replaced. Staff sign-in was never affected.\u000A\u000A'
+         + 'WHAT A CLIENT SEES. If they turned two-factor on before the fix, the portal shows '
+         + '\u201CPlease set up two-factor again\u201D when they sign in, and a notice on their '
+         + 'profile until it is done. They can choose \u201CRemind me later\u201D; it comes back '
+         + 'the next day. It takes about a minute: a code from their authenticator as it is now, '
+         + 'scan a new QR code, then a code from the new entry. Two-factor stays on '
+         + 'the whole time. They are given new backup codes \u2014 the old ones stop working \u2014 '
+         + 'and are signed out everywhere except the device they are using.\u000A\u000A'
+         + 'IF A CLIENT ASKS. It is genuine and it is from us. Nothing is wrong with their '
+         + 'account. After finishing they should delete the OLD \u201CSV Capital\u201D entry from '
+         + 'their authenticator app, which no longer works; the new one has the month in its '
+         + 'name. Somebody who has lost their phone '
+         + 'cannot do this step; they sign in with a backup code as before, and are asked again '
+         + 'after.\u000A\u000A'
+         + 'THE APP. A client using app version 5.3 or earlier does not see the request there, '
+         + 'only on the website. Version 5.4 shows it.',
+         'Client side: Portal \u2192 Profile \u2192 Security \u2192 \u201CSet up two-factor again\u201D '
+         + '(shown only to clients it applies to). A client who has done it appears in Console '
+         + '\u2192 Compliance \u2192 Audit Log as \u201Creplaced their two-factor key\u201D.']);
+      if (rowCount) console.log('✅ Announced the two-factor key replacement.');
+      /* A count and nothing else, so the directors can be told how far this
+         has got without anybody opening the database. */
+      const { rows } = await pool.query(
+        `SELECT COUNT(*) FILTER (WHERE totp_enabled AND totp_set_at IS NULL)     AS due,
+                COUNT(*) FILTER (WHERE totp_enabled AND totp_set_at IS NOT NULL) AS done
+           FROM users WHERE role NOT IN ('admin', 'director')`);
+      console.log(`🔑 Two-factor keys: ${rows[0].due} client(s) still to replace theirs, ${rows[0].done} on a key set since the fix.`);
     });
 
     await step("85. Announce the address and ID type in the app", async () => {
