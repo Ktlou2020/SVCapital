@@ -145,6 +145,22 @@ async function sync(db, facility, { apply = false, actor, fetchImpl } = {}) {
          l.date_buyer_paid, l.payout_date, l.load_cost, l.margin_total, l.pool_pct,
          l.pool_margin, l.our_margin, l.status]);
     }
+    /* Our deposits, as the register lists them — what the month-by-month
+       view works out "advanced" from. Replaced whole, because the register is
+       the record of them and a row there has no identity of its own to match
+       on. Only when this read found some: a run without the capital sheet, or
+       one that could not find us in it, leaves what an earlier run stored —
+       the same rule as our_capital just below. */
+    if (deposits.length) {
+      await client.query('DELETE FROM stl_facility_deposits WHERE facility_id = $1', [f.id]);
+      for (const d of deposits) {
+        await client.query(
+          `INSERT INTO stl_facility_deposits (id, facility_id, investor, pool, amount, date_in, date_out, synced_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,NOW())`,
+          ['SFD-' + crypto.randomUUID().replace(/-/g, '').slice(0, 14).toUpperCase(),
+           f.id, d.investor, d.pool || null, d.amount, d.date_in, d.date_out]);
+      }
+    }
     /* COALESCE so a run without the capital sheet does not wipe a figure an
        earlier one established. */
     await client.query(

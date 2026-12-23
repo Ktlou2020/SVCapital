@@ -280,6 +280,7 @@ async function renderFacilitiesView() {
   const loads = payload.data || [];
   const s = payload.summary || {};
   const cov = payload.coverage || {};
+  const monthly = payload.monthly || null;
   const meta = payload.facility || {};
   const share = meta.our_share_pct ? (meta.our_share_pct * 100).toFixed(0) + '%' : '—';
 
@@ -325,6 +326,8 @@ async function renderFacilitiesView() {
          figure on a fund screen that does not say what it is drawn from gets
          read as settled fact. -->
     ${_stlCoverage(cov, meta)}
+
+    ${_stlMonthly(monthly, meta)}
 
     <div class="stl-card">
       <div class="stl-card-hd"><div class="stl-card-title">Tons and timing</div></div>
@@ -519,6 +522,109 @@ function _stlStat(label, value, sub) {
       <div class="stl-kpi-value" style="font-size:19px">${value}</div>
       <div class="stl-kpi-sub" style="line-height:1.5">${sub}</div>
     </div>`;
+}
+
+/* Month by month: what was paid over to us, what we had advanced, and the
+   return — for the month, and to date as at that month.
+
+   Asked for by the directors: "how much margin was paid over to SV Capital
+   per month, the outstanding (advanced amount) and the return % in that
+   month", with the return to date worked out for each month.
+
+   The arithmetic is the server's (services/grainFacility, monthly()), so this
+   only draws it. What it must not do is let a reader take a figure for more
+   than it is:
+
+   · ADVANCED is OUR capital in the facility, and the heading says so. The
+     cost of the loads is on this same screen and is thirteen times larger.
+   · a month's figure that rests partly on the day the BUYER paid, because
+     the sheet has no payout date yet, says how much of it does;
+   · the month we are in says "so far", and to which day;
+   · where what we had advanced moved during a month, the row shows the
+     average the return was worked out on, and that it is an average;
+   · nothing is annualised, and it says that too.
+
+   Oldest month first, because "to date" is a running figure and reads down
+   the page. */
+function _stlMonthly(mo, meta) {
+  const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const name = ym => { const [y, m] = String(ym || '').split('-'); return MONTH[Number(m) - 1] ? `${MONTH[Number(m) - 1]} ${y}` : _stlEsc(ym || '—'); };
+  const day  = iso => { const [, m, d] = String(iso || '').split('-'); return MONTH[Number(m) - 1] ? `${Number(d)} ${MONTH[Number(m) - 1]}` : _stlEsc(iso || '—'); };
+  const pct  = v => v == null || isNaN(v) ? '—' : (Number(v) * 100).toFixed(2) + '%';
+  const soft = 'color:rgba(255,255,255,.55)';
+  const tiny = `font-size:11px;font-weight:400;${soft};line-height:1.45;margin-top:2px`;
+  const hd = `<div class="stl-card-hd"><div>
+        <div class="stl-card-title">Month by month &mdash; paid over to ${_stlEsc((meta && meta.our_name) || 'SV Capital')}</div>
+        <div style="font-size:12px;${soft};margin-top:3px">Our share of each load, in the month it was paid out, on what we had advanced. Not annualised.</div>
+      </div></div>`;
+
+  if (!mo || !Array.isArray(mo.months) || !mo.months.length) {
+    return `<div class="stl-card" style="margin-bottom:14px">${hd}
+      <div class="stl-card-body"><div style="font-size:12px;${soft}">
+        Nothing to show yet &mdash; no share has been paid over, and no capital is recorded as advanced.
+        ${mo && mo.awaiting_buyer ? `${stlfmt.num(mo.awaiting_buyer)} load${mo.awaiting_buyer === 1 ? ' is' : 's are'} waiting on the buyer.` : ''}
+      </div></div></div>`;
+  }
+
+  const row = r => `<tr>
+      <td style="font-weight:700;white-space:nowrap">${name(r.month)}
+        ${r.to_date ? `<div style="${tiny}">so far, to ${day(r.to)}</div>` : ''}</td>
+      <td style="text-align:right;font-weight:800;color:${r.margin_paid > 0 ? '#34d399' : 'rgba(255,255,255,.45)'}">${stlfmt.zar(r.margin_paid)}
+        ${r.on_buyer_date && r.on_buyer_date.loads ? `<div style="${tiny}">${stlfmt.zar(r.on_buyer_date.amount)} of it on ${stlfmt.num(r.on_buyer_date.loads)} load${r.on_buyer_date.loads === 1 ? '' : 's'} with no payout date yet &mdash; placed on the day the buyer paid</div>` : ''}</td>
+      <td style="text-align:right;${soft}">${stlfmt.num(r.loads)}</td>
+      <td style="text-align:right">${stlfmt.zar(r.advanced)}
+        ${r.advanced_changed ? `<div style="${tiny}">changed during the month &mdash; averaged ${stlfmt.zar(r.advanced_average)}</div>` : ''}</td>
+      <td style="text-align:right;font-weight:700">${pct(r.return_month)}</td>
+      <td style="text-align:right;${soft}">${stlfmt.zar(r.margin_to_date)}</td>
+      <td style="text-align:right;font-weight:800;color:#fff">${pct(r.return_to_date)}</td>
+    </tr>`;
+
+  const last = mo.months[mo.months.length - 1];
+  const notes = [];
+  if (mo.advanced_assumed) notes.push(`<strong>The advanced amount is today&rsquo;s capital, taken as unchanged since it went in.</strong>
+      The facility&rsquo;s register has not been stored yet &mdash; press <em>Re-read the sheet</em> and each month will show what was actually advanced in it.`);
+  if (mo.advances_without_a_date) notes.push(`${stlfmt.num(mo.advances_without_a_date)} of our deposits ${mo.advances_without_a_date === 1 ? 'has' : 'have'} no date in on the register, and ${mo.advances_without_a_date === 1 ? 'is' : 'are'} counted from the start.`);
+  if (mo.share_with_no_date && mo.share_with_no_date.loads) notes.push(`<strong>${stlfmt.zar(mo.share_with_no_date.amount)} is not in this table:</strong>
+      ${stlfmt.num(mo.share_with_no_date.loads)} load${mo.share_with_no_date.loads === 1 ? ' has' : 's have'} a share and no date at all, so ${mo.share_with_no_date.loads === 1 ? 'it' : 'they'} cannot be put in a month.`);
+  if (mo.payout_dated_ahead && mo.payout_dated_ahead.loads) notes.push(`${stlfmt.zar(mo.payout_dated_ahead.amount)} on ${stlfmt.num(mo.payout_dated_ahead.loads)} load${mo.payout_dated_ahead.loads === 1 ? '' : 's'} carries a payout date that has not arrived, and is not counted as paid over.`);
+  if (mo.awaiting_buyer) notes.push(`${stlfmt.num(mo.awaiting_buyer)} load${mo.awaiting_buyer === 1 ? ' is' : 's are'} still waiting on the buyer and ${mo.awaiting_buyer === 1 ? 'has' : 'have'} earned nothing yet, so ${mo.awaiting_buyer === 1 ? 'it is' : 'they are'} not here.`);
+
+  return `<div class="stl-card" style="margin-bottom:14px">${hd}
+    <div class="stl-card-body">
+      <div style="overflow-x:auto">
+        <table class="stl-table" id="stlMonthlyTable" style="width:100%;color:rgba(255,255,255,.85)">
+          <thead><tr>
+            <th>Month</th>
+            <th style="text-align:right">Margin paid over</th>
+            <th style="text-align:right">Loads</th>
+            <th style="text-align:right">Advanced<br><span style="font-weight:400;font-size:10px;text-transform:none;letter-spacing:0;color:rgba(255,255,255,.45)">our capital outstanding</span></th>
+            <th style="text-align:right">Return in month</th>
+            <th style="text-align:right">Paid over to date</th>
+            <th style="text-align:right">Return to date</th>
+          </tr></thead>
+          <tbody>${mo.months.map(row).join('')}</tbody>
+          <tfoot><tr style="border-top:2px solid var(--stl-border);font-weight:800">
+            <td>To date<div style="${tiny}">as at ${day(mo.as_at)}</div></td>
+            <td style="text-align:right;color:#34d399">${stlfmt.zar(mo.total_paid_over)}</td>
+            <td style="text-align:right;${soft}">${stlfmt.num(mo.total_loads)}</td>
+            <td style="text-align:right">${stlfmt.zar(last.advanced)}
+              ${mo.average_advanced != null && Math.abs(mo.average_advanced - (last.advanced || 0)) > 0.005 ? `<div style="${tiny}">averaged ${stlfmt.zar(mo.average_advanced)} since ${day(mo.first_advance)}</div>` : ''}</td>
+            <td></td>
+            <td style="text-align:right;${soft}">${stlfmt.zar(mo.total_paid_over)}</td>
+            <td style="text-align:right;color:#fff">${pct(mo.return_to_date)}</td>
+          </tr></tfoot>
+        </table>
+      </div>
+      <div style="margin-top:12px;font-size:12px;${soft};line-height:1.6">
+        <strong style="color:rgba(255,255,255,.8)">How to read it.</strong>
+        <em>Return in month</em> is what was paid over in the month, over what we had advanced in it.
+        <em>Return to date</em> is everything paid over up to the end of that month, over what we had advanced since ${day(mo.first_advance)}.
+        A load is put in the month Pool A was paid out &mdash; the same rule the notice account&rsquo;s rate is worked out by.
+      </div>
+      ${notes.length ? `<div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:rgba(254,194,79,0.10);
+          border-left:3px solid #fec24f;color:rgba(255,255,255,.82);font-size:12px;line-height:1.55">${notes.map(n => `<div style="margin:2px 0">${n}</div>`).join('')}</div>` : ''}
+    </div>
+  </div>`;
 }
 
 /* Does the capital placed in this facility earn its target?

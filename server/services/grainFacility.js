@@ -522,6 +522,156 @@ function coverage(summary, facility, asAt) {
   };
 }
 
+/* ── Month by month ──────────────────────────────────────────────────
+   What was paid over to us each month, what we had advanced, and what that
+   comes to as a return — for the month, and to date as at that month.
+
+   WHICH MONTH A LOAD BELONGS TO is the day our share was paid over:
+   payout_date, and where the sheet has recorded the buyer's payment and not
+   yet a payout, the day the buyer paid. The SAME rule noticeFundRate uses to
+   offer the notice account its rate, so the two screens cannot disagree
+   about what a month earned. What rests on the fallback is counted and said,
+   so "paid over" is never claimed for more than the sheet dates.
+
+   WHAT IS LEFT OUT, and counted rather than dropped: a load with no share
+   yet (the buyer has not paid — it has earned nothing so far), a share with
+   no date at all (it cannot be put in a month), and a payout dated after
+   today (not paid over yet, whatever the sheet plans).
+
+   THE ADVANCED AMOUNT is our capital in the facility — the one figure at
+   risk — NOT the cost of the loads, which is Grain Co's exposure and thirteen
+   times larger. It comes from the facility's investor register: each of our
+   deposits, from the day it went in until the day it came out.
+
+   THE RETURN IS MARGIN OVER WHAT WAS OUT. Where the amount did not change in
+   the month that is the plain division anybody would do by hand. Where it
+   did — a top-up, a withdrawal — it is the average over the days it was out,
+   and the row says so. Days before the first advance are not counted, or a
+   month the money arrived on the 20th would be marked down for the nineteen
+   days it was not there.
+
+   NOT ANNUALISED, here or anywhere on this facility. A month's return
+   multiplied by twelve is a projection, and this is a record.
+
+   `asAt` is today, passed in so the same loads always give the same table. */
+function monthly(loads, advances, asAt) {
+  const today = _asIsoDay(asAt) || new Date().toISOString().slice(0, 10);
+  const r2 = n => Math.round(n * 100) / 100;
+  const r6 = n => Math.round(n * 1e6) / 1e6;
+  const dayAfter = iso => new Date(Date.parse(iso + 'T00:00:00Z') + 86400000).toISOString().slice(0, 10);
+  const all = Array.isArray(loads) ? loads : [];
+
+  const hasShare = l => l && l.our_margin !== null && l.our_margin !== undefined && Number.isFinite(Number(l.our_margin));
+  const paidOn = l => _asIsoDay(l.payout_date) || _asIsoDay(l.date_buyer_paid);
+  const settled = all.filter(hasShare);
+  const undated = settled.filter(l => !paidOn(l));
+  const future  = settled.filter(l => paidOn(l) && paidOn(l) > today);
+  const paid    = settled.filter(l => paidOn(l) && paidOn(l) <= today);
+
+  /* Our advances. One with no date in is taken to have been there from the
+     start — the earliest date anything here knows — and that is said. */
+  const raw = (Array.isArray(advances) ? advances : [])
+    .map(a => ({ amount: Number(a && a.amount), date_in: _asIsoDay(a && a.date_in), date_out: _asIsoDay(a && a.date_out) }))
+    .filter(a => Number.isFinite(a.amount) && a.amount > 0);
+  const known = [...raw.map(a => a.date_in), ...paid.map(paidOn), ...all.map(l => _asIsoDay(l.date_bought))].filter(Boolean).sort();
+  const origin = known[0] || null;
+  const undatedAdvances = raw.filter(a => !a.date_in).length;
+  const adv = raw.map(a => ({ ...a, date_in: a.date_in || origin })).filter(a => a.date_in);
+  const firstAdvance = adv.map(a => a.date_in).sort()[0] || null;
+
+  const out = {
+    as_at: today,
+    months: [],
+    first_advance: firstAdvance,
+    advances: adv.length,
+    advances_without_a_date: undatedAdvances,
+    /* Settled loads this table could not place, each with what it is worth. */
+    share_with_no_date: { loads: undated.length, amount: r2(undated.reduce((t, l) => t + Number(l.our_margin), 0)) },
+    payout_dated_ahead: { loads: future.length, amount: r2(future.reduce((t, l) => t + Number(l.our_margin), 0)) },
+    awaiting_buyer: all.filter(l => !hasShare(l)).length,
+    total_paid_over: 0, total_loads: 0, return_to_date: null, average_advanced: null,
+  };
+
+  const starts = [firstAdvance, ...paid.map(paidOn)].filter(Boolean).sort();
+  if (!starts.length) return out;
+
+  /* What was out on a given day: in on or before it, and not yet taken back. */
+  const outOn = day => adv.reduce((t, a) => t + (a.date_in <= day && (!a.date_out || a.date_out > day) ? a.amount : 0), 0);
+
+  let y = Number(starts[0].slice(0, 4)), m = Number(starts[0].slice(5, 7));
+  const lastY = Number(today.slice(0, 4)), lastM = Number(today.slice(5, 7));
+  let cumMargin = 0, cumLoads = 0, cumCapDays = 0, cumDays = 0;
+
+  while (y < lastY || (y === lastY && m <= lastM)) {
+    const from = `${y}-${String(m).padStart(2, '0')}-01`;
+    const end  = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);     // last day of the month
+    const to   = end > today ? today : end;
+
+    const inMonth = paid.filter(l => { const d = paidOn(l); return d >= from && d <= to; });
+    const margin = inMonth.reduce((t, l) => t + Number(l.our_margin), 0);
+    const onBuyerDate = inMonth.filter(l => !_asIsoDay(l.payout_date));
+
+    /* Day by day. A month is at most thirty-one of them. */
+    let capDays = 0, days = 0, lo = null, hi = null;
+    for (let d = from; d <= to; d = dayAfter(d)) {
+      if (!firstAdvance || d < firstAdvance) continue;
+      const o = outOn(d);
+      capDays += o; days++;
+      lo = lo === null ? o : Math.min(lo, o);
+      hi = hi === null ? o : Math.max(hi, o);
+    }
+    const average = days ? capDays / days : null;
+
+    cumMargin += margin; cumLoads += inMonth.length; cumCapDays += capDays; cumDays += days;
+    const averageToDate = cumDays ? cumCapDays / cumDays : null;
+
+    out.months.push({
+      month: from.slice(0, 7), from, to,
+      /* The month we are in: figures run to today, not to the month's end. */
+      to_date: end > today,
+      margin_paid: r2(margin),
+      loads: inMonth.length,
+      /* Of that, what the sheet has not dated a payout for. */
+      on_buyer_date: { loads: onBuyerDate.length, amount: r2(onBuyerDate.reduce((t, l) => t + Number(l.our_margin), 0)) },
+      /* Out at the end of the month (or today). The figure a person looks for. */
+      advanced: days ? r2(outOn(to)) : null,
+      /* What the return is worked out on. The same number unless it moved. */
+      advanced_average: average === null ? null : r2(average),
+      advanced_changed: lo !== null && hi !== lo,
+      return_month: average > 0 ? r6(margin / average) : null,
+      margin_to_date: r2(cumMargin),
+      loads_to_date: cumLoads,
+      average_advanced_to_date: averageToDate === null ? null : r2(averageToDate),
+      return_to_date: averageToDate > 0 ? r6(cumMargin / averageToDate) : null,
+    });
+
+    m++; if (m > 12) { m = 1; y++; }
+  }
+
+  const last = out.months[out.months.length - 1];
+  out.total_paid_over = last.margin_to_date;
+  out.total_loads = last.loads_to_date;
+  out.return_to_date = last.return_to_date;
+  out.average_advanced = last.average_advanced_to_date;
+  return out;
+}
+
+/* Our advances into a facility, for monthly(). The register's own rows where
+   a sync has stored them. Before that — a facility synced only by an older
+   version — the one figure the facility row holds, taken as a single advance
+   from the day the capital went in, and marked as an assumption. */
+function advancesOf(facility, deposits) {
+  const rows = (Array.isArray(deposits) ? deposits : [])
+    .map(d => ({ amount: d.amount === null || d.amount === undefined ? NaN : Number(d.amount),
+                 date_in: _asIsoDay(d.date_in), date_out: _asIsoDay(d.date_out) }))
+    .filter(d => Number.isFinite(d.amount) && d.amount > 0);
+  if (rows.length) return { advances: rows, assumed: false };
+  const capital = facility && facility.our_capital !== null && facility.our_capital !== undefined
+    ? Number(facility.our_capital) : NaN;
+  if (!(capital > 0)) return { advances: [], assumed: false };
+  return { advances: [{ amount: capital, date_in: _asIsoDay(facility.capital_since), date_out: null }], assumed: true };
+}
+
 module.exports = { cellsOf, money, pct, isoDate, headerIndex, columnMap,
-                   parseLoads, parseCapital, summarise, coverage, daysBetween, mean, _asIsoDay,
+                   parseLoads, parseCapital, summarise, coverage, monthly, advancesOf, daysBetween, mean, _asIsoDay,
                    SHARE_TOLERANCE };

@@ -69,6 +69,14 @@ router.get('/facilities/:id/loads', requireAuth, requireRole(...STAFF), async (r
       status: r.status,
     }));
     const sum = svc.summarise(loads, f.our_capital === null ? null : Number(f.our_capital));
+    /* Our deposits into the facility, for the month-by-month view. Absent
+       on a database that has not been migrated or a facility not re-read
+       since the table arrived; advancesOf() then falls back to the one
+       figure on the facility row and says it has. */
+    const { rows: deposits } = await pool.query(
+      `SELECT amount, date_in, date_out FROM stl_facility_deposits WHERE facility_id = $1
+        ORDER BY date_in NULLS FIRST, id`, [req.params.id]).catch(() => ({ rows: [] }));
+    const adv = svc.advancesOf(f, deposits);
     res.json({
       data: loads,
       facility: { id: f.id, name: f.name, partner_name: f.partner_name,
@@ -81,6 +89,8 @@ router.get('/facilities/:id/loads', requireAuth, requireRole(...STAFF), async (r
          liability — and coverage on THIS facility's capital only, never on
          the whole short-term book. */
       coverage: svc.coverage(sum, f),
+      /* What was paid over to us each month, on what we had advanced. */
+      monthly: Object.assign(svc.monthly(loads, adv.advances, sum.as_at), { advanced_assumed: adv.assumed }),
     });
   } catch (err) {
     console.error('[facilities] loads failed:', err.message);

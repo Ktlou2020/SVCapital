@@ -1330,6 +1330,26 @@ CREATE UNIQUE INDEX IF NOT EXISTS stl_facility_loads_uniq
 CREATE INDEX IF NOT EXISTS stl_facility_loads_bought_idx
   ON stl_facility_loads(facility_id, date_bought);
 
+/* OUR deposits into a facility, as its investor register lists them: what
+   went in, when, and when it came back out. stl_facilities.our_capital is the
+   sum still in TODAY, which answers "what is at risk" and cannot answer "what
+   was advanced in October". The month-by-month view needs the second, so the
+   rows are kept. Replaced whole at each sync that reads the register — the
+   register is the record, and nothing here is edited by hand. Like the loads,
+   it is a copy of an outside document and moves no money. */
+CREATE TABLE IF NOT EXISTS stl_facility_deposits (
+  id           TEXT PRIMARY KEY,
+  facility_id  TEXT NOT NULL REFERENCES stl_facilities(id) ON DELETE CASCADE,
+  investor     TEXT,
+  pool         TEXT,
+  amount       NUMERIC(18,2) NOT NULL,
+  date_in      DATE,
+  date_out     DATE,
+  synced_at    TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS stl_facility_deposits_facility_idx
+  ON stl_facility_deposits(facility_id, date_in);
+
 CREATE TABLE IF NOT EXISTS loan_documents (
   id TEXT PRIMARY KEY,
   loan_id TEXT REFERENCES shortterm_loans(id) ON DELETE CASCADE,
@@ -6768,6 +6788,39 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("87. Announce the month-by-month view on the maize facility", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-calendar-days', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['facility-monthly-2026-12',
+         'The maize facility now shows, month by month, what was paid over to us and the return on what we advanced',
+         'WHAT IT SHOWS. One row for each month since our money went into the Grain Co facility:\u000A'
+         + '\u2022 MARGIN PAID OVER \u2014 our share of the loads paid out in that month.\u000A'
+         + '\u2022 ADVANCED \u2014 what we had in the facility that month. Our own capital, not the cost '
+         + 'of the loads, which is Grain Co\u2019s and far larger.\u000A'
+         + '\u2022 RETURN IN THE MONTH \u2014 the first over the second.\u000A'
+         + '\u2022 RETURN TO DATE \u2014 everything paid over up to the end of that month, over what '
+         + 'was advanced. The last row is the return to date as it stands today; the row for the '
+         + 'month we are in is marked \u201Cso far\u201D.\u000A\u000A'
+         + 'HOW A LOAD IS PUT IN A MONTH. By the date Pool A was paid out. Where the sheet has '
+         + 'recorded the buyer\u2019s payment and not yet a payout date, by the day the buyer paid '
+         + '\u2014 and the row says how much of its figure rests on that. It is the same rule the '
+         + 'notice account\u2019s \u201CFrom the trading facility\u201D rate uses, so the two always '
+         + 'agree on what a month earned.\u000A\u000A'
+         + 'WHAT IT IS NOT. Not annualised: a month\u2019s return is not multiplied up. Not a '
+         + 'ledger: like everything on this screen it is read from Grain Co\u2019s spreadsheet and '
+         + 'moves no money. Loads the buyer has not paid for are not in it \u2014 they have earned '
+         + 'nothing yet \u2014 and are counted underneath.\u000A\u000A'
+         + 'ONE THING TO DO ONCE. Press \u201CRe-read the sheet\u201D. Until the sheet has been '
+         + 're-read (it is also re-read on its own every six hours) the advanced amount is taken '
+         + 'as today\u2019s capital for every month, and the screen says so.',
+         'Fund console \u2192 Short-Term Investments \u2192 Trading Facilities \u2192 \u201CMonth by '
+         + 'month\u201D, under the target panel.']);
+      if (rowCount) console.log('✅ Announced the month-by-month facility view.');
     });
 
     await step("86. Announce the two-factor key replacement, and count who is still to do it", async () => {
