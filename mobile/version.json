@@ -25,12 +25,17 @@
     "Moving versionName to 5.4 opens a new iOS train and abandons 5.3.",
     "Anything already uploaded under 5.3 stays there and cannot be promoted.",
     "",
+    "5.5 / 97 replaces 5.4 / 96, which opened in the simulator and was stopped",
+    "at launch on a phone (no UIScene life cycle, built with Xcode 27). A new",
+    "train rather than 5.4 build 97, so the upload is accepted whether or not",
+    "96 was approved for sale, which only App Store Connect knows.",
+    "",
     "The two numbers are kept equal deliberately: nothing requires it, but it",
     "makes a build identifiable across both stores from one figure.",
     "",
     "Run `npm run apply:android` / `npm run apply:ios` after changing this."
   ],
-  "versionName": "5.4",
-  "androidVersionCode": 96,
-  "iosBuildNumber": 96
+  "versionName": "5.5",
+  "androidVersionCode": 97,
+  "iosBuildNumber": 97
 }

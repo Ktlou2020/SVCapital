@@ -84,9 +84,37 @@ if (fs.existsSync(APP_DIR)) {
   }
 }
 
+/* ── The scene life cycle ───────────────────────────────────────────────
+ * Info.plist, just copied, names a SceneDelegate class. The generated
+ * project has none: Capacitor 6's template predates the requirement. Built
+ * with Xcode 27 without one, the app is stopped as it launches on a phone
+ * and still opens in the simulator — which is what build 96 did. The class
+ * goes into AppDelegate.swift, which the project already compiles. See
+ * ios-scene.js.
+ * ─────────────────────────────────────────────────────────────────────── */
+const scene = require('./ios-scene');
+const SCENE_SOURCE = path.join(MOBILE, 'ios-config', 'App', 'App', 'SceneDelegate.swift');
+const APP_DELEGATE = path.join(APP_DIR, 'AppDelegate.swift');
+if (fs.existsSync(APP_DIR)) {
+  if (!fs.existsSync(SCENE_SOURCE)) die('missing mobile/ios-config/App/App/SceneDelegate.swift.');
+  if (!fs.existsSync(APP_DELEGATE)) die('mobile/ios/App/App/AppDelegate.swift is missing — the project is not one `cap add ios` made. The scene delegate has nowhere to go; do not archive this.');
+  const others = fs.readdirSync(APP_DIR).filter(f => /\.swift$/.test(f) && f !== 'AppDelegate.swift')
+    .map(f => fs.readFileSync(path.join(APP_DIR, f), 'utf8'));
+  const before = fs.readFileSync(APP_DELEGATE, 'utf8');
+  const r = scene.adopt(before, fs.readFileSync(SCENE_SOURCE, 'utf8'), others);
+  if (r.text !== before) {
+    fs.writeFileSync(APP_DELEGATE, r.text);
+    changes.push(r.state === 'ours' ? 'ios: SceneDelegate written into AppDelegate.swift' : 'ios: our SceneDelegate withdrawn from AppDelegate.swift — the project has its own');
+  }
+  if (r.state === 'theirs') notes.push('the project declares its own SceneDelegate — ours was not added');
+  const wrong = [...scene.plistProblems(fs.readFileSync(path.join(APP_DIR, 'Info.plist'), 'utf8')),
+                 ...scene.sourceProblems([r.text, ...others])];
+  if (wrong.length) die(wrong.join('\n[apply:ios] ') + '\n[apply:ios] Do not archive this.');
+}
+
 const hasProject = applyTo(PROJECT, 'ios');
 if (!hasProject) {
-  notes.push('mobile/ios/ not generated — run `npm run add:ios` on macOS, then copy ios-config/ in');
+  notes.push('mobile/ios/ not generated — run `npm run add:ios` on macOS, then `npm run apply:ios`');
 }
 
 

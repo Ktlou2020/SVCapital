@@ -37,13 +37,22 @@
          trains so the question stays unambiguous - which is why opening the 5.2
          train goes to 87 rather than back to 1. -->
     <key>CFBundleVersion</key>
-    <string>96</string>
+    <string>97</string>
     <key>CFBundleShortVersionString</key>
-    <string>5.4</string>
+    <string>5.5</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
     <string>App</string>
+    <!-- This file REPLACES the one Capacitor generates, so what that one
+         carries has to be here too. These three were in the stock file and
+         not in ours. -->
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
 
     <!-- Supported orientations -->
     <key>UISupportedInterfaceOrientations</key>
@@ -71,6 +80,36 @@
     <string>Main</string>
     <key>UILaunchStoryboardName</key>
     <string>LaunchScreen</string>
+
+    <!-- The UIScene life cycle. NOT OPTIONAL: an app built with Xcode 27
+         that lacks this is stopped by the system as it launches. Build 96
+         had none. It opened in the simulator, which does not enforce it,
+         and on a phone it showed a black screen and closed, every time.
+
+         The class named here is the SceneDelegate that apply:ios writes
+         into AppDelegate.swift from ios-config/App/App/SceneDelegate.swift;
+         the storyboard is the same Main the app has always opened, and UIKit
+         builds the window from it. check:ios fails if either half is
+         missing from the project. See mobile/scripts/ios-scene.js. -->
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
+        <dict>
+            <key>UIWindowSceneSessionRoleApplication</key>
+            <array>
+                <dict>
+                    <key>UISceneConfigurationName</key>
+                    <string>Default Configuration</string>
+                    <key>UISceneDelegateClassName</key>
+                    <string>$(PRODUCT_MODULE_NAME).SceneDelegate</string>
+                    <key>UISceneStoryboardFile</key>
+                    <string>Main</string>
+                </dict>
+            </array>
+        </dict>
+    </dict>
 
     <!-- Deep links -->
     <key>CFBundleURLTypes</key>
@@ -140,12 +179,15 @@
     <key>ITSAppUsesNonExemptEncryption</key>
     <false/>
 
-    <!-- Capacitor bridge config -->
-    <key>WKAppBoundDomains</key>
-    <array>
-        <string>svcapital.co.za</string>
-        <string>railway.app</string>
-    </array>
+    <!-- NO WKAppBoundDomains. It was here, headed "Capacitor bridge
+         config", and it is the opposite: once an app declares that key,
+         WebKit refuses to inject script into any web view that is not
+         limited to the listed domains, and script injection is how every
+         Capacitor plugin answers the page. This app's web view is not so
+         limited (capacitor.config.json, and it could not be: it loads from
+         capacitor://localhost). Nothing here needs the key: the app
+         registers no service worker. Capacitor's own Info.plist has never
+         had it. -->
 
 </dict>
 </plist>

@@ -149,6 +149,22 @@ with every pod at 13.0 while the script reported "Podfile → iOS 15.0".
 Pods project is the answer. `apply:ios` and `check:ios` both read the Pods
 project. `check-apply-ios.cjs` holds the Podfile edit, with no Mac needed.
 
+**The simulator is not the test for whether the app opens.** Build 96 opened
+in the simulator and was stopped at launch on every phone: an app built with
+Xcode 27 must adopt the UIScene life cycle, the simulator does not enforce
+it, and Capacitor 6's template has no scene delegate. Both halves are ours
+and `apply:ios` writes them — the scene manifest in `Info.plist`, and the
+`SceneDelegate` class from `ios-config/App/App/SceneDelegate.swift`, appended
+to `AppDelegate.swift` because that file is already compiled (a new file is
+not built until the project lists it). `check:ios` fails without either. A
+build is opened on a real phone, from TestFlight, before it is submitted.
+
+**`Info.plist` replaces Capacitor's, so it must carry what Capacitor's does.**
+And no `WKAppBoundDomains`: with that key and a web view not limited to the
+listed domains, WebKit refuses the script injection every plugin depends on.
+`check-ios-scene.cjs` holds all of this. Moving to Capacitor 8.5 or later
+brings a scene delegate of its own; `apply:ios` then withdraws ours.
+
 ## Two-Factor Secrets
 The QR code shown when a client sets up 2FA encodes the secret itself. It is
 drawn on the device by `js/vendor/qrcode.js`, a file this site serves, and by

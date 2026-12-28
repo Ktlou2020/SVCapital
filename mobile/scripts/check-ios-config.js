@@ -89,7 +89,7 @@ function main() {
   }
   if (!fs.existsSync(PROJECT)) {
     console.log('[check:ios] mobile/ios/ not generated yet — nothing to check.');
-    console.log('[check:ios] run `npm run add:ios`, then copy ios-config/ in (see README).');
+    console.log('[check:ios] run `npm run add:ios`, then `npm run apply:ios`.');
     return 0;
   }
 
@@ -237,6 +237,27 @@ function main() {
        the project lists, and a regenerated project lists nothing of ours. */
     problems.push('PrivacyInfo.xcprivacy is in ios/App/App/ but not in the Xcode project, so it is not shipped — ' +
                   'run `npm run apply:ios`, which adds it (or in Xcode: right-click the App folder → Add Files to "App"…, target App ticked)');
+  }
+
+  /* ── The scene life cycle ─────────────────────────────────────────────
+     Both halves, in the PROJECT: the manifest in its Info.plist, and a
+     SceneDelegate class in a Swift file it compiles. Built with Xcode 27
+     with either missing, the app opens in the simulator and is stopped at
+     launch on a phone — so the simulator cannot be the test for this, and
+     this is. */
+  {
+    const scene = require('./ios-scene');
+    for (const p of scene.plistProblems(prj)) problems.push(p);
+    const dir = path.dirname(PROJECT);
+    const swift = fs.readdirSync(dir).filter(f => /\.swift$/.test(f));
+    for (const p of scene.sourceProblems(swift.map(f => fs.readFileSync(path.join(dir, f), 'utf8')))) problems.push(p);
+    /* A Swift file in the folder that the project does not list is not
+       compiled. AppDelegate.swift is listed by the template; anything else
+       holding the class has to be too. */
+    const holder = swift.find(f => scene.hasSceneDelegate(fs.readFileSync(path.join(dir, f), 'utf8')));
+    if (holder && pbx && !new RegExp(`${holder.replace(/\./g, '\\.')} in Sources`).test(pbx)) {
+      problems.push(`${holder} declares the SceneDelegate but is not in the Xcode project's sources, so it is not compiled`);
+    }
   }
 
   const w = s => String(s == null ? '(unset)' : s);
