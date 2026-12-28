@@ -54,6 +54,15 @@ const ok = (name, cond, detail) => {
   else { fail++; console.log(`  FAIL  ${name}${detail ? `  <- ${detail}` : ''}`); }
 };
 const count = (text, re) => (String(text).match(re) || []).length;
+/* For what can only be read where the app's dependencies are installed —
+   Capacitor's own template and source. The GitHub job does not install
+   them, so a pass here is NOT counted: the count this check reports has to
+   be the same on both machines or the assertion floor fails one of them
+   (it did, on the first push of this file). A failure still fails. */
+const also = (name, cond, detail) => {
+  if (cond) console.log(`  seen  ${name}`);
+  else { fail++; console.log(`  FAIL  ${name}${detail ? `  <- ${detail}` : ''}`); }
+};
 
 /* AppDelegate.swift exactly as `npx cap add ios` writes it on Capacitor 6. */
 const STOCK_DELEGATE = `import UIKit
@@ -149,10 +158,10 @@ ok('the stock app delegate has no scene delegate, and the stock plist no manifes
   if (got) {
     const real = fs.readFileSync(path.join(dir, 'App', 'App', 'AppDelegate.swift'), 'utf8');
     const strip = s => s.replace(/\/\/[^\n]*/g, '').replace(/\s+/g, ' ');
-    ok('the installed Capacitor template\'s app delegate has no scene delegate either', !scene.hasSceneDelegate(real));
-    ok('…and declares what the fixture does', ['class AppDelegate: UIResponder, UIApplicationDelegate', 'var window: UIWindow?', 'import Capacitor', '@UIApplicationMain'].every(t => strip(real).includes(t) && strip(STOCK_DELEGATE).includes(t)));
-    ok('…and its Info.plist has no scene manifest', !/UIApplicationSceneManifest/.test(fs.readFileSync(path.join(dir, 'App', 'App', 'Info.plist'), 'utf8')));
-    ok('…and its project compiles AppDelegate.swift', /AppDelegate\.swift in Sources/.test(fs.readFileSync(path.join(dir, 'App', 'App.xcodeproj', 'project.pbxproj'), 'utf8')));
+    also('the installed Capacitor template\'s app delegate has no scene delegate either', !scene.hasSceneDelegate(real));
+    also('…and declares what the fixture does', ['class AppDelegate: UIResponder, UIApplicationDelegate', 'var window: UIWindow?', 'import Capacitor', '@UIApplicationMain'].every(t => strip(real).includes(t) && strip(STOCK_DELEGATE).includes(t)));
+    also('…and its Info.plist has no scene manifest', !/UIApplicationSceneManifest/.test(fs.readFileSync(path.join(dir, 'App', 'App', 'Info.plist'), 'utf8')));
+    also('…and its project compiles AppDelegate.swift', /AppDelegate\.swift in Sources/.test(fs.readFileSync(path.join(dir, 'App', 'App.xcodeproj', 'project.pbxproj'), 'utf8')));
   } else console.log('  (the app\'s dependencies are not installed here: fixtures are not compared with the real template)');
   fs.rmSync(dir, { recursive: true, force: true });
 }
@@ -210,11 +219,11 @@ ok('it uses nothing but UIKit and Capacitor', JSON.stringify((SOURCE.match(/^imp
   const proxy = path.join(MOBILE, 'node_modules', '@capacitor', 'ios', 'Capacitor', 'Capacitor', 'CAPApplicationDelegateProxy.swift');
   if (fs.existsSync(proxy)) {
     const p = fs.readFileSync(proxy, 'utf8');
-    ok('the installed Capacitor has the two proxy calls it makes, with those labels', /public class ApplicationDelegateProxy\b/.test(p) && /public static let shared = ApplicationDelegateProxy\(\)/.test(p)
+    also('the installed Capacitor has the two proxy calls it makes, with those labels', /public class ApplicationDelegateProxy\b/.test(p) && /public static let shared = ApplicationDelegateProxy\(\)/.test(p)
        && /public func application\(_ app: UIApplication, open url: URL, options: \[UIApplication\.OpenURLOptionsKey: Any\] = \[:\]\) -> Bool/.test(p)
        && /public func application\(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping \(\[UIUserActivityRestoring\]\?\) -> Void\) -> Bool/.test(p));
     const appPlugin = path.join(MOBILE, 'node_modules', '@capacitor', 'app', 'ios', 'Sources', 'AppPlugin', 'AppPlugin.swift');
-    ok('…and its App plugin keeps a link until the page is listening', fs.existsSync(appPlugin) && count(fs.readFileSync(appPlugin, 'utf8'), /notifyListeners\("appUrlOpen", data: makeUrlOpenObject\(object\), retainUntilConsumed: true\)/g) === 2);
+    also('…and its App plugin keeps a link until the page is listening', fs.existsSync(appPlugin) && count(fs.readFileSync(appPlugin, 'utf8'), /notifyListeners\("appUrlOpen", data: makeUrlOpenObject\(object\), retainUntilConsumed: true\)/g) === 2);
   } else console.log('  (the app\'s dependencies are not installed here: Capacitor\'s side of the two calls is not read)');
 }
 
