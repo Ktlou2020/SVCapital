@@ -768,6 +768,21 @@ async function reinvestAmount(client, inv, amount, productType, sourcePoolName, 
 }
 
 /* ────────────────────────────────────────────────────────────
+   reminderReturnFor — what a reminder may say about an investment's return.
+
+   `posted` is the payout's own figure (postedReturnFor), null when nothing
+   has been posted. `alreadyPaid` is what has gone to the client on an
+   anniversary — solar only — which the payout takes off what it pays at
+   maturity. A reminder that quoted the whole-term return and stopped there
+   would promise those years a second time, so the email shows both.
+   ──────────────────────────────────────────────────────────── */
+async function reminderReturnFor(inv) {
+  const posted = postedReturnFor(inv);
+  const alreadyPaid = posted === null ? 0 : await annualReturns.paidSoFar(pool, inv.id);
+  return { posted, alreadyPaid };
+}
+
+/* ────────────────────────────────────────────────────────────
    Advance maturity alerts (30-day / 7-day / 3-day).
    ──────────────────────────────────────────────────────────── */
 async function runMaturityAlerts() {
@@ -776,10 +791,20 @@ async function runMaturityAlerts() {
     const now = new Date();
 
     // ── 30-day and 7-day alerts ─────────────────────────────
+    /* WITH THE POOL'S POSTED RATE. Returns are posted on the product —
+       investment_pools.actual_rate — not on each investment, whose own
+       actual_return stays empty until it is paid out. These three reminders
+       read the investment alone, so a client was told "Target Return:
+       Pending maturity" three days before maturity on a product whose return
+       had been posted and was showing in their portal. Joined exactly as the
+       payout query above joins it, and turned into a figure by the payout's
+       own postedReturnFor (through reminderReturnFor), so the email cannot
+       quote one number and the wallet receive another. */
     const { rows: investments } = await pool.query(`
-      SELECT i.*, inv.email, inv.first_name
+      SELECT i.*, inv.email, inv.first_name, p.actual_rate AS pool_actual_rate
       FROM investments i
       JOIN investors inv ON inv.id = i.investor_id
+      LEFT JOIN investment_pools p ON p.id = i.pool_id
       WHERE i.status = 'active'
         AND i.end_date IS NOT NULL
         AND i.end_date > NOW()
@@ -793,6 +818,7 @@ async function runMaturityAlerts() {
       const daysLeft = Math.ceil((new Date(inv.end_date) - now) / 86400000);
       if (!(daysLeft <= 31 && daysLeft >= 29) && !(daysLeft <= 8 && daysLeft >= 6)) continue;
 
+      const ret = await reminderReturnFor(inv);
       await emailService.sendMaturityAlert(
         { email: inv.email, first_name: inv.first_name, id: inv.investor_id },
         { poolName: inv.pool_name || inv.pool_id || 'your investment',
@@ -802,6 +828,7 @@ async function runMaturityAlerts() {
              earned nothing". email.js decides what to print. */
           amount: inv.amount,
           expectedReturn: inv.expected_return, actualReturn: inv.actual_return,
+          postedReturn: ret.posted, alreadyPaid: ret.alreadyPaid,
           endDate: inv.end_date, daysLeft }
       );
       await pool.query('UPDATE investments SET maturity_alert_sent_at = NOW() WHERE id = $1', [inv.id]);
@@ -810,9 +837,10 @@ async function runMaturityAlerts() {
 
     // ── 3-day alerts (separate tracking column) ─────────────
     const { rows: threeDayInvs } = await pool.query(`
-      SELECT i.*, inv.email, inv.first_name
+      SELECT i.*, inv.email, inv.first_name, p.actual_rate AS pool_actual_rate
       FROM investments i
       JOIN investors inv ON inv.id = i.investor_id
+      LEFT JOIN investment_pools p ON p.id = i.pool_id
       WHERE i.status = 'active'
         AND i.end_date IS NOT NULL
         AND i.end_date > NOW()
@@ -824,11 +852,13 @@ async function runMaturityAlerts() {
       const daysLeft = Math.ceil((new Date(inv.end_date) - now) / 86400000);
       if (daysLeft < 2 || daysLeft > 4) continue;
 
+      const ret = await reminderReturnFor(inv);
       await emailService.sendMaturity3DayAlert(
         { email: inv.email, first_name: inv.first_name, id: inv.investor_id },
         { poolName: inv.pool_name || inv.pool_id || 'your investment',
           amount: inv.amount,
           expectedReturn: inv.expected_return, actualReturn: inv.actual_return,
+          postedReturn: ret.posted, alreadyPaid: ret.alreadyPaid,
           endDate: inv.end_date }
       );
       await pool.query(
@@ -853,9 +883,11 @@ async function runMonthlyMaturityReminder() {
   console.log('[maturity] running monthly maturity reminder…');
   try {
     const { rows } = await pool.query(`
-      SELECT i.*, inv.email, inv.first_name, inv.id AS investor_id_col
+      SELECT i.*, inv.email, inv.first_name, inv.id AS investor_id_col,
+             p.actual_rate AS pool_actual_rate
       FROM investments i
       JOIN investors inv ON inv.id = i.investor_id
+      LEFT JOIN investment_pools p ON p.id = i.pool_id
       WHERE i.status = 'active'
         AND i.end_date IS NOT NULL
         AND i.end_date > NOW()
@@ -873,7 +905,9 @@ async function runMonthlyMaturityReminder() {
           investments: [],
         };
       }
-      byInvestor[key].investments.push(row);
+      /* The posted return, by the payout's rule, beside the row it is for. */
+      const ret = await reminderReturnFor(row);
+      byInvestor[key].investments.push(Object.assign(row, { posted_return: ret.posted, already_paid: ret.alreadyPaid }));
     }
 
     let sent = 0;

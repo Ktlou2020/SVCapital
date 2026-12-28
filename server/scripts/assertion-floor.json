@@ -1,6 +1,6 @@
 {
   "note": "What each check asserted when this was last written. run-checks refuses a check that asserts fewer. Raise it with node server/scripts/run-checks.cjs --update-floor",
-  "total": 14900,
+  "total": 14948,
   "checks": {
     "check-app-external-links.cjs": 48,
     "check-apply-android.cjs": 20,
@@ -203,6 +203,7 @@
     "check-maturity-pays-posted-return.cjs": 18,
     "check-maturity-pool-handover.cjs": 17,
     "check-maturity-preflight.cjs": 42,
+    "check-maturity-reminder-posted-return.cjs": 48,
     "check-maturity-report-refresh.cjs": 18,
     "check-maturity-return-pending.cjs": 21,
     "check-mobile-config.cjs": 36,

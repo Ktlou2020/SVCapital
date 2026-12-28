@@ -57,9 +57,12 @@ const last = () => sent[sent.length - 1] || {};
 const html = () => String(last().html || '').replace(/ /g, ' ');
 
 /* The row this is all about: the label, and whatever sits beside it. */
+/* Headed "Target Return" while the figure is a projection or not yet
+   known, and "Return" once one has been posted — see
+   check-maturity-reminder-posted-return, which is about that difference.
+   This check is about what the cell says, under either heading. */
 function returnCell(markup) {
-  const m = /Target Return<\/span><span class="val green">([^<]*)<\/span>/.exec(markup)
-         || /Target Return\s*<\/span>\s*<span class="val green">([^<]*)<\/span>/.exec(markup);
+  const m = /<span class="lbl">(?:Target )?Return<\/span>\s*<span class="val green">([^<]*)<\/span>/.exec(markup);
   return m ? m[1].trim() : null;
 }
 

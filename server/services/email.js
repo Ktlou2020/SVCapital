@@ -176,12 +176,63 @@ const _hasReturn = v => {
   const n = parseFloat(v);
   return Number.isFinite(n) && n !== 0;
 };
-/* Posted beats projected: once the actual return is in, that is the
-   number the client is owed and the one they should be reading. */
-const _returnFigure = (expected, actual) =>
-  _hasReturn(actual)   ? _fmt(actual)
-  : _hasReturn(expected) ? _fmt(expected)
-  : PENDING_RETURN;
+
+/* ── The return row of a maturity reminder ───────────────────────────
+   REPORTED BY A DIRECTOR, 28 December 2026, with the email in hand:
+   "Target Return: Pending maturity", three days before maturity, on a
+   product whose return had been posted.
+
+   The row used to be worked out from the INVESTMENT's actual_return and
+   expected_return alone. Returns are not posted there. They are posted on the
+   product — investment_pools.actual_rate — and the investment's own
+   actual_return is written only when it is paid out. So for the whole of
+   the period these reminders cover, a posted return was invisible to them.
+
+   `postedReturn` is that figure, worked out by the caller with the rule the
+   payout itself uses (maturityCron's postedReturnFor), so what the email
+   quotes is what the wallet will receive. Null when nothing is posted.
+
+   Posted beats projected: once a real figure is in, that is the number
+   the client is owed and the one they should be reading. An actual_return
+   on the investment itself still counts as posted, loss included.
+
+   AND IT IS CALLED WHAT IT IS. A posted return is not a target, and a
+   target is not a return: the row is headed "Return" once a figure is
+   posted and "Target Return" until then, as the portal does.
+
+   The rate is the return over the principal, "for the period" — a pool's
+   posted rate is for its own term, not a year, and saying nothing would
+   leave a five-month 2% to be read as an annual one.
+
+   `alreadyPaid` is what has reached the client before maturity — a solar
+   pool pays each year's return on its anniversary, and the payout takes
+   those off what it pays at the end. Where there is any, the email says
+   how much has been paid and how much is still to come, so the whole-term
+   figure is not read as a sum arriving on the day. */
+function _returnRow({ amount, expectedReturn, actualReturn, postedReturn, alreadyPaid } = {}) {
+  const principal = parseFloat(amount);
+  const posted = _hasReturn(postedReturn) ? parseFloat(postedReturn)
+               : _hasReturn(actualReturn) ? parseFloat(actualReturn) : null;
+  if (posted !== null) {
+    const paid = Math.max(0, parseFloat(alreadyPaid) || 0);
+    return { posted: true, label: 'Return', value: _fmt(posted), amount: posted,
+             rate: principal > 0 && posted > 0 ? `${((posted / principal) * 100).toFixed(2)}% for the period` : null,
+             paid: paid > 0 ? _fmt(paid) : null,
+             due:  paid > 0 ? _fmt(Math.max(0, Math.round((posted - paid) * 100) / 100)) : null };
+  }
+  if (_hasReturn(expectedReturn)) {
+    return { posted: false, label: 'Target Return', value: _fmt(expectedReturn), amount: parseFloat(expectedReturn), rate: null, paid: null, due: null };
+  }
+  return { posted: false, label: 'Target Return', value: PENDING_RETURN, amount: null, rate: null, paid: null, due: null };
+}
+const _returnRowHtml = r =>
+  `<div class="row"><span class="lbl">${r.label}</span><span class="val green">${r.value}</span></div>`
+  + (r.rate ? `<div class="row"><span class="lbl">Return rate</span><span class="val">${r.rate}</span></div>` : '')
+  + (r.paid ? `<div class="row"><span class="lbl">Already paid to you</span><span class="val">${r.paid}</span></div>`
+            + `<div class="row"><span class="lbl">Return due at maturity</span><span class="val green">${r.due}</span></div>` : '');
+/* The same, for the plain-text copy. */
+const _returnText = r => `${r.label.toLowerCase()} ${r.value}${r.rate ? ` (${r.rate})` : ''}`
+  + (r.paid ? `, of which ${r.paid} has already been paid to you and ${r.due} is due at maturity` : '');
 
 /* ── 1. Welcome ───────────────────────────────────────────── */
 function sendWelcome(investor) {
@@ -325,8 +376,9 @@ function sendInvestmentCreated(investor, { poolName, amount, termMonths, endDate
 }
 
 /* ── 4. Maturity alert (N days before end) ────────────────── */
-function sendMaturityAlert(investor, { poolName, amount, expectedReturn, actualReturn, endDate, daysLeft }) {
+function sendMaturityAlert(investor, { poolName, amount, expectedReturn, actualReturn, postedReturn, alreadyPaid, endDate, daysLeft }) {
   const { email, first_name, id } = investor;
+  const ret = _returnRow({ amount, expectedReturn, actualReturn, postedReturn, alreadyPaid });
   if (id) setImmediate(() => push.sendPushToInvestor(id, {
     title: 'Investment Maturing Soon ⏰',
     body: `${poolName} matures in ${daysLeft} day${daysLeft === 1 ? '' : 's'}. Submit your maturity instruction now.`,
@@ -342,19 +394,20 @@ function sendMaturityAlert(investor, { poolName, amount, expectedReturn, actualR
       <div class="box">
         <div class="row"><span class="lbl">Pool</span><span class="val">${poolName}</span></div>
         <div class="row"><span class="lbl">Principal</span><span class="val">${_fmt(amount)}</span></div>
-        <div class="row"><span class="lbl">Target Return</span><span class="val green">${_returnFigure(expectedReturn, actualReturn)}</span></div>
+        ${_returnRowHtml(ret)}
         <div class="row"><span class="lbl">Maturity Date</span><span class="val gold">${_date(endDate)}</span></div>
       </div>
       <p>Please log in and submit your <strong>maturity instruction</strong> (reinvest or pay out) before the maturity date to avoid delays.</p>
       <a href="${BASE_URL}/portal/" class="btn">Submit Instruction →</a>
     `),
-    text: `Hi ${first_name}, your ${poolName} investment matures in ${daysLeft} days (${_date(endDate)}). Log in to submit your maturity instruction: ${BASE_URL}/portal/`,
+    text: `Hi ${first_name}, your ${poolName} investment matures in ${daysLeft} days (${_date(endDate)}). Principal ${_fmt(amount)}; ${_returnText(ret)}. Log in to submit your maturity instruction: ${BASE_URL}/portal/`,
   });
 }
 
 /* ── 4b. 3-day maturity reminder ────────────────────────── */
-function sendMaturity3DayAlert(investor, { poolName, amount, expectedReturn, actualReturn, endDate }) {
+function sendMaturity3DayAlert(investor, { poolName, amount, expectedReturn, actualReturn, postedReturn, alreadyPaid, endDate }) {
   const { email, first_name, id } = investor;
+  const ret = _returnRow({ amount, expectedReturn, actualReturn, postedReturn, alreadyPaid });
   if (id) setImmediate(() => push.sendPushToInvestor(id, {
     title: 'Investment Matures in 3 Days ⚠️',
     body: `${poolName} matures on ${_date(endDate)}. Submit your maturity instruction now to avoid delays.`,
@@ -370,21 +423,25 @@ function sendMaturity3DayAlert(investor, { poolName, amount, expectedReturn, act
       <div class="box">
         <div class="row"><span class="lbl">Pool</span><span class="val">${poolName}</span></div>
         <div class="row"><span class="lbl">Principal</span><span class="val">${_fmt(amount)}</span></div>
-        <div class="row"><span class="lbl">Target Return</span><span class="val green">${_returnFigure(expectedReturn, actualReturn)}</span></div>
+        ${_returnRowHtml(ret)}
         <div class="row"><span class="lbl">Maturity Date</span><span class="val gold">${_date(endDate)}</span></div>
       </div>
       <p>If you haven't already, please log in and submit your <strong>maturity instruction</strong>
          (reinvest or pay out) before the maturity date to ensure your funds are processed without delay.</p>
       <a href="${BASE_URL}/portal/" class="btn">Submit Instruction Now →</a>
     `),
-    text: `Hi ${first_name}, final reminder: your ${poolName} investment matures in 3 days on ${_date(endDate)}. Log in to submit your maturity instruction: ${BASE_URL}/portal/`,
+    text: `Hi ${first_name}, final reminder: your ${poolName} investment matures in 3 days on ${_date(endDate)}. Principal ${_fmt(amount)}; ${_returnText(ret)}. Log in to submit your maturity instruction: ${BASE_URL}/portal/`,
   });
 }
 
 /* ── 4c. Monthly maturity summary (1st of month) ─────────── */
 function sendMonthlyMaturitySummary(investor, investments) {
   const { email, first_name, id } = investor;
-  const rows = investments.map(inv => `
+  /* Each investment's return row, by the same rule as the single reminders:
+     posted (on the investment or on its product) before projected. */
+  const each = investments.map(inv => ({ inv, ret: _returnRow({ amount: inv.amount, expectedReturn: inv.expected_return,
+    actualReturn: inv.actual_return, postedReturn: inv.posted_return, alreadyPaid: inv.already_paid }) }));
+  const rows = each.map(({ inv, ret }) => `
     <div class="row">
       <span class="lbl">${inv.pool_name || inv.pool_id}</span>
       <span class="val gold">${_date(inv.end_date)}</span>
@@ -394,9 +451,13 @@ function sendMonthlyMaturitySummary(investor, investments) {
       <span class="val">${_fmt(inv.amount)}</span>
     </div>
     <div class="row" style="margin-bottom:10px">
-      <span class="lbl" style="padding-left:16px;font-size:0.82em">Target Return</span>
-      <span class="val green">${_returnFigure(inv.expected_return, inv.actual_return)}</span>
-    </div>`).join('');
+      <span class="lbl" style="padding-left:16px;font-size:0.82em">${ret.label}</span>
+      <span class="val green">${ret.value}${ret.rate ? ` <span style="font-weight:400;color:#888">(${ret.rate})</span>` : ''}</span>
+    </div>${ret.paid ? `
+    <div class="row" style="margin-top:-8px;margin-bottom:10px">
+      <span class="lbl" style="padding-left:16px;font-size:0.82em">Already paid to you ${ret.paid}</span>
+      <span class="val" style="font-size:0.82em">${ret.due} due at maturity</span>
+    </div>` : ''}`).join('');
 
   const count = investments.length;
   const totalPrincipal = investments.reduce((s, i) => s + parseFloat(i.amount || 0), 0);
@@ -405,10 +466,12 @@ function sendMonthlyMaturitySummary(investor, investments) {
      fault as the row above, wearing a total's authority. So the known
      ones are added, the pending ones are counted, and the line says
      which it is rather than implying the sum is complete. */
-  const posted = investments.filter(i => _hasReturn(i.actual_return) || _hasReturn(i.expected_return));
+  const posted = each.filter(e => e.ret.amount !== null);
   const pendingCount = investments.length - posted.length;
-  const totalReturn    = posted.reduce(
-    (s, i) => s + parseFloat(_hasReturn(i.actual_return) ? i.actual_return : i.expected_return), 0);
+  const totalReturn    = posted.reduce((s, e) => s + e.ret.amount, 0);
+  /* A total of posted returns is a return; one that leans on a projection
+     anywhere is still a target, and is called one. */
+  const totalLabel = posted.length && posted.every(e => e.ret.posted) ? 'Total Return' : 'Total Target Return';
 
   if (id) setImmediate(() => push.sendPushToInvestor(id, {
     title: 'Monthly Investment Update 📋',
@@ -429,7 +492,7 @@ function sendMonthlyMaturitySummary(investor, investments) {
           <span class="val"><strong>${_fmt(totalPrincipal)}</strong></span>
         </div>
         <div class="row">
-          <span class="lbl"><strong>Total Target Return</strong></span>
+          <span class="lbl"><strong>${totalLabel}</strong></span>
           <span class="val green"><strong>${posted.length ? _fmt(totalReturn) : PENDING_RETURN}</strong></span>
         </div>
       </div>
