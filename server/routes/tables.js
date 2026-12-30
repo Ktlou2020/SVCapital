@@ -427,8 +427,13 @@ const STRIP_COLS = {
      publish our own people's details. actor_kind stays: a client is
      entitled to know whether a row was their own doing, ours, or an
      unattended job, and it names nobody. */
-  transactions: ['actor_id', 'actor_email', 'actor_role', 'actor_ip'],
+  /* Who reversed a transaction and why is staff's record of its own mistake.
+     The client sees THAT a row was reversed (status, reversed_at) and no
+     more: the reason is free text written for colleagues. */
+  transactions: ['actor_id', 'actor_email', 'actor_role', 'actor_ip',
+                 'reversed_by', 'reversal_reason'],
 };
+const STAFF_ONLY_COLS = new Set(['reversed_by', 'reversal_reason']);
 
 const ADMIN_ROLES = new Set(['admin', 'director', 'fund_manager']);
 
@@ -441,7 +446,7 @@ function stripSensitive(table, rows, ownEmpId, userRole) {
       // pin_hash is always stripped — never exposed.
       if (c === 'pin_hash') { delete clean[c]; return; }
       // The actor on a transaction: staff see it, nobody else does.
-      if (c.startsWith('actor_') && ADMIN_ROLES.has(userRole)) return;
+      if ((c.startsWith('actor_') || STAFF_ONLY_COLS.has(c)) && ADMIN_ROLES.has(userRole)) return;
       // id_number: visible to the employee themselves and to admin/director roles.
       if (c === 'id_number' && table === 'employees') {
         if ((ownEmpId && row.id === ownEmpId) || ADMIN_ROLES.has(userRole)) return;
@@ -2508,6 +2513,28 @@ router.patch('/:table/:id', requireAuth, validateTable, async (req, res) => {
     if (table === 'transactions' && !isPrivileged
         && (body.status === 'completed' || body.status === 'rejected')) {
       return res.status(403).json({ error: 'Forbidden.' });
+    }
+    /* A COMPLETED DEPOSIT'S STATUS IS NOT EDITED HERE. It has already moved
+       a wallet, and this route would change the label and leave the money:
+       a R43 000 credit set to "failed" stops counting on the client's
+       statement and is still in their wallet to withdraw. Nor may a row be
+       set to, or taken out of, 'reversed' here — out of it, the branch
+       below would credit the wallet a second time with no reason recorded.
+       Both go through /api/admin/transactions/:id/reverse|reinstate, which
+       moves the status and the wallet together. */
+    if (table === 'transactions' && body.status !== undefined) {
+      const { rows: [cur] } = await pool.query(
+        'SELECT status, type FROM transactions WHERE id = $1', [req.params.id]);
+      if (cur && String(body.status) !== String(cur.status || '')) {
+        const settled = cur.status === 'completed' && ['deposit', 'debit'].includes(cur.type);
+        if (body.status === 'reversed' || cur.status === 'reversed' || settled) {
+          return res.status(409).json({
+            code: 'use_reversal',
+            error: 'This transaction has already moved a wallet, so its status is changed by '
+                 + 'reversing it — Transactions → the status on its row — which moves the '
+                 + 'money back in the same step.' });
+        }
+      }
     }
     if (table === 'transactions' && body.status === 'completed') {
       const dbClient = await pool.connect();

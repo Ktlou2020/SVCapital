@@ -278,6 +278,7 @@ function transactionsFixtureDDL(table = 'transactions') {
   const cols = TX_COLUMNS.map(c =>
     c === 'id' ? 'id TEXT PRIMARY KEY' : `${c} ${TX_COLUMN_TYPES[c] || 'TEXT'}`);
   cols.push('reversed_at TIMESTAMPTZ', 'reversed_reference TEXT',
+            'reversed_by TEXT', 'reversal_reason TEXT',
             'created_at TIMESTAMPTZ DEFAULT NOW()', 'updated_at TIMESTAMPTZ DEFAULT NOW()');
   return `CREATE TABLE ${table} (\n  ${cols.join(',\n  ')}\n)`;
 }

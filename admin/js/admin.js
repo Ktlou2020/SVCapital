@@ -10365,7 +10365,7 @@ function renderTxnTable() {
            <option value="completed" ${t.status==='completed'?'selected':''}>Completed</option>
            <option value="failed" ${t.status==='failed'?'selected':''}>Failed</option>
          </select>`
-      : Utils.statusBadge(t.status);
+      : _txnStatusMove(t) ? _txnStatusControl(t) : Utils.statusBadge(t.status);
 
     const proofLink = (t.proof_attached && t.proof_filename)
       ? `<a href="#" onclick="viewEftProof('${t.id}')" style="display:inline-flex;align-items:center;gap:4px;font-size:0.7rem;color:#fec24f;font-weight:600;margin-top:2px"><i class="fa-solid fa-paperclip"></i> ${t.proof_filename}</a>`
@@ -10381,7 +10381,7 @@ function renderTxnTable() {
         : ''}</td>
       <td><div class="td-strong clip">${invName}</div></td>
       <td><span class="badge badge--${typeColors[t.type] || 'gray'}">${t.type?.replace(/_/g, ' ') || '—'}</span></td>
-      <td class="${TXN_OUTFLOW_TYPES.includes(t.type)?'td-red':'td-green'} fw-700">${TXN_OUTFLOW_TYPES.includes(t.type)?'-':'+'}${Utils.rand(Math.abs(parseFloat(t.amount)||0))}</td>
+      <td class="${TXN_OUTFLOW_TYPES.includes(t.type)?'td-red':'td-green'} fw-700"${t.status === 'reversed' ? ' style="text-decoration:line-through;opacity:0.5" title="Reversed — this no longer counts in any balance or total"' : ''}>${TXN_OUTFLOW_TYPES.includes(t.type)?'-':'+'}${Utils.rand(Math.abs(parseFloat(t.amount)||0))}</td>
       <td>${statusCell}</td>
       <td class="td-muted clip" style="font-size:0.75rem">${_esc(t.reference || '—')}${t.reference ? `<button class="copy-btn" onclick='copyToClipboard(${_esc(JSON.stringify(t.reference))},this)' title="Copy reference"><i class="fa-regular fa-copy"></i></button>` : ''}</td>
       <td class="td-muted" style="font-size:0.75rem"><div class="clip">${_esc(t.description || '—')}</div>${proofLink}</td>
@@ -10547,6 +10547,161 @@ async function confirmCancelTxn() {
   Modal.close('cancelTxnModal');
   await changeTxnStatus(_cancelTxnPending.txnId, 'failed', _cancelTxnPending.investorId, _cancelTxnPending.amount, note);
   _cancelTxnPending = null;
+}
+
+/* ── Changing the status of a transaction that has ALREADY COMPLETED ────
+   Asked for with this page in hand: a client credited R43 000 twice by two
+   people, then debited R43 000 by a third entry to put the wallet right —
+   three COMPLETED rows for one deposit, and no way to mark any of them as
+   the mistake.
+
+   A completed row has already moved a wallet, so its status is not a field
+   to edit: the server moves the status and the wallet together or refuses
+   (services/transactionReversal.js, which is where every rule below is
+   actually enforced — this only decides what to offer).
+
+   Which status a row can be moved to, or null. Deposits and wallet debits
+   only: those are the rows whose only effect was on a wallet. A card
+   payment is refunded at the gateway, not here. */
+const TXN_REVERSIBLE_TYPES = ['deposit', 'debit'];
+function _txnStatusMove(t) {
+  if (!t || !TXN_REVERSIBLE_TYPES.includes(t.type) || t.gateway || !t.investor_id) return null;
+  if (!['admin', 'director'].includes(Auth?.getUser?.()?.role)) return null;
+  if (t.status === 'completed') return 'reversed';
+  if (t.status === 'reversed')  return 'completed';
+  return null;
+}
+
+/* What the move does to the wallet: +1 puts the amount in, -1 takes it out.
+   A deposit put money in, so reversing it takes it out; a debit the other
+   way; and putting a row back is the opposite of reversing it. */
+function _txnMoveSign(t, to) {
+  const effect = t.type === 'deposit' ? 1 : -1;
+  return to === 'reversed' ? -effect : effect;
+}
+
+function _txnStatusControl(t) {
+  const reversed = t.status === 'reversed';
+  const who = reversed && (t.reversed_by || t.reversal_reason)
+    ? `<div style="font-size:0.68rem;color:var(--orange);margin-top:3px" class="clip"
+           title="${_esc(`Reversed${t.reversed_by ? ' by ' + t.reversed_by : ''}${t.reversal_reason ? ' — ' + t.reversal_reason : ''}`)}">${_esc(t.reversed_by ? 'by ' + t.reversed_by : 'reversed')}</div>`
+    : '';
+  return `<select class="tbl-filter" aria-label="Transaction status"
+      title="${reversed ? 'Reversed — choose Completed to put it back' : 'Entered by mistake? Choose Reversed to take it back out of the wallet'}"
+      style="font-size:0.72rem;padding:4px 8px;border-radius:6px;border:1.5px solid ${reversed ? 'rgba(148,163,184,0.45)' : 'rgba(34,197,94,0.4)'};background:var(--dark-4);color:var(--text);cursor:pointer"
+      onchange='moveTxnStatus(${_esc(JSON.stringify(t.id))}, this)'>
+      <option value="completed" ${reversed ? '' : 'selected'}>Completed</option>
+      <option value="reversed" ${reversed ? 'selected' : ''}>Reversed</option>
+    </select>${who}`;
+}
+
+/* Asks for the reason, having said exactly what will happen to the wallet.
+   Resolves to the reason, or null if it was called off. */
+function _askTxnStatusReason(t, to) {
+  return new Promise(resolve => {
+    const amount = Math.abs(parseFloat(t.amount) || 0);
+    const sign   = _txnMoveSign(t, to);
+    const inv    = STATE.investors.find(i => i.id === t.investor_id);
+    const name   = _txnInvName(t);
+    const sa     = t.sub_account_id ? (STATE.subAccounts || []).find(x => x.id === t.sub_account_id) : null;
+    const holder = t.sub_account_id ? (sa || null) : (inv || null);
+    const wallet = t.sub_account_id ? `${sa ? sa.name : 'the sub-account'}’s wallet` : `${name}’s wallet`;
+    const now    = holder ? (parseFloat(holder.wallet_balance) || 0) : null;
+    const after  = now === null ? null : Math.round((now + sign * amount) * 100) / 100;
+    const short  = after !== null && after < 0;
+    const reversing = to === 'reversed';
+    const kind   = t.type === 'deposit' ? 'deposit' : 'wallet debit';
+    const verb   = sign < 0 ? `take ${Utils.rand(amount)} out of` : `put ${Utils.rand(amount)} back into`;
+
+    const el = document.createElement('div');
+    el.className = 'modal-overlay';
+    el.id = 'txnStatusDlg';
+    el.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px;opacity:1;pointer-events:auto';
+    el.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="txnStatusTitle" style="max-width:540px;width:100%;background:var(--bg-card,#1c1c1e);border-radius:16px;padding:22px;transform:none;opacity:1;max-height:90vh;overflow-y:auto">
+        <div id="txnStatusTitle" style="font-weight:800;font-size:1.05rem;margin-bottom:4px">${reversing ? `Reverse this ${kind}?` : `Put this ${kind} back to completed?`}</div>
+        <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:16px">
+          ${reversing
+            ? `For an entry that was a mistake. This will <strong>${verb} ${_esc(wallet)}</strong> and mark the row reversed.`
+            : `For a reversal that was itself the mistake. This will <strong>${verb} ${_esc(wallet)}</strong> and mark the row completed again.`}
+        </div>
+
+        <div class="info-list" style="margin-bottom:14px">
+          <div class="info-row"><span class="info-row__label">Investor</span><span class="info-row__value td-strong">${_esc(name)}</span></div>
+          ${t.sub_account_id ? `<div class="info-row"><span class="info-row__label">Sub-account</span><span class="info-row__value">${_esc(sa ? sa.name : t.sub_account_id)}</span></div>` : ''}
+          <div class="info-row"><span class="info-row__label">Entry</span><span class="info-row__value">${_esc(kind)} of <strong>${Utils.rand(amount)}</strong> · ${Utils.date(t.transaction_date || t.created_at)}</span></div>
+          <div class="info-row"><span class="info-row__label">Reference</span><span class="info-row__value" style="font-family:monospace;font-size:0.78rem">${_esc(t.reference || '—')}</span></div>
+          ${t.actor_email ? `<div class="info-row"><span class="info-row__label">Entered by</span><span class="info-row__value">${_esc(t.actor_email)}</span></div>` : ''}
+          ${!reversing && t.reversal_reason ? `<div class="info-row"><span class="info-row__label">Reversed because</span><span class="info-row__value">${_esc(t.reversal_reason)}${t.reversed_by ? ` <span style="color:var(--text-muted)">— ${_esc(t.reversed_by)}</span>` : ''}</span></div>` : ''}
+          ${now === null ? '' : `<div class="info-row"><span class="info-row__label">Wallet</span><span class="info-row__value"><span>${Utils.rand(now)}</span> → <strong style="color:${short ? '#f87171' : 'inherit'}">${Utils.rand(after)}</strong></span></div>`}
+        </div>
+
+        ${short ? `<div style="margin-bottom:12px;padding:10px 12px;border-radius:9px;background:rgba(248,113,113,.12);border:1px solid rgba(248,113,113,.35);font-size:0.8rem;color:#f87171">
+          The wallet does not hold ${Utils.rand(amount)} as this page last loaded it, so this will be refused: the money has already been invested or withdrawn. A wallet is never taken below zero.</div>` : ''}
+
+        <div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:12px">
+          ${reversing
+            ? 'The row stays on the ledger marked REVERSED, with your name and reason, and stops counting on the client’s statement and in every total. The client sees it marked reversed — not who did it or why.'
+            : 'The row counts again on the client’s statement and in every total.'}
+        </div>
+
+        <label class="form-label" for="txnStatusReason">Reason <span style="color:#ff5229">*</span></label>
+        <textarea id="txnStatusReason" class="form-input" rows="2" maxlength="500"
+          placeholder="${reversing ? 'e.g. credited twice for the same EFT — the other entry is the manual credit of the same day' : 'e.g. reversed the wrong one of the two entries'}"></textarea>
+
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px">
+          <button class="btn btn--secondary btn--sm" id="txnStatusCancel">Cancel</button>
+          <button class="btn ${sign < 0 ? 'btn--danger' : 'btn--primary'} btn--sm" id="txnStatusGo">${reversing ? 'Reverse' : 'Put back'} — ${sign < 0 ? 'take out' : 'put in'} ${Utils.rand(amount)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(el);
+
+    const reasonEl = el.querySelector('#txnStatusReason');
+    const close = v => { document.removeEventListener('keydown', onKey); el.remove(); resolve(v); };
+    const onKey = e => { if (e.key === 'Escape') close(null); };
+    document.addEventListener('keydown', onKey);
+    el.querySelector('#txnStatusGo').addEventListener('click', () => {
+      const reason = (reasonEl.value || '').replace(/\s+/g, ' ').trim();
+      if (reason.length < 5) { Toast.error('Say why — the reason is the only record of what the mistake was.'); reasonEl.focus(); return; }
+      close(reason);
+    });
+    el.querySelector('#txnStatusCancel').addEventListener('click', () => close(null));
+    el.addEventListener('click', e => { if (e.target === el) close(null); });
+    setTimeout(() => reasonEl.focus(), 50);
+  });
+}
+
+async function moveTxnStatus(txnId, selectEl) {
+  const t  = _txnSearchPool().find(x => x.id === txnId);
+  const to = t && _txnStatusMove(t);
+  /* Whatever happens next, the control goes back to what the row IS until
+     the server has said otherwise: a select left showing "Reversed" over a
+     row that was not reversed is a screen telling a lie about money. */
+  const settle = () => { if (selectEl) selectEl.value = t ? t.status : 'completed'; };
+  if (!t || !to || (selectEl && selectEl.value !== to)) { settle(); return; }
+
+  const reason = await _askTxnStatusReason(t, to);
+  if (!reason) { settle(); return; }
+
+  if (selectEl) selectEl.disabled = true;
+  try {
+    const res = await API._fetch('POST',
+      `admin/transactions/${encodeURIComponent(txnId)}/${to === 'reversed' ? 'reverse' : 'reinstate'}`, { reason });
+    /* The balance the server ended on, not one worked out here. */
+    if (res && res.wallet) {
+      const list = res.wallet.owner === 'sub_account' ? (STATE.subAccounts || []) : STATE.investors;
+      const holder = list.find(x => x.id === res.wallet.id);
+      if (holder) holder.wallet_balance = res.wallet.after;
+      Toast.success(`${to === 'reversed' ? 'Reversed' : 'Put back to completed'} — ${res.wallet.name}’s wallet is now ${Utils.rand(res.wallet.after)} (was ${Utils.rand(res.wallet.before)})`);
+    } else {
+      Toast.success(to === 'reversed' ? 'Transaction reversed' : 'Transaction put back to completed');
+    }
+    await loadTransactions();
+  } catch (e) {
+    settle();
+    if (selectEl) selectEl.disabled = false;
+    Toast.error(e && e.message ? e.message : 'The status could not be changed. Nothing was changed.');
+  }
 }
 
 async function changeTxnStatus(txnId, newStatus, investorId, amount, cancelNote) {

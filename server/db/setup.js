@@ -3267,6 +3267,14 @@ async function autoSetup() {
           BEGIN ALTER TABLE transactions ADD COLUMN gateway TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
           BEGIN ALTER TABLE transactions ADD COLUMN reversed_at TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
           BEGIN ALTER TABLE transactions ADD COLUMN reversed_reference TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
+          /* WHO REVERSED A COMPLETED TRANSACTION, AND WHY.
+             Staff can now change a completed deposit or wallet debit to
+             'reversed' when it was a mistake, which takes its effect back
+             out of the wallet in the same step. That is client money moving
+             with no business event behind it, so the row carries the name
+             and the reason. Both are withheld from clients (STRIP_COLS). */
+          BEGIN ALTER TABLE transactions ADD COLUMN reversed_by TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
+          BEGIN ALTER TABLE transactions ADD COLUMN reversal_reason TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
           BEGIN ALTER TABLE investors ADD COLUMN last_auto_fica_check TIMESTAMPTZ; EXCEPTION WHEN duplicate_column THEN NULL; END;
           BEGIN ALTER TABLE investors ADD COLUMN fica_auto_status TEXT; EXCEPTION WHEN duplicate_column THEN NULL; END;
           /* WHEN THE SANCTIONS SCREEN LAST RAN, which is not when the check
@@ -6788,6 +6796,39 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("88. Announce reversing a completed transaction", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-rotate-left', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['transaction-reversal-2026-12',
+         'A completed deposit or wallet adjustment can now be reversed when it was a mistake',
+         'WHAT IT IS FOR. A wallet credited twice for one deposit, or an adjustment entered '
+         + 'against the wrong client. Until now the only way to put that right was a second '
+         + 'entry the other way, which left two rows reading COMPLETED for money that never '
+         + 'existed.\u000A\u000A'
+         + 'WHAT IT DOES. The status on a completed deposit or wallet debit is now a control. '
+         + 'Choose \u201CReversed\u201D, say why, and the entry\u2019s effect is taken back out of '
+         + 'the wallet in the same step: a deposit is taken out, a debit is put back. The row '
+         + 'stays on the ledger marked REVERSED with your name, the time and the reason, and no '
+         + 'longer counts on the client\u2019s statement or in any total. The client sees the row '
+         + 'marked reversed; they do not see who did it or the reason.\u000A\u000A'
+         + 'IF THE REVERSAL WAS THE MISTAKE. A reversed row offers \u201CCompleted\u201D, which '
+         + 'puts it back the same way, with a reason.\u000A\u000A'
+         + 'WHAT IT WILL NOT DO.\u000A'
+         + '\u2022 Take a wallet below zero. If the client has already invested or withdrawn the '
+         + 'money it says what the wallet holds and changes nothing.\u000A'
+         + '\u2022 Reverse an investment, withdrawal, payout, fee, gift or transfer. Each of those '
+         + 'changed something besides a wallet, and undoing the wallet alone would leave the '
+         + 'other half standing.\u000A'
+         + '\u2022 Reverse a card payment. That money is with Paystack and comes back by a refund '
+         + 'there, which the platform records by itself.',
+         'Console \u2192 Transactions \u2192 the Status column on a completed deposit or debit. '
+         + 'Admin and director only.']);
+      if (rowCount) console.log('✅ Announced reversing a completed transaction.');
     });
 
     await step("87. Announce the month-by-month view on the maize facility", async () => {

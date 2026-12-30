@@ -2156,6 +2156,38 @@ router.post('/override-wallet', async (req, res) => {
   }
 });
 
+/* ─── POST /api/admin/transactions/:id/reverse  ·  …/reinstate ────────────────
+   Changing the status of a transaction that has already completed, because
+   it was a mistake. Body: { reason }.
+
+   The status and the wallet move in one database transaction, or neither
+   does — see services/transactionReversal.js for why a completed row's
+   status cannot simply be edited, and for everything this refuses.
+
+   Admin and director only, like every other route in this file: it moves
+   client money with no deposit or withdrawal behind it.
+   ────────────────────────────────────────────────────────────────────────── */
+const transactionReversal = require('../services/transactionReversal');
+for (const [path, move] of [['reverse', transactionReversal.reverse],
+                            ['reinstate', transactionReversal.reinstate]]) {
+  router.post(`/transactions/:id/${path}`, async (req, res) => {
+    try {
+      const out = await move(pool, {
+        id: req.params.id,
+        reason: (req.body || {}).reason,
+        actor: actorFromRequest(req),
+      });
+      res.json({ success: true, ...out });
+    } catch (err) {
+      if (err instanceof transactionReversal.ReversalError) {
+        return res.status(err.status).json({ error: err.message, code: err.code });
+      }
+      console.error(`/admin/transactions/${path} error:`, err.message);
+      res.status(500).json({ error: 'Internal server error.' });
+    }
+  });
+}
+
 /* ────────────────────────────────────────────────────────
    POST /api/admin/invest-on-behalf
    Body: { investorId, poolId, amount, chargeFee: bool }
