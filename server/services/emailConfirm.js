@@ -99,8 +99,13 @@ async function confirm(db, token) {
         SET email_confirm_pending = false, email_confirmed_at = NOW(),
             email_confirm_hash = NULL, email_confirm_expires = NULL, updated_at = NOW()
       WHERE email_confirm_hash = $1 AND email_confirm_expires > NOW()
-      RETURNING id, email`, [hashOf(token)]);
-  if (u) return { ok: true, userId: u.id, email: u.email };
+      RETURNING id, email, signup_gated`, [hashOf(token)]);
+  if (u) {
+    /* The session this account already holds stops being a sign-up session
+       now, not when the cache next asks. */
+    require('./sessionGuard').clearCache();
+    return { ok: true, userId: u.id, email: u.email, wasGated: !!u.signup_gated };
+  }
 
   const { rows: [old] } = await db.query('SELECT 1 FROM users WHERE email_confirm_hash = $1', [hashOf(token)]);
   return old

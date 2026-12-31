@@ -199,6 +199,7 @@ router.get('/my', requireAuth, async (req, res) => {
       pool.query(
         `SELECT COUNT(*)::int AS n FROM investors
           WHERE referred_by IS NOT NULL AND referred_by <> ''
+            AND COALESCE(status, '') <> 'unconfirmed'
             AND referred_by = (SELECT referral_code FROM investors WHERE id = $1)`,
         [investorId]
       ),
@@ -302,6 +303,9 @@ router.post('/complete', requireAuth, async (req, res) => {
       const { rows } = await pool.query(
         `SELECT 1 FROM investors
           WHERE referred_by IS NOT NULL AND referred_by <> ''
+            /* A sign-up nobody has confirmed is not a friend who joined: it
+               may be gone in three days, and anybody can fill in a form. */
+            AND COALESCE(status, '') <> 'unconfirmed'
             AND referred_by = (SELECT referral_code FROM investors WHERE id = $1)
           LIMIT 1`,
         [investorId]

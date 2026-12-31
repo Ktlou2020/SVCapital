@@ -107,6 +107,12 @@ const KINDS = {
     label: 'Client sign-in attempts refused — locked out, or too many tries' },
   probe:           { weight: 1,  serious: false, now: false,
     label: 'Looked for secret files, backups or the platform’s source code' },
+  /* An address at example.com or under .test: nobody can own one, so nobody
+     signs up under one by accident. Not serious and not urgent — it is
+     refused before anything is written — but five of them in a day is
+     somebody rehearsing, and the directors should see it in the morning. */
+  signup_fake:     { weight: 2,  serious: false, now: false,
+    label: 'Tried to sign up under an email address that cannot exist' },
 };
 const SIGNED_IN_KINDS = new Set(['forbidden_write', 'staff_area', 'forbidden_read', 'refused']);
 

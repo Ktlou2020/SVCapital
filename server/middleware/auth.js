@@ -5,6 +5,7 @@
 
 const jwt = require('jsonwebtoken');
 const sessionGuard = require('../services/sessionGuard');
+const signupGate   = require('../services/signupGate');
 const JWT_SECRET = process.env.JWT_SECRET;
 
 /* Required lazily: db/pool opens a connection pool on load, and this file is
@@ -82,6 +83,15 @@ async function requireAuth(req, res, next) {
       code: 'session_' + verdict.reason,
     });
   }
+  /* A SIGN-UP THAT HAS NOT CONFIRMED ITS ADDRESS can finish signing up and
+     do nothing else. Asked here, of the account and not of the token, so it
+     holds for every token the account could come by and lifts by itself the
+     moment the link is opened. See services/signupGate. */
+  if (verdict.limited && !signupGate.allows(req)) {
+    return res.status(401).json({ error: signupGate.MESSAGE, code: signupGate.CODE });
+  }
+  /* For the few routes it may reach, which hold it to a sign-up's worth. */
+  if (verdict.limited) req.signupOnly = true;
   req.user = verified;
   next();
 }
@@ -121,9 +131,11 @@ async function optionalAuth(req, res, next) {
       if (!payload.purpose || SESSION_PURPOSES.has(payload.purpose)) {
         /* A revoked or misplaced token is treated as no token at all here:
            this middleware never blocks, it only declines to say who you are. */
-        if (sessionGuard.bindingOk(req, payload)
-            && (await sessionGuard.check(pool(), payload)).ok) {
-          req.user = payload;
+        /* And an unconfirmed sign-up is nobody yet, unless this is one of
+           the few things it may do. */
+        if (sessionGuard.bindingOk(req, payload)) {
+          const verdict = await sessionGuard.check(pool(), payload);
+          if (verdict.ok && (!verdict.limited || signupGate.allows(req))) req.user = payload;
         }
       }
     } catch (_) {}

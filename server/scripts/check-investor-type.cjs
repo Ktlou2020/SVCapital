@@ -171,7 +171,7 @@ let pool;
     console.log('\nand signup records a natural person, because that is what it creates');
     const AUTH = strip(read('server/routes/auth.js'));
     ok('the signup insert names the column', /investor_type/.test(AUTH));
-    ok("and writes 'individual'", /'individual',\s*'pending',\s*'active'/.test(AUTH),
+    ok("and writes 'individual'", /'individual',\s*'pending',\s*'unconfirmed'/.test(AUTH),
        'this form signs up a person; an entity arrives as a sub-account they open');
 
     console.log('\nand the console shows it per client, and lets staff fix it');

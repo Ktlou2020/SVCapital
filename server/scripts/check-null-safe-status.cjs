@@ -103,7 +103,7 @@ ok('no unguarded negated status comparison', offenders.length === 0,
 console.log('\nthe sites it was excluding people from');
 const cases = [
   ['broadcasts reach investors with no status',
-   'server/routes/broadcast.js', /COALESCE\((i\.)?status, ''\) <> 'archived'/, 4],
+   'server/routes/broadcast.js', /COALESCE\((i\.)?status, ''\) NOT IN \('archived', 'unconfirmed'\)/, 4],
   ['the FICA sweep does not skip them',
    'server/routes/fica.js', /COALESCE\((i\.)?status, ''\) <> 'suspended'/, 2],
   ['nor does the FICA cron',

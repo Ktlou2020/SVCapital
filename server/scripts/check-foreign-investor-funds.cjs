@@ -604,6 +604,10 @@ const db = new Pool({
     app.use(express.json());
     app.use('/api/auth',          require(path.join(ROOT, 'server', 'routes', 'auth.js')));
     app.use('/api/foreign-funds', require(path.join(ROOT, 'server', 'routes', 'foreignFunds.js')));
+    /* The fixtures sign up under example.test, which the sign-up form refuses
+       by name — nobody can own a mailbox there. Named as reachable here, by
+       the one door services/emailReach leaves for a check. */
+    require(path.join(ROOT, 'server/services/emailReach')).forChecks({ reachable: ['example.test'] });
     srv = await new Promise(x => { const s = app.listen(0, () => x(s)); });
 
     const call = (method, p, body, token) => new Promise(res => {
@@ -619,11 +623,19 @@ const db = new Pool({
     const staff = jwt.sign({ id: 'u-ff', email: 'ops@example.test', role: 'admin' },
                            process.env.JWT_SECRET, { expiresIn: '1h' });
 
-    const signup = extra => call('POST', '/api/auth/register', Object.assign({
-      email: `ff-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.test`,
-      password: 'Abcdefgh12', firstName: 'Foreign', lastName: 'Applicant',
-      termsAccepted: true, popiaAccepted: true, ficaConsent: true,
-    }, extra));
+    const signup = async extra => {
+      const res = await call('POST', '/api/auth/register', Object.assign({
+        email: `ff-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@example.test`,
+        password: 'Abcdefgh12', firstName: 'Foreign', lastName: 'Applicant',
+        termsAccepted: true, popiaAccepted: true, ficaConsent: true,
+      }, extra));
+      /* Every sign-up in this check comes from the one address, and one
+         connection may hold only three that are still waiting on their link
+         (services/signupGate — check-signup-hardening holds that rule). These
+         are separate applicants, so each is forgotten as a connection. */
+      await db.query(`UPDATE users SET signup_ip = NULL WHERE signup_ip IS NOT NULL`);
+      return res;
+    };
 
     console.log('\nand the server refuses a US person before an account exists');
     {

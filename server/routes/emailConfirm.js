@@ -22,6 +22,7 @@ const { requireAuth } = require('../middleware/auth');
 const emailConfirm = require('../services/emailConfirm');
 const emailService = require('../services/email');
 const audit        = require('../services/audit');
+const signupGate   = require('../services/signupGate');
 
 /* Guessing a 256-bit token is not a plan, but nobody needs thirty tries. */
 const confirmLimiter = rateLimit({
@@ -64,6 +65,11 @@ router.post('/confirm', confirmLimiter, async (req, res) => {
       action: 'auth.email_confirmed', entityType: 'users', entityId: out.userId,
       description: `${out.email} confirmed by the link sent to it.`,
     }).catch(() => {});
+    /* The account becomes a client's: the record goes active, the welcome is
+       sent, the referrer has their points. Never in the way of the answer —
+       the address IS confirmed, whatever happens here. */
+    await signupGate.completed(pool, out.userId, { emailService })
+      .catch(err => console.error('[emailConfirm] could not complete the sign-up:', err.message));
     return res.json({ confirmed: true, email: emailConfirm.maskEmail(out.email) });
   } catch (err) {
     console.error('[emailConfirm] confirm failed:', err.message);

@@ -173,8 +173,12 @@ const done = async () => (await pool.query('SELECT quest_id FROM quest_completio
   const authSrc = require('fs').readFileSync(path.join(__dirname, '..', 'routes', 'auth.js'), 'utf8');
   check('registration no longer writes a referral_bonus transaction',
     !/INSERT INTO transactions[\s\S]{0,400}referral_bonus/.test(authSrc), 'the cash bonus insert is back');
-  check('registration awards referral XP instead',
-    /REFERRAL_XP/.test(authSrc) && /xp_points\s*=/.test(authSrc), 'no XP award found');
+  /* The points follow the CONFIRMATION of the new client's address, not the
+     form: a sign-up is not a friend who joined until somebody has proved the
+     address is theirs (check-signup-hardening drives it). */
+  const gateSrc = require('fs').readFileSync(path.join(__dirname, '..', 'services', 'signupGate.js'), 'utf8');
+  check('a confirmed sign-up awards referral XP instead',
+    /REFERRAL_XP/.test(gateSrc) && /xp_points\s*=/.test(gateSrc) && !/REFERRAL_XP/.test(authSrc), 'no XP award found, or it is back on the form');
 
   // ── the programme pays points, not cash ──────────────────────────────────
   check('referrals endpoint reports points per referral', ref.body.pointsPerReferral === 100, JSON.stringify(ref.body.pointsPerReferral));

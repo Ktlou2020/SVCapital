@@ -143,7 +143,9 @@ console.log('\nand a consent that was agreed to is really written down');
 const AUTHSRC = fs.readFileSync(path.join(ROOT, 'server', 'routes', 'auth.js'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/^\s*\/\/.*$/gm, ' ');
 const at = AUTHSRC.indexOf('_acceptances');
-const blk = AUTHSRC.slice(at, AUTHSRC.indexOf('sendWelcome', at));
+/* To where the session is signed. It used to end at the welcome email, which
+   no longer follows a sign-up: it is sent when the address is confirmed. */
+const blk = AUTHSRC.slice(at, AUTHSRC.indexOf('signToken({ ...newUser', at));
 ok('the acceptance-writing code was found', at > 0 && blk.length > 200,
    'a slice that missed it would assert nothing while passing');
 ok('and the slice is code, not its comment',
@@ -190,6 +192,10 @@ const db = new Pool({
     const app = express();
     app.use(express.json());
     app.use('/api/auth', require(path.join(ROOT, 'server', 'routes', 'auth.js')));
+    /* The fixtures sign up under example.test, which the sign-up form refuses
+       by name — nobody can own a mailbox there. Named as reachable here, by
+       the one door services/emailReach leaves for a check. */
+    require(path.join(ROOT, 'server/services/emailReach')).forChecks({ reachable: ['example.test'] });
     srv = await new Promise(r => { const s = app.listen(0, () => r(s)); });
 
     const post = body => new Promise(res => {

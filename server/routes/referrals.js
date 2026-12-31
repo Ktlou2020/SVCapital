@@ -37,6 +37,7 @@ router.get('/my', requireAuth, async (req, res) => {
               (COALESCE(total_invested, 0) > 0) AS has_invested
          FROM investors
         WHERE referred_by = $1
+          AND COALESCE(status, '') <> 'unconfirmed'
         ORDER BY date_joined DESC NULLS LAST
         LIMIT 200`,
       [code]
@@ -139,6 +140,7 @@ const REFERRED_SQL = `
               AND COALESCE(y.is_reinvestment, false) = false
          ) v ON TRUE
    WHERE BTRIM(COALESCE(i.referred_by, '')) <> ''
+     AND COALESCE(i.status, '') <> 'unconfirmed'
    ORDER BY COALESCE(i.date_joined, i.created_at) DESC NULLS LAST, i.id`;
 
 function buildReferralReport(rows) {

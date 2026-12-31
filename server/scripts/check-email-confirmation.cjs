@@ -105,6 +105,10 @@ const tokenIn = m => ((m && (m.html.match(LINK) || m.text.match(LINK))) || [])[1
     app.get('/confirm-email.html', (_q, res) => res.sendFile(path.join(ROOT, 'portal', 'confirm-email.html')));
     app.get('/__portal.html', (_q, res) => res.type('html').send(portalHarness()));
     app.use(express.static(ROOT, { index: false }));
+    /* The fixtures sign up under example.test, which the sign-up form refuses
+       by name — nobody can own a mailbox there. Named as reachable here, by
+       the one door services/emailReach leaves for a check. */
+    require(path.join(ROOT, 'server/services/emailReach')).forChecks({ reachable: ['example.test'] });
     srv = await new Promise(r => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
     const BASE = `http://127.0.0.1:${srv.address().port}`;
     const call = (method, p, token, payload) => new Promise(res => {
@@ -160,7 +164,15 @@ const tokenIn = m => ((m && (m.html.match(LINK) || m.text.match(LINK))) || [])[1
     ok('  nobody else is', r.status === 401, `HTTP ${r.status}`);
 
     /* ═══ 2. Until then ═════════════════════════════════════════════ */
-    section('until it is confirmed, money does not leave the account');
+    section('an account from before sign-ups were held at the door keeps the first rule: money does not leave it');
+    /* A sign-up made now can do nothing at all until its address is confirmed
+       — check-signup-hardening holds that. The rule below is the one this
+       file was written for, and it still governs every client who signed up
+       under it and has not confirmed yet: their account works, and money
+       does not leave. So A is made one of them. */
+    await db.query(`UPDATE users SET signup_gated = false WHERE email = $1`, [A]);
+    await db.query(`UPDATE investors SET status = 'active' WHERE id = $1`, [u.investor_id]);
+    require(path.join(ROOT, 'server/services/sessionGuard')).clearCache();
     await makeReady(u.investor_id);
     r = await call('POST', '/api/withdrawals/request', tokA, { amount: 100 });
     ok('a withdrawal is refused, and says why', r.status === 403 && r.body.code === 'email_not_confirmed' && /confirm your email address/i.test(r.body.error || '') && (await wallet(u.investor_id)) === 1000,

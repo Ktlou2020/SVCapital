@@ -23,6 +23,7 @@ const { recordTransaction, actorFromRequest } = require('../services/ledger');
 /* What a client may read and write here. Default-deny for the client role:
    see the file for the attack that made it necessary. */
 const clientRules   = require('../services/clientWriteRules');
+const signupGate    = require('../services/signupGate');
 /* The role 'staff' is every employee, and it does not read client tables
    here. But a person can hold the Admin Console through their job title's
    row in the Director Panel's matrix while their token still says 'staff' —
@@ -437,6 +438,45 @@ const STAFF_ONLY_COLS = new Set(['reversed_by', 'reversal_reason']);
 
 const ADMIN_ROLES = new Set(['admin', 'director', 'fund_manager']);
 
+/* A status that is not changed by typing over it. Returns the 409 body, or
+   null. The reasons are beside the PATCH route, which asks first; PUT asks
+   too, because a rule that one verb keeps and the other does not is not a
+   rule. */
+async function statusMoveRefusal(table, id, body) {
+  if (!body || body.status === undefined) return null;
+  if (table === 'transactions') {
+    const { rows: [cur] } = await pool.query('SELECT status, type FROM transactions WHERE id = $1', [id]);
+    if (cur && String(body.status) !== String(cur.status || '')) {
+      const settled = cur.status === 'completed' && ['deposit', 'debit'].includes(cur.type);
+      if (body.status === 'reversed' || cur.status === 'reversed' || settled) {
+        return {
+          code: 'use_reversal',
+          error: 'This transaction has already moved a wallet, so its status is changed by '
+               + 'reversing it — Transactions → the status on its row — which moves the '
+               + 'money back in the same step.' };
+      }
+    }
+  }
+  if (table === 'investors') {
+    const { rows: [cur] } = await pool.query('SELECT status FROM investors WHERE id = $1', [id]);
+    if (cur && String(body.status) !== String(cur.status || '')) {
+      if (body.status === 'suspended' || cur.status === 'suspended') {
+        return {
+          code: 'use_suspend',
+          error: 'A client is suspended or reinstated from their record — Clients → open the client → '
+               + 'Activity tab → Account Access — which switches the login and every open session with it.' };
+      }
+      if (cur.status === 'unconfirmed') {
+        return {
+          code: 'signup_unconfirmed',
+          error: 'This sign-up has not confirmed its email address yet. It becomes a client when the link '
+               + 'sent to it is opened, or when a password reset is completed.' };
+      }
+    }
+  }
+  return null;
+}
+
 /* A pool's close date is a DAY, and it is sent as one.
 
    REPORTED, at seven in the evening on a closing day: "No open pools are
@@ -650,6 +690,19 @@ router.get('/:table', requireAuth, validateTable, async (req, res) => {
           conditions.push('1=0'); // no adviser record, or no clients — nothing
         }
       }
+    }
+
+    /* A SIGN-UP NOBODY HAS CONFIRMED IS NOT A CLIENT YET. Its record is
+       'unconfirmed' until the link sent to its address is opened, and it is
+       left out of the client list — and its documents and tickets out of
+       theirs — so that nobody reviews FICA for, or writes to, an address
+       that may be nobody's. Asking for status=unconfirmed lists them; the
+       console's "Unconfirmed sign-ups" does. See services/signupGate. */
+    if (table === 'investors' && String(filters.status || '') !== 'unconfirmed') {
+      conditions.push(`COALESCE(status, '') <> 'unconfirmed'`);
+    }
+    if ((table === 'kyc_documents' || table === 'support_tickets') && req.user.role !== 'investor') {
+      conditions.push(signupGate.notUnconfirmedSQL(table));
     }
 
     // Date range filter (used by audit log and other date-ranged tables)
@@ -1406,6 +1459,14 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
       if (_refusal) return res.status(_refusal.status).json({ error: _refusal.error });
     }
 
+    /* A sign-up that has not confirmed its address reaches this route for
+       its documents and its one ticket, and is held to a sign-up's worth of
+       each. After guardCreate, which has pinned the row to its own account. */
+    if (req.signupOnly) {
+      const _cap = await signupGate.capRefusal(pool, table, body.investor_id);
+      if (_cap) return res.status(_cap.status).json({ error: _cap.error, code: _cap.code });
+    }
+
     const isPrivileged = ['admin', 'director', 'fund_manager'].includes(req.user.role);
     ALWAYS_PROTECTED_COLS.forEach(c => delete body[c]);
     if (!isPrivileged) {
@@ -2116,7 +2177,10 @@ router.post('/:table', requireAuth, validateTable, async (req, res) => {
         }
 
         // New KYC document → notify all admins/directors + SSE broadcast
-        if (table === 'kyc_documents' && created.investor_id) {
+        /* Not for a sign-up still waiting on its link: staff are told once,
+           when the address is confirmed (signupGate.completed), and not by
+           every upload from an address that may be nobody's. */
+        if (table === 'kyc_documents' && created.investor_id && !req.signupOnly) {
           const investorName = created.investor_name || created.investor_id;
           /* `users` holds investors; staff live in `employees` and their role is
              derived at login, never stored. This query returned nobody, so a
@@ -2374,6 +2438,13 @@ router.put('/:table/:id', requireAuth, validateTable, async (req, res) => {
     const _mandateRefusal = mandateRefusal(table, body, req.user && req.user.role);
     if (_mandateRefusal) return res.status(403).json({ error: _mandateRefusal });
 
+    /* The same two rules PATCH keeps: a settled transaction's status and a
+       client's suspension are each changed in one place. */
+    {
+      const _move = await statusMoveRefusal(table, req.params.id, body);
+      if (_move) return res.status(409).json(_move);
+    }
+
     const isPrivileged = ['admin', 'director', 'fund_manager'].includes(req.user.role);
     ALWAYS_PROTECTED_COLS.forEach(c => delete body[c]);
     if (!isPrivileged) {
@@ -2556,19 +2627,22 @@ router.patch('/:table/:id', requireAuth, validateTable, async (req, res) => {
        below would credit the wallet a second time with no reason recorded.
        Both go through /api/admin/transactions/:id/reverse|reinstate, which
        moves the status and the wallet together. */
-    if (table === 'transactions' && body.status !== undefined) {
-      const { rows: [cur] } = await pool.query(
-        'SELECT status, type FROM transactions WHERE id = $1', [req.params.id]);
-      if (cur && String(body.status) !== String(cur.status || '')) {
-        const settled = cur.status === 'completed' && ['deposit', 'debit'].includes(cur.type);
-        if (body.status === 'reversed' || cur.status === 'reversed' || settled) {
-          return res.status(409).json({
-            code: 'use_reversal',
-            error: 'This transaction has already moved a wallet, so its status is changed by '
-                 + 'reversing it — Transactions → the status on its row — which moves the '
-                 + 'money back in the same step.' });
-        }
-      }
+
+    /* A CLIENT IS SUSPENDED, AND PUT BACK, IN ONE PLACE. Writing 'suspended'
+       onto the record here changed a word: the login stayed on and every open
+       session carried on, so the client marked suspended was nothing of the
+       kind. Taking it off here would leave the login the suspension switched
+       off still off. Both go through /api/admin/clients/:id/suspend|reinstate
+       (services/clientSuspension), which moves the record, the login and the
+       sessions together.
+
+       Nor is a sign-up made a client by typing over 'unconfirmed': it becomes
+       one when its address is confirmed, and not before.
+
+       Both rules are statusMoveRefusal, asked here and by PUT. */
+    {
+      const _move = await statusMoveRefusal(table, req.params.id, body);
+      if (_move) return res.status(409).json(_move);
     }
     if (table === 'transactions' && body.status === 'completed') {
       const dbClient = await pool.connect();

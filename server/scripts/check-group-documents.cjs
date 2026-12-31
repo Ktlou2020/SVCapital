@@ -56,8 +56,10 @@ console.log('\nwithout a database');
      the phone itself inside the app — where an invited person saw nothing. */
   ok('sign-up reads the invitation from its link',
      /fetch\(\(window\.__SVC_API_BASE__ \|\| '\/api\/'\) \+ 'invite-preview\/' \+ encodeURIComponent\(id\)\)/.test(SIGNUP));
-  ok('and lands an invited person on My Groups',
-     /window\.__SVINVITE \? '\/portal\/index\.html\?view=groups'/.test(SIGNUP));
+  /* It used to forward them there. A sign-up now confirms its address and
+     signs in first, so the screen says where the invitation will be. */
+  ok('and tells an invited person it is waiting under My Groups',
+     /if \(window\.__SVINVITE\) \{[\s\S]{0,260}waiting for you under My Groups once you have signed in/.test(SIGNUP));
   ok('the preview endpoint is rate-limited',
      /app\.use\('\/api\/invite-preview', rateLimit\(/.test(read('server/index.js')));
 }

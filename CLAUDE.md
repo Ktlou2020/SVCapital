@@ -165,6 +165,50 @@ listed domains, WebKit refuses the script injection every plugin depends on.
 `check-ios-scene.cjs` holds all of this. Moving to Capacitor 8.5 or later
 brings a scene delegate of its own; `apply:ios` then withdraws ours.
 
+## Sign-Ups and Suspension
+A sign-up is not a client until its email address is confirmed. On 30 December
+2026 three accounts were opened under addresses at example.com and used for
+four hours to try every staff route; this is what followed.
+
+**An address that cannot receive mail is refused on the form**
+(`services/emailReach.js`): reserved domains, throwaway inboxes, domains with
+no mail server. A lookup that fails refuses nobody — DNS being down must not
+close sign-up. `forChecks` is the only way to stub it and nothing the server
+runs may call it.
+
+**Until the link is opened the account can finish signing up and nothing
+else.** `users.signup_gated` is true only on accounts the public form makes;
+with `email_confirm_pending` it means "waiting". The session it holds may make
+the five requests in `signupGate.ALLOWED` — a new thing the sign-up page needs
+to do with that session must be added there, or it ends the session. Everything
+else is answered **401**, never 403: a 403 to a client session is counted by
+the attack alerts, and a new client who opens the portal early is not attacking
+anybody. Sign-in is refused (after the password, so it tells a stranger
+nothing) and sends the link again.
+
+**The client record is `'unconfirmed'`, then `'active'`.** Staff lists leave
+unconfirmed records out, with their documents and tickets, and so do mailings
+and referral counts. The welcome email, the referrer's points and the staff
+notice of documents follow the confirmation (`signupGate.completed`), not the
+form. Completing a password reset confirms the address too.
+
+**Never confirmed, it is removed after 72 hours** (`services/signupPurge.js`,
+03:20 SAST) — unless money ever moved or staff suspended it. Accounts made
+before this, and accounts staff create, are not gated and are never removed.
+
+**One connection holds three sign-ups still waiting**, counted over a day, on
+top of the 10-an-hour limit. Not "three a day": a family, an office or a
+mobile carrier shares one address.
+
+**Suspending a client is `services/clientSuspension.js` and nothing else.** It
+changes the record, switches off the login and ends every session in one
+transaction; reinstating puts back exactly what it changed. Setting
+`investors.status` to or from `'suspended'` through the table API is refused
+(`use_suspend`), because a status typed by hand leaves the login on. It does
+not touch the wallet. Admin and director only, with a reason.
+
+`check-signup-hardening.cjs` holds all of it.
+
 ## Two-Factor Secrets
 The QR code shown when a client sets up 2FA encodes the secret itself. It is
 drawn on the device by `js/vendor/qrcode.js`, a file this site serves, and by

@@ -23,6 +23,9 @@ const emailService = require('../services/email');
 const audit        = require('../services/audit');
 const staffTotp    = require('../services/staffTotp');
 const sessionGuard = require('../services/sessionGuard');
+const emailReach   = require('../services/emailReach');
+const signupGate   = require('../services/signupGate');
+const attackAlerts = require('../services/attackAlerts');
 
 /* Strip HTML tags from user-controlled text fields to prevent stored XSS */
 function stripHtml(str) {
@@ -168,6 +171,31 @@ router.post('/login', loginLimiter, async (req, res) => {
     }
     // Clear failed attempts on successful password match
     await pool.query('UPDATE users SET login_attempts = 0, login_locked_until = NULL WHERE id = $1', [user.id]);
+
+    /* A SIGN-UP THAT HAS NOT CONFIRMED ITS ADDRESS DOES NOT SIGN IN.
+       Asked only now, after the password: whether an address is waiting on a
+       link is not something to tell a person who cannot prove it is theirs.
+       The link is sent again, within the limits it has always had, so the
+       one thing they need is in their inbox when they go to look. */
+    if (user.signup_gated && user.email_confirm_pending) {
+      let sent = false;
+      try {
+        const out = await emailConfirm.issue(pool, user.id);
+        if (out.token) {
+          await emailService.sendEmailConfirmation(out.email, { firstName: out.firstName, token: out.token });
+          sent = true;
+        }
+      } catch (err) { console.error('[email] confirmation link (at sign-in) failed:', err.message); }
+      const to = emailConfirm.maskEmail(user.email);
+      return res.status(403).json({
+        code: signupGate.CODE,
+        emailSentTo: to,
+        resent: sent,
+        error: sent
+          ? `Please confirm your email address before signing in. We have just sent a new link to ${to} — open it and press Confirm. It may be in your spam folder.`
+          : `Please confirm your email address before signing in. We sent a link to ${to} — open the latest one and press Confirm. It may be in your spam folder.`,
+      });
+    }
 
     // 2FA check: if enabled, issue a short-lived pending token instead of full JWT
     if (user.totp_enabled) {
@@ -424,6 +452,24 @@ router.post('/register', registerLimiter, async (req, res) => {
     if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password))
       return res.status(400).json({ error: 'Password must contain uppercase, lowercase, and a number.' });
 
+    /* CAN THIS ADDRESS RECEIVE MAIL? Asked before anything is written: an
+       address at a domain reserved for examples, a throwaway inbox, or a
+       domain with no mail server can never open the link, so it must never
+       become a client record. See services/emailReach. */
+    const reach = await emailReach.check(email);
+    if (!reach.ok) {
+      /* A reserved domain is not a typing mistake. Nobody owns a mailbox at
+         example.com; the people who sign up under one are testing us. */
+      if (reach.reason === 'reserved') attackAlerts.flag(res, 'signup_fake');
+      return res.status(400).json({ error: reach.error, code: 'email_unreachable' });
+    }
+
+    /* AND HOW MANY FROM HERE ARE STILL WAITING? See services/signupGate. */
+    const signupIp = req.ip || null;
+    if (await signupGate.waitingFrom(pool, signupIp) >= signupGate.MAX_WAITING_PER_CONNECTION) {
+      return res.status(429).json({ error: signupGate.TOO_MANY_WAITING, code: 'signups_waiting' });
+    }
+
     // Only allow self-registration as investor (admins create other roles)
     const allowedSelfRoles = ['investor'];
     const userRole = allowedSelfRoles.includes(role) ? role : 'investor';
@@ -467,10 +513,11 @@ router.post('/register', registerLimiter, async (req, res) => {
     /* email_confirm_pending: this is the one door through which an address
        arrives that nobody has shown to be theirs. See services/emailConfirm. */
     const { rows: [newUser] } = await pool.query(`
-      INSERT INTO users (email, password_hash, role, first_name, last_name, email_confirm_pending)
-      VALUES ($1, $2, $3, $4, $5, true)
+      INSERT INTO users (email, password_hash, role, first_name, last_name, email_confirm_pending,
+                         signup_gated, signup_ip)
+      VALUES ($1, $2, $3, $4, $5, true, true, $6)
       RETURNING id, email, role, first_name, last_name
-    `, [email.toLowerCase().trim(), hash, userRole, firstName.trim(), lastName.trim()]);
+    `, [email.toLowerCase().trim(), hash, userRole, firstName.trim(), lastName.trim(), signupIp]);
 
     /* The link, sent after the response and never in its way: a sign-up
        must not fail because an email could not be sent. The dashboard
@@ -512,7 +559,10 @@ router.post('/register', registerLimiter, async (req, res) => {
                sub-account opened by one. */
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
                     $20, $21, $22, CASE WHEN $22::boolean IS NULL THEN NULL ELSE NOW() END, $23,
-                    'individual', 'pending', 'active', 0, $19, NOW())
+                    /* 'unconfirmed', not 'active': it becomes a client's record
+                       when the address is confirmed (signupGate.completed).
+                       Until then staff lists leave it out. */
+                    'individual', 'pending', 'unconfirmed', 0, $19, NOW())
           `, [invId, firstName.trim(), lastName.trim(),
               email.toLowerCase().trim(), phone || null,
               idNumber || null, province || null, occupation || null,
@@ -601,39 +651,11 @@ router.post('/register', registerLimiter, async (req, res) => {
           `[register] CONSENT NOT RECORDED investor=${invId} document=${acc.type} v${acc.version}:`,
           err.message))));
 
-      // Fire-and-forget welcome email
-      setImmediate(() => emailService.sendWelcome({
-        id: invId,
-        email: email.toLowerCase().trim(),
-        first_name: firstName.trim(),
-      }).catch(err => console.error('[email] welcome failed:', err.message)));
-
-      /* Referral reward — XP, not cash.
-
-         This used to write a pending R500 referral_bonus transaction, while
-         the signup page advertised R250 and the portal advertised R250. The
-         referral programme rewards points only, so the money transaction is
-         gone and the referrer is awarded XP against the same level ladder the
-         quests use. Existing referral_bonus rows are left untouched: they are
-         history, and some may already have been paid. */
-      if (referredBy) {
-        const { rows: referrers } = await pool.query(
-          'SELECT id, xp_points FROM investors WHERE referral_code = $1 LIMIT 1', [referredBy]
-        ).catch(() => ({ rows: [] }));
-        if (referrers[0]) {
-          try {
-            const { getLevelForXP, REFERRAL_XP } = require('./quests');
-            const newXP = (referrers[0].xp_points || 0) + REFERRAL_XP;
-            await pool.query(
-              'UPDATE investors SET xp_points = $1, xp_level = $2, updated_at = NOW() WHERE id = $3',
-              [newXP, getLevelForXP(newXP).id, referrers[0].id]
-            );
-            console.log(`[referral] +${REFERRAL_XP}XP to ${referrers[0].id} — ${firstName.trim()} ${lastName.trim()} joined`);
-          } catch (e) {
-            console.error('[referral] XP award failed:', e.message);
-          }
-        }
-      }
+      /* THE WELCOME EMAIL AND THE REFERRER'S POINTS ARE NOT SENT FROM HERE
+         ANY MORE. Both used to follow at once, for an address nobody had yet
+         shown to be anybody's: a welcome to a mailbox that might belong to a
+         stranger, and points to a referrer for a "client" who might not
+         exist. They follow the confirmation instead — signupGate.completed. */
     }
 
     const token = signToken({ ...newUser, investor_id: newUser.investor_id }, req);
@@ -673,7 +695,12 @@ router.post('/register', registerLimiter, async (req, res) => {
          /api/email-confirmation. Here so a sign-up screen can say "check
          your inbox". */
       emailConfirmPending: true,
-      redirect: '/portal/',
+      /* The session above can finish the sign-up — upload the documents
+         chosen on the form — and nothing else until the link is opened.
+         The page to go to next is the one that says so. */
+      confirmBeforeUse: true,
+      emailSentTo: emailConfirm.maskEmail(newUser.email),
+      redirect: '/login.html',
     });
   } catch (err) {
     console.error('Register error:', err.message);
@@ -961,6 +988,10 @@ router.post('/reset-password', async (req, res) => {
        one. A reset that left an intruder's session running would have fixed
        the lock and left them inside. */
     await sessionGuard.revokeAccount(pool, { userId: payload.sub });
+    /* And if this was a sign-up still waiting on its link, it is a client's
+       account now — the same step the link would have taken. */
+    await signupGate.completed(pool, payload.sub, { emailService })
+      .catch(err => console.error('[auth] could not complete the sign-up after a reset:', err.message));
 
     console.log(`[auth] password reset for ${rows[0].email}`);
     res.json({ success: true, message: 'Password updated successfully. You can now log in.' });
@@ -1929,6 +1960,12 @@ router.post('/refresh', async (req, res) => {
     if (!rows[0]) { res.clearCookie('svc_refresh', { path: '/api/auth' }); return res.status(401).json({ error: 'Session expired' }); }
     const { rows: users } = await pool.query('SELECT * FROM users WHERE id=$1', [rows[0].user_id]);
     if (!users[0] || !users[0].is_active) return res.status(401).json({ error: 'Account inactive' });
+    /* An unconfirmed sign-up is not extended. Its refresh token is left
+       where it is: the moment the link is opened, this same browser carries
+       on as the client's own. */
+    if (users[0].signup_gated && users[0].email_confirm_pending) {
+      return res.status(401).json({ error: signupGate.MESSAGE, code: signupGate.CODE });
+    }
     const currentIp = (req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim();
     if (rows[0].ip_address && currentIp && rows[0].ip_address !== currentIp) {
       console.warn(`[auth/refresh] IP change for user ${rows[0].user_id}: ${rows[0].ip_address} → ${currentIp}`);

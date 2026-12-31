@@ -256,6 +256,10 @@ const ATK = 'RF-ATK', VIC = 'RF-VIC';
         mounted[n] = { mount, router: r };
       }
     }
+    /* The fixtures sign up under example.test, which the sign-up form refuses
+       by name — nobody can own a mailbox there. Named as reachable here, by
+       the one door services/emailReach leaves for a check. */
+    require(path.join(ROOT, 'server/services/emailReach')).forChecks({ reachable: ['example.test'] });
     srv = await new Promise(r => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
     const call = (method, p, token, payload, headers) => new Promise(res => {
       const data = payload === undefined ? null : Buffer.from(typeof payload === 'string' ? payload : JSON.stringify(payload));

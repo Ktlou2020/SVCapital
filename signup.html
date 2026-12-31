@@ -2182,22 +2182,22 @@
         <circle class="check-circle" cx="26" cy="26" r="25"/>
         <path class="check-tick" d="M14 27l8 8 16-16"/>
       </svg>
-      <h3 class="success-title">Account Created!</h3>
+      <h3 class="success-title">One step left: confirm your email</h3>
       <p class="success-sub" id="successMsg">Welcome to SV Capital. Your account has been created successfully.</p>
 
       <div class="success-steps">
         <div class="success-step">
           <div class="success-step__num">1</div>
           <div class="success-step__text">
-            <strong>Check your email</strong>
-            We've sent a welcome email with your investor ID and next steps.
+            <strong>Open the link we emailed you</strong>
+            Press Confirm on the page it opens. Until you do, your account cannot be used. The link lasts three days; if it is not there in a minute or two, look in your spam folder.
           </div>
         </div>
         <div class="success-step">
           <div class="success-step__num">2</div>
           <div class="success-step__text">
-            <strong>FICA Review (1–2 business days)</strong>
-            Our compliance team will review your uploaded documents and notify you.
+            <strong>Sign in — FICA review takes 1–2 business days</strong>
+            Once your address is confirmed, our compliance team reviews your documents and notifies you.
           </div>
         </div>
         <div class="success-step">
@@ -2209,8 +2209,15 @@
         </div>
       </div>
 
-      <a href="login.html" class="btn-primary" style="text-decoration:none;margin-bottom:12px">
-        <i class="fa-solid fa-arrow-right-to-bracket"></i> Sign In to Your Portal
+      <!-- The account does nothing until the address is confirmed, so this
+           screen stays: it no longer forwards into a portal that would turn
+           the new client straight back out. -->
+      <button type="button" class="btn-primary" id="resendConfirmBtn" style="margin-bottom:10px">
+        <i class="fa-solid fa-paper-plane"></i> Send the link again
+      </button>
+      <p id="resendConfirmNote" role="status" style="font-size:0.78rem;color:var(--text-muted);min-height:1.2em;margin:0 0 12px"></p>
+      <a href="login.html" style="font-size:0.84rem;color:var(--text-muted);text-decoration:underline">
+        I have confirmed my address — sign in
       </a>
     </div>
 
@@ -3366,15 +3373,41 @@ async function _doSubmit(skippedFica) {
     requestAnimationFrame(() => successScreen.classList.add('visible'));
     /* Three outcomes, three different sentences — the account is created in all
        of them, which is the part that matters and the part that is always true. */
+    /* THE FIRST SENTENCE IS THE ONE THING LEFT TO DO. The account exists and
+       can do nothing until the link is opened — the server refuses the
+       sign-in and everything else — so "your account has been created" on
+       its own would send a new client to a portal that turns them away.
+       The address is shown masked, as the server sends it: this screen may
+       be open in front of somebody else. */
+    const sentTo = regData.emailSentTo || 'your email address';
     document.getElementById('successMsg').textContent =
-      `Welcome, ${firstName}! Your investor account has been created. ` +
+      `Thank you, ${firstName}. We have sent a link to ${sentTo} — open it and press Confirm to finish. ` +
       (skippedFica
-        ? 'Please upload your FICA documents in your portal to start investing.'
+        ? 'After that, sign in and upload your FICA documents to start investing.'
         : docsFailed === 0
-          ? 'Your FICA documents have been submitted. Our compliance team will review them within 1–2 business days and notify you by email.'
+          ? 'Your FICA documents have been received. Once your address is confirmed, our compliance team will review them within 1–2 business days.'
           : docsStored === 0
-            ? 'Your documents could not be uploaded — please upload them in your portal. Your account is ready and nothing else is outstanding.'
-            : `${docsStored} of ${docsStored + docsFailed} documents were uploaded. Please re-upload the rest in your portal.`);
+            ? 'Your documents could not be uploaded — please upload them after you sign in. Nothing else is outstanding.'
+            : `${docsStored} of ${docsStored + docsFailed} documents were uploaded. Please upload the rest after you sign in.`);
+
+    /* "Send the link again" — with the session this page was given, which is
+       good for this and for nothing in the portal. The server keeps the
+       limits: one a minute, five a day. */
+    const resendBtn  = document.getElementById('resendConfirmBtn');
+    const resendNote = document.getElementById('resendConfirmNote');
+    if (resendBtn) resendBtn.onclick = async () => {
+      resendBtn.disabled = true;
+      resendNote.textContent = 'Sending…';
+      try {
+        const out = await API._fetch('POST', 'email-confirmation/resend');
+        resendNote.textContent = out && out.sent
+          ? `Sent to ${out.to || sentTo}. It may take a minute to arrive.`
+          : ((out && out.message) || 'Your address is already confirmed — you can sign in.');
+      } catch (e) {
+        resendNote.textContent = (e && e.message) || 'Could not send that just now. Please try again in a minute.';
+      }
+      setTimeout(() => { resendBtn.disabled = false; }, 60 * 1000);
+    };
 
     clearDraft();
     _FT.submitSuccess();
@@ -3387,7 +3420,7 @@ async function _doSubmit(skippedFica) {
         const gr = await API._fetch('POST', `gifts/claim/${giftToken}`);
         if (gr.success) {
           document.getElementById('successMsg').textContent +=
-            ` 🎁 A gift of ${gr.senderName ? `from ${gr.senderName} ` : ''}has been added to your wallet!`;
+            ` 🎁 A gift ${gr.senderName ? `from ${gr.senderName} ` : ''}has been added to your wallet — it is there when you sign in.`;
         }
       } catch (_) {}
     }
@@ -3395,11 +3428,11 @@ async function _doSubmit(skippedFica) {
     /* Invited to a group: land on My Groups, where the invitation is. */
     if (window.__SVINVITE) {
       document.getElementById('successMsg').textContent +=
-        ` Your invitation to ${window.__SVINVITE.group_name} is waiting for you under My Groups.`;
+        ` Your invitation to ${window.__SVINVITE.group_name} is waiting for you under My Groups once you have signed in.`;
     }
-    setTimeout(() => {
-      window.location.href = window.__SVINVITE ? '/portal/index.html?view=groups' : '/portal/index.html';
-    }, 4000);
+    /* No forward into the portal. It used to go there after four seconds;
+       an account whose address is not confirmed is turned away at the door,
+       so this screen stays until the client has opened their email. */
 
   } catch (err) {
     console.error('Registration error:', err);

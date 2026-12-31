@@ -37,6 +37,9 @@ async function runRecurringInvestments() {
      WHERE i.recurring_enabled = true
        AND i.recurring_amount  > 0
        AND i.recurring_product_type IS NOT NULL
+       /* A suspended client invests nothing by themselves, and a standing
+          instruction is them acting by themselves. */
+       AND COALESCE(i.status, '') <> 'suspended'
        /* Clamped to the last day of the month, exactly as auto_topup_day is
           below. Without it an investor who picks the 31st is skipped in
           February, April, June, September and November — five months a year

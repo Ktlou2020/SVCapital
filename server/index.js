@@ -272,6 +272,7 @@ app.use('/api/admin/aml',   require('./routes/aml'));
 app.use('/api/admin',       require('./routes/broadcast'));
 app.use('/api/admin',       require('./routes/bankVerify'));
 app.use('/api/admin',       require('./routes/manualCredit'));
+app.use('/api/admin',       require('./routes/clientAccess'));
 app.use('/api/admin',       require('./routes/interest'));
 app.use('/api/push',        require('./routes/push'));
 // Mobile app push-token shortcut (Capacitor bridge calls /api/investors/push-token)
@@ -696,6 +697,10 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   // Archive dormant investors (no investments after 6 months) — daily 00:00 UTC
   const { startArchiveCron } = require('./jobs/archiveCron');
   startArchiveCron();
+
+  // Sign-ups whose address was never confirmed are removed after three days — daily 03:20 SAST
+  const { startSignupPurgeCron } = require('./jobs/signupPurgeCron');
+  startSignupPurgeCron();
 
   // Withdrawal alert to admins — 10:00, 13:00, 16:00 SAST if pending requests exist
   const { startWithdrawalAlertCron } = require('./jobs/withdrawalAlertCron');

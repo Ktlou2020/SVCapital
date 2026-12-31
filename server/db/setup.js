@@ -1765,6 +1765,39 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirm_sent_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirm_sends   INT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS users_email_confirm_hash_idx ON users(email_confirm_hash) WHERE email_confirm_hash IS NOT NULL;
 
+/* ─── A sign-up is not an account until its address is confirmed ────────────
+   The first version of the above let an unconfirmed account do everything
+   except move money out. On 30 December 2026 three accounts were opened under
+   addresses nobody can own and their sessions were used for four and a half
+   hours to try every staff route on the platform. So from here an account
+   made by the public form can do nothing but finish signing up until the link
+   has been opened (services/signupGate).
+
+   signup_gated, NOT email_confirm_pending alone, is what that rule reads —
+   and it defaults to false for the same reason the flag above does. Clients
+   who signed up under the first version and have not confirmed yet keep the
+   account they were given: locking somebody out of money they have already
+   invested, on a deploy, is not a thing to do by default. Only the sign-up
+   form sets it, from the day this shipped.
+
+   signup_ip is the connection a sign-up came from, kept so that one
+   connection cannot hold more than a few unconfirmed sign-ups at once. */
+ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_gated BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_ip    TEXT;
+CREATE INDEX IF NOT EXISTS users_signup_waiting_idx ON users(signup_ip, created_at) WHERE signup_gated AND email_confirm_pending;
+
+/* ─── Suspending a client ───────────────────────────────────────────────────
+   "Suspended" was a status staff could type onto a client's record, and it
+   did nothing: the login stayed on. services/clientSuspension makes it one
+   act — the record, the login and every open session together — and these
+   say who did it, why, what the status was before, and which logins it
+   switched off, so that reinstating puts back exactly that and no more. */
+ALTER TABLE investors ADD COLUMN IF NOT EXISTS suspended_at             TIMESTAMPTZ;
+ALTER TABLE investors ADD COLUMN IF NOT EXISTS suspended_by             TEXT;
+ALTER TABLE investors ADD COLUMN IF NOT EXISTS suspended_reason         TEXT;
+ALTER TABLE investors ADD COLUMN IF NOT EXISTS status_before_suspension TEXT;
+ALTER TABLE investors ADD COLUMN IF NOT EXISTS suspended_logins         JSONB;
+
 
 /* WHAT EACH MEMBER'S SHARE OF THE POT IS.
    
@@ -6796,6 +6829,69 @@ async function autoSetup() {
          'Console → Groups (Stokvels) → the 30-day notice fund panel → “From the trading '
          + 'facility”, beside the rate boxes.']);
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
+    });
+
+    await step("90. Announce that a sign-up must confirm its email before it is a client", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'both','staff','fa-user-clock', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['signup-confirm-first-2026-12',
+         'A new sign-up is not a client until they confirm their email address',
+         'WHY. On 30 December somebody opened three accounts under addresses at example.com \u2014 '
+         + 'a domain nobody can own a mailbox on \u2014 and used them to test the platform. They '
+         + 'got nowhere, but the three \u201Cclients\u201D were left in your list.\u000A\u000A'
+         + 'WHAT HAS CHANGED FOR SOMEBODY SIGNING UP.\u000A'
+         + '\u2022 An address that cannot receive mail is refused on the form: made-up domains, '
+         + 'throwaway inboxes, and domains with no mail server (usually a typing mistake).\u000A'
+         + '\u2022 After the form, they are told to open the link we emailed them. Until they do '
+         + 'they cannot sign in. Signing in sends the link again.\u000A'
+         + '\u2022 The welcome email, and a referrer\u2019s points, now follow the confirmation '
+         + 'rather than the form.\u000A\u000A'
+         + 'WHAT HAS CHANGED FOR YOU.\u000A'
+         + '\u2022 A sign-up that has not confirmed is NOT in the Clients list, and its documents '
+         + 'are not in the FICA queue. Both appear the moment the address is confirmed, and that '
+         + 'is when you are emailed about the documents.\u000A'
+         + '\u2022 One that is never confirmed is removed by itself after three days, documents '
+         + 'and all. It is kept only if it holds money or you have suspended it.\u000A'
+         + '\u2022 If a client says they cannot sign in after signing up: they have not opened '
+         + 'the link. Ask them to check their spam folder, or to use \u201CForgot password\u201D '
+         + '\u2014 completing a reset confirms the address as well.\u000A\u000A'
+         + 'WHO IS NOT AFFECTED. Every client who already had an account, including anyone who '
+         + 'signed up before today and has not confirmed yet.',
+         'Console \u2192 Clients \u2192 \u201CUnconfirmed sign-ups\u201D, beside the status '
+         + 'filter \u2014 who is waiting, where they signed up from, and when each will be '
+         + 'removed. Admin and director only.']);
+      if (rowCount) console.log('✅ Announced that a sign-up must confirm its email first.');
+    });
+
+    await step("89. Announce suspending a client", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-ban', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['client-suspend-2026-12',
+         'A client can now be suspended, and reinstated, from their record',
+         'WHAT IT IS FOR. An account that is not a real client, or one you need to stop while '
+         + 'you look into it. \u201CSuspended\u201D has been a status for a long time but it only '
+         + 'changed a word \u2014 the client could still sign in.\u000A\u000A'
+         + 'WHAT SUSPEND DOES. In one step: the record is marked suspended with your name, the '
+         + 'time and your reason; the client\u2019s login is switched off; and every session they '
+         + 'have open ends at once, on every device.\u000A\u000A'
+         + 'WHAT IT DOES NOT DO. It does not touch the wallet, the investments or the documents, '
+         + 'and nothing is deleted. Returns and maturities are still paid to the wallet, and you '
+         + 'can still work on the record. The client is not told by the platform.\u000A\u000A'
+         + 'REINSTATE puts the record back to what it was and switches the login back on. The '
+         + 'client signs in again as usual. A reason is required both ways and both are on the '
+         + 'audit log.\u000A\u000A'
+         + 'The status can no longer be set to or from \u201CSuspended\u201D by editing a record: '
+         + 'it is done here, so the login always follows.',
+         'Console \u2192 Clients \u2192 open the client \u2192 Activity tab \u2192 Account Access '
+         + '\u2192 \u201CSuspend this client\u201D. Admin and director only. Suspended clients are '
+         + 'under the \u201CSuspended\u201D status filter on the Clients page.']);
+      if (rowCount) console.log('✅ Announced suspending a client.');
     });
 
     await step("88. Announce reversing a completed transaction", async () => {

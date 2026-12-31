@@ -1566,6 +1566,7 @@ async function loadInvestors() {
     renderInvestorStats();
     renderInvestorsTable();
     setupInvestorFilters();
+    refreshUnconfirmedSignupCount();
     _setRefreshLabel('investorsRefreshed', 'investors');
     _renderLoadErrors('investors-load-errors', failed, 'loadInvestors()');
     _renderTruncationBanner('investors-truncation', counts, `
@@ -18520,6 +18521,201 @@ function loadInvestorTimeline(inv, invsts, txns) {
 }
 
 /* ═══════════════════════════════════════════════
+   SUSPENDING A CLIENT — and the sign-ups not yet confirmed
+   The rules are the server's: services/clientSuspension, signupPurge.
+   ═══════════════════════════════════════════════ */
+
+const _mayManageClientAccess = () => ['admin', 'director'].includes(Auth?.getUser?.()?.role);
+const _clientRecord      = id => (STATE.investors || []).find(i => i.id === id) || null;
+const _clientIsSuspended = id => (_clientRecord(id) || {}).status === 'suspended';
+
+/* Under the rows of Account Access. Says what a suspension is before the
+   button that makes one, because the word has meant nothing until now. */
+function _clientAccessControl(investorId) {
+  const inv = _clientRecord(investorId);
+  if (!inv) return '';
+  const may = _mayManageClientAccess();
+  if (inv.status === 'suspended') {
+    return `
+      <div id="clientAccessControl" style="margin-top:12px;padding:12px;border-radius:10px;background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.35);font-size:0.8rem">
+        <div style="font-weight:700;color:#ef4444;margin-bottom:4px"><i class="fa-solid fa-ban"></i> This client is suspended</div>
+        <div style="color:var(--text-muted);margin-bottom:${may ? 10 : 0}px">
+          ${inv.suspended_at ? `Since ${Utils.datetime(inv.suspended_at)}${inv.suspended_by ? ` · by ${_esc(inv.suspended_by)}` : ''}.` : 'Suspended before reasons were recorded.'}
+          ${inv.suspended_reason ? `<br><strong>Reason:</strong> ${_esc(inv.suspended_reason)}` : ''}
+          <br>They cannot sign in. Their wallet and investments are untouched, and returns are still paid to them.
+        </div>
+        ${may ? `<button class="btn btn--primary btn--sm" id="clientReinstateBtn" onclick="moveClientAccess('${_esc(investorId)}','reinstate')"><i class="fa-solid fa-rotate-left"></i> Reinstate this client</button>` : ''}
+      </div>`;
+  }
+  if (!may) return '';
+  return `
+    <div id="clientAccessControl" style="margin-top:12px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap">
+      <span style="font-size:0.76rem;color:var(--text-muted);flex:1;min-width:200px">Suspending stops this client signing in and ends every session they have open. It does not touch their wallet or investments.</span>
+      <button class="btn btn--danger btn--sm" id="clientSuspendBtn" onclick="moveClientAccess('${_esc(investorId)}','suspend')"><i class="fa-solid fa-ban"></i> Suspend this client</button>
+    </div>`;
+}
+
+function _askClientAccessReason(inv, move) {
+  return new Promise(resolve => {
+    const suspending = move === 'suspend';
+    const name = `${inv.first_name || ''} ${inv.last_name || ''}`.trim() || inv.id;
+    const el = document.createElement('div');
+    el.className = 'modal-overlay';
+    el.id = 'clientAccessDlg';
+    el.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px;opacity:1;pointer-events:auto';
+    el.innerHTML = `
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="clientAccessTitle" style="max-width:520px;width:100%;background:var(--bg-card,#1c1c1e);border-radius:16px;padding:22px;transform:none;opacity:1;max-height:92vh;overflow:auto">
+        <div id="clientAccessTitle" style="font-weight:800;font-size:1.05rem;margin-bottom:4px">${suspending ? 'Suspend this client?' : 'Reinstate this client?'}</div>
+        <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:16px">
+          ${suspending
+            ? 'They will be signed out everywhere, at once, and will not be able to sign in again until somebody reinstates them.'
+            : 'Their record goes back to what it was before the suspension and their login is switched back on. They sign in again as usual.'}
+        </div>
+        <div class="info-list" style="margin-bottom:14px">
+          <div class="info-row"><span class="info-row__label">Client</span><span class="info-row__value td-strong">${_esc(name)}</span></div>
+          <div class="info-row"><span class="info-row__label">Client ID</span><span class="info-row__value" style="font-family:monospace;font-size:0.78rem">${_esc(inv.id)}</span></div>
+          <div class="info-row"><span class="info-row__label">Email</span><span class="info-row__value">${_esc(inv.email || '—')}</span></div>
+          <div class="info-row"><span class="info-row__label">Wallet</span><span class="info-row__value">${Utils.rand(parseFloat(inv.wallet_balance) || 0)} — not touched</span></div>
+          ${!suspending && inv.suspended_reason ? `<div class="info-row"><span class="info-row__label">Suspended because</span><span class="info-row__value">${_esc(inv.suspended_reason)}</span></div>` : ''}
+        </div>
+        <div style="font-size:0.76rem;color:var(--text-muted);margin-bottom:12px">
+          ${suspending
+            ? 'Nothing is deleted and no money moves. Returns and maturities are still paid to the wallet, and you can still work on the record. The client is not told by the platform — if they should hear, tell them.'
+            : 'Sessions that were ended by the suspension stay ended.'}
+        </div>
+        <label class="form-label" for="clientAccessReason">Reason <span style="color:#ff5229">*</span></label>
+        <textarea id="clientAccessReason" class="form-input" rows="2" maxlength="500"
+          placeholder="${suspending ? 'e.g. not a real client — signed up under an address that does not exist' : 'e.g. identity confirmed by phone'}"></textarea>
+        <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:18px">
+          <button class="btn btn--secondary btn--sm" id="clientAccessCancel">Cancel</button>
+          <button class="btn ${suspending ? 'btn--danger' : 'btn--primary'} btn--sm" id="clientAccessGo">${suspending ? 'Suspend' : 'Reinstate'} ${_esc(name)}</button>
+        </div>
+      </div>`;
+    document.body.appendChild(el);
+
+    const reasonEl = el.querySelector('#clientAccessReason');
+    const close = v => { document.removeEventListener('keydown', onKey); el.remove(); resolve(v); };
+    const onKey = e => { if (e.key === 'Escape') close(null); };
+    document.addEventListener('keydown', onKey);
+    el.querySelector('#clientAccessGo').addEventListener('click', () => {
+      const reason = (reasonEl.value || '').replace(/\s+/g, ' ').trim();
+      if (reason.length < 5) { Toast.error('Say why — the reason is what the audit log will show.'); reasonEl.focus(); return; }
+      close(reason);
+    });
+    el.querySelector('#clientAccessCancel').addEventListener('click', () => close(null));
+    el.addEventListener('click', e => { if (e.target === el) close(null); });
+    setTimeout(() => reasonEl.focus(), 50);
+  });
+}
+
+async function moveClientAccess(investorId, move) {
+  const inv = _clientRecord(investorId);
+  if (!inv || !['suspend', 'reinstate'].includes(move)) return;
+  const reason = await _askClientAccessReason(inv, move);
+  if (!reason) return;
+
+  const btn = document.getElementById(move === 'suspend' ? 'clientSuspendBtn' : 'clientReinstateBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await API._fetch('POST', `admin/clients/${encodeURIComponent(investorId)}/${move}`, { reason });
+    /* What the server ended on, not what was asked for. */
+    inv.status = res.status;
+    if (res.status === 'suspended') {
+      inv.suspended_at = new Date().toISOString();
+      inv.suspended_by = Auth?.getUser?.()?.email || '';
+      inv.suspended_reason = reason;
+    } else {
+      inv.suspended_at = inv.suspended_by = inv.suspended_reason = null;
+    }
+    Toast.success(move === 'suspend'
+      ? `${res.name} is suspended — ${res.loginsSwitchedOff ? 'signed out everywhere and cannot sign in' : 'they had no login to switch off'}.`
+      : `${res.name} is reinstated${res.loginsSwitchedOn ? ' and can sign in again' : ''}.`);
+    renderInvestorStats();
+    renderInvestorsTable();
+    _loadInvestorActivity(investorId);
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    Toast.error(e && e.message ? e.message : 'That could not be done. Nothing was changed.');
+  }
+}
+
+/* Sign-ups whose address has not been confirmed. They are not clients yet
+   and are not in the table above; this is where to see them. */
+/* Bound here and not with an onclick in the page: the console's page is held
+   to the inline handlers it already has (check-inline-handlers). */
+document.addEventListener('click', e => {
+  if (e.target && e.target.closest && e.target.closest('#unconfirmedSignupsBtn')) openUnconfirmedSignups();
+});
+
+async function refreshUnconfirmedSignupCount() {
+  const btn = document.getElementById('unconfirmedSignupsBtn');
+  if (!btn) return;
+  if (!_mayManageClientAccess()) { btn.style.display = 'none'; return; }
+  btn.style.display = '';
+  try {
+    const res = await API._fetch('GET', 'admin/signups/unconfirmed');
+    const n = (res && res.total) || 0;
+    btn.innerHTML = `<i class="fa-solid fa-user-clock"></i> Unconfirmed sign-ups${n ? ` (${n})` : ''}`;
+  } catch (_) { /* the button still opens the list, which says what went wrong */ }
+}
+
+async function openUnconfirmedSignups() {
+  const old = document.getElementById('unconfirmedSignupsDlg');
+  if (old) old.remove();
+  const el = document.createElement('div');
+  el.className = 'modal-overlay';
+  el.id = 'unconfirmedSignupsDlg';
+  el.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px;opacity:1;pointer-events:auto';
+  el.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="unconfirmedSignupsTitle" style="max-width:860px;width:100%;background:var(--bg-card,#1c1c1e);border-radius:16px;padding:22px;transform:none;opacity:1;max-height:92vh;overflow:auto">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px">
+        <div id="unconfirmedSignupsTitle" style="font-weight:800;font-size:1.05rem">Unconfirmed sign-ups</div>
+        <button class="btn btn--secondary btn--sm" id="unconfirmedSignupsClose">Close</button>
+      </div>
+      <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:14px">
+        People who filled in the sign-up form and have not yet opened the link we emailed them. Until they do they cannot sign in,
+        are not in the client list, and their documents are not in the FICA queue. One that is never confirmed is removed by itself
+        three days after it was made — unless it holds money or has been suspended, in which case it is kept for you to look at.
+      </div>
+      <div id="unconfirmedSignupsBody" style="font-size:0.82rem"><div style="text-align:center;padding:20px;color:var(--text-dim)"><i class="fa-solid fa-spinner fa-spin"></i> Loading…</div></div>
+    </div>`;
+  document.body.appendChild(el);
+  const close = () => { document.removeEventListener('keydown', onKey); el.remove(); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  el.querySelector('#unconfirmedSignupsClose').addEventListener('click', close);
+  el.addEventListener('click', e => { if (e.target === el) close(); });
+
+  const body = el.querySelector('#unconfirmedSignupsBody');
+  try {
+    const res = await API._fetch('GET', 'admin/signups/unconfirmed');
+    const rows = (res && res.data) || [];
+    if (!rows.length) {
+      body.innerHTML = '<div style="text-align:center;padding:24px;color:var(--text-muted)">Nobody is waiting. Every sign-up has confirmed its address.</div>';
+      return;
+    }
+    body.innerHTML = `
+      <div style="overflow-x:auto"><table class="data-table" style="width:100%">
+        <thead><tr><th>Name</th><th>Email</th><th>Signed up</th><th>From</th><th>Documents</th><th>Removed</th></tr></thead>
+        <tbody>${rows.map(r => `
+          <tr>
+            <td class="td-strong">${_esc(`${r.first_name || ''} ${r.last_name || ''}`.trim() || '—')}<div style="font-family:monospace;font-size:0.72rem;color:var(--text-dim)">${_esc(r.investor_id || '')}</div></td>
+            <td>${_esc(r.email || '—')}</td>
+            <td>${r.created_at ? Utils.datetime(r.created_at) : '—'}</td>
+            <td style="font-family:monospace;font-size:0.76rem">${_esc(r.signup_ip || '—')}</td>
+            <td>${Number(r.documents) || 0}</td>
+            <td>${r.held
+              ? `<span style="color:#f59e0b;font-weight:600">Kept — ${_esc(r.held)}</span>`
+              : (r.overdue ? 'Tonight' : (r.remove_at ? Utils.datetime(r.remove_at) : '—'))}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table></div>`;
+  } catch (e) {
+    body.innerHTML = `<div style="text-align:center;padding:20px;color:#ef4444">${_esc((e && e.message) || 'Could not load the list.')}</div>`;
+  }
+}
+
+/* ═══════════════════════════════════════════════
    ACTIVITY TAB
    ═══════════════════════════════════════════════ */
 
@@ -18556,16 +18752,21 @@ async function _loadInvestorActivity(investorId) {
       ['2FA Enabled',     user?.totp_enabled
         ? '<span style="color:#22c55e;font-weight:700"><i class="fa-solid fa-shield-check"></i> Yes</span>'
         : '<span style="color:var(--text-dim)"><i class="fa-solid fa-shield-xmark"></i> No</span>'],
-      ['Account Status',  user?.is_active === false
+      /* Three states, not two. "Suspended" used to be shown for any login
+         that was off, whatever had switched it off; it now means the client
+         is suspended, and a login that is off for another reason says so. */
+      ['Account Status',  _clientIsSuspended(investorId)
         ? '<span style="color:#ef4444;font-weight:700">Suspended</span>'
-        : '<span style="color:#22c55e;font-weight:700">Active</span>'],
+        : user?.is_active === false
+          ? '<span style="color:#f59e0b;font-weight:700">Login switched off</span>'
+          : '<span style="color:#22c55e;font-weight:700">Active</span>'],
       ['Portal Role',     user?.role ? `<span style="text-transform:capitalize">${_esc(user.role)}</span>` : '—'],
     ];
     accessEl.innerHTML = rows.map(([label, val]) => `
       <div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border);font-size:0.82rem">
         <span style="color:var(--text-muted);min-width:120px">${label}</span>
         <span style="font-weight:500;text-align:right">${val}</span>
-      </div>`).join('');
+      </div>`).join('') + _clientAccessControl(investorId);
   }
 
   // ── Devices ─────────────────────────────────────────────

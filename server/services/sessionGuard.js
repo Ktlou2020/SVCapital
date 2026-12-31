@@ -77,7 +77,12 @@ async function lookup(pool, payload) {
           `SELECT (COALESCE(status, 'active') = 'active') AS active, sessions_valid_from
              FROM employees WHERE id = $1`, [subject.id]).then(r => r.rows[0] || null)
       : pool.query(
-          `SELECT (is_active IS NOT FALSE) AS active, sessions_valid_from
+          /* unconfirmed: a sign-up whose address nobody has confirmed. Not a
+             reason to refuse the session — it is how the sign-up page finishes
+             its work — but the middleware lets it do nothing else. See
+             services/signupGate. */
+          `SELECT (is_active IS NOT FALSE) AS active, sessions_valid_from,
+                  (signup_gated IS TRUE AND email_confirm_pending IS TRUE) AS unconfirmed
              FROM users WHERE id = $1`, [subject.id]).then(r => r.rows[0] || null));
 
   const [tokenRevoked, account] = await Promise.all(jobs);
@@ -102,6 +107,7 @@ async function lookup(pool, payload) {
     const validFromSec = Math.floor(new Date(account.sessions_valid_from).getTime() / 1000);
     if (!payload.iat || payload.iat < validFromSec) return { ok: false, reason: 'revoked' };
   }
+  if (account.unconfirmed) return { ok: true, limited: true };
   return { ok: true };
 }
 
