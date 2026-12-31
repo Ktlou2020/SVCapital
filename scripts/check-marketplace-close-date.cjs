@@ -77,6 +77,27 @@ const POOLS = [
   { id: 'NO_END',      product_type: 'cattle',     status: 'open',     end_date: null,           min_investment: 7500 },
 ];
 
+/* THE SAME POOLS AS THE SERVER SENDS THEM.
+
+   This check fed the marketplace "2026-12-31" and passed for a month while
+   production fed it "2026-12-31T00:00:00.000Z": a DATE column, as the driver
+   and JSON write it. The portal read the second as an instant — midnight UTC,
+   02:00 in South Africa — so on 31 December 2026 the cattle pool was off the
+   marketplace all day and a director found out at seven in the evening. A
+   fixture nobody sends proves nothing about the one everybody does, so both
+   spellings go through, and they must give the same answer. */
+const WIRE = POOLS.map(p => ({ ...p, end_date: p.end_date ? p.end_date + 'T00:00:00.000Z' : null }));
+/* And a close given as a real moment stays a moment. */
+const moment = ms => {
+  let d = new Date(Date.now() + ms);
+  if (/T00:00:00\.000Z$/.test(d.toISOString())) d = new Date(d.getTime() + 1000);
+  return d.toISOString();
+};
+const MOMENTS = [
+  { id: 'HOUR_AGO',  product_type: 'cattle', status: 'open', end_date: moment(-3600e3), min_investment: 1000 },
+  { id: 'HOUR_LEFT', product_type: 'cattle', status: 'open', end_date: moment(+3600e3), min_investment: 1000 },
+];
+
 console.log('\nthe browser: what the marketplace offers');
 
 if (!CHROME) {
@@ -116,6 +137,16 @@ try {
   const open = _getOpenMarketplacePools().filter(p => p.status === 'open');
   const mins = open.map(p => parseFloat(p.min_investment)).filter(v => v > 0);
   out.cheapest = mins.length ? Math.min.apply(null, mins) : 0;
+  /* Again, with the close dates spelled the way the server spells them. */
+  PORTAL.pools = ${JSON.stringify(WIRE).replace(/</g, '\\u003c')};
+  out.wireMarket = ids(_getOpenMarketplacePools());
+  out.wireCattle = ids(_webPoolsForProduct('cattle'));
+  out.wirePast   = PORTAL.pools.filter(p => _poolPastClose(p)).map(p => p.id).sort();
+  const closing  = PORTAL.pools.find(p => p.id === 'CLOSING_NOW');
+  const end      = new Date(_poolEndMs(closing.end_date));
+  out.wireEnd    = [end.getHours(), end.getMinutes(), end.getDate() === new Date().getDate()];
+  PORTAL.pools = ${JSON.stringify(MOMENTS)};
+  out.moments  = ids(_getOpenMarketplacePools());
 } catch (e) { out.threw = String(e && e.message || e); }
 document.getElementById('probe').textContent = JSON.stringify(out);
 <\/script></body></html>`;
@@ -164,6 +195,23 @@ document.getElementById('probe').textContent = JSON.stringify(out);
        !r.mobShort.includes('CLOSED_YDAY') && !r.mobShort.includes('WAITLIST_LATE') &&
        r.mobShort.includes('WAITLIST_OK'),
        JSON.stringify(r.mobShort));
+
+    console.log('\n  the same pools, with the close date as the server sends it');
+    ok('a pool closing TODAY is offered when its date arrives as a timestamp',
+       (r.wireMarket || []).includes('CLOSING_NOW'),
+       `marketplace: ${JSON.stringify(r.wireMarket)} — "…T00:00:00.000Z" is the first instant of the closing day, not the end of it`);
+    ok('and is on its product page', (r.wireCattle || []).includes('CLOSING_NOW'), JSON.stringify(r.wireCattle));
+    ok('both spellings offer exactly the same pools',
+       JSON.stringify(r.wireMarket) === JSON.stringify(r.marketplace),
+       `day: ${JSON.stringify(r.marketplace)}  timestamp: ${JSON.stringify(r.wireMarket)}`);
+    ok('and call exactly the same pools closed',
+       JSON.stringify(r.wirePast) === JSON.stringify(r.pastClose),
+       `day: ${JSON.stringify(r.pastClose)}  timestamp: ${JSON.stringify(r.wirePast)}`);
+    ok('one that closed yesterday is still gone', !(r.wireMarket || []).includes('CLOSED_YDAY'));
+    ok('it closes at 23:58 today on the clock of whoever is looking',
+       JSON.stringify(r.wireEnd) === '[23,58,true]', JSON.stringify(r.wireEnd));
+    ok('a close given as a real moment is still a moment',
+       JSON.stringify(r.moments) === '["HOUR_LEFT"]', JSON.stringify(r.moments));
 
     console.log('\n  the sub-account invest gate');
     ok('the cheapest open pool is a pool that can actually be bought',
@@ -277,12 +325,78 @@ const db = new Pool({
       ok('one closing in three weeks does not', by.RAISING.past_close === false);
       ok('a pool with no close date does not', by.NO_END.past_close === false,
          'NULL end_date must not read as closed, or every undated pool becomes unbuyable');
+
+      /* What the server SENDS. The half of the fix that reaches the apps
+         already on people's phones, which carry the old test. */
+      console.log('\n  the close date, as the route sends it');
+      const http = require('http');
+      process.env.JWT_SECRET = process.env.JWT_SECRET || 'check-only-secret';
+      const express = require(path.join(ROOT, 'server', 'node_modules', 'express'));
+      const jwt = require(path.join(ROOT, 'server', 'node_modules', 'jsonwebtoken'));
+      const cookieParser = require(path.join(ROOT, 'server', 'node_modules', 'cookie-parser'));
+      await db.query(
+        `INSERT INTO investors (id, first_name, last_name, email, status, kyc_status, wallet_balance)
+         VALUES ('INV-MC-1','Close','Day','inv@mc.example.test','active','approved',0)`);
+      const uid = (await db.query(
+        `INSERT INTO users (email, password_hash, role, first_name, last_name, is_active, investor_id)
+         VALUES ('user@mc.example.test','x','investor','Close','Day',true,'INV-MC-1') RETURNING id`)).rows[0].id;
+      const realLog = console.log, realErr = console.error;
+      console.log = () => {}; console.error = () => {};
+      const app = express();
+      app.use(express.json());
+      app.use(cookieParser());
+      app.use('/api/tables', require(path.join(ROOT, 'server', 'routes', 'tables.js')));
+      const srv = await new Promise(r => { const x = app.listen(0, '127.0.0.1', () => r(x)); });
+      const token = jwt.sign({ id: uid, role: 'investor', email: 'user@mc.example.test', investorId: 'INV-MC-1' },
+                             process.env.JWT_SECRET, { expiresIn: '1h' });
+      const get = p => new Promise(res => {
+        http.get({ host: '127.0.0.1', port: srv.address().port, path: p,
+                   headers: { Authorization: `Bearer ${token}` } }, x => {
+          let b = ''; x.on('data', c => b += c);
+          x.on('end', () => { let j = null; try { j = JSON.parse(b); } catch (_) {} res({ status: x.statusCode, body: j }); });
+        }).on('error', e => res({ status: 0, body: { error: e.message } }));
+      });
+      const wasTZ = process.env.TZ;
+      const sent = {};
+      try {
+        for (const tz of ['UTC', 'Africa/Johannesburg', 'America/New_York']) {
+          process.env.TZ = tz;
+          const list = await get('/api/tables/investment_pools?limit=500');
+          const one  = await get('/api/tables/investment_pools/MC-CLOSING_NOW');
+          const rowsSent = (list.body && list.body.data) || [];
+          sent[tz] = {
+            status: [list.status, one.status],
+            list: Object.fromEntries(rowsSent.filter(x => String(x.id).startsWith('MC-')).map(x => [x.id.slice(3), x.end_date])),
+            one: one.body && one.body.end_date,
+          };
+        }
+      } finally {
+        if (wasTZ === undefined) delete process.env.TZ; else process.env.TZ = wasTZ;
+        await new Promise(r => srv.close(r));
+        console.log = realLog; console.error = realErr;
+      }
+      const u = sent.UTC || { list: {}, status: [] };
+      ok('a client can list the pools and fetch one', String(u.status) === '200,200', JSON.stringify(u.status));
+      ok('the list sends the close date as a bare day',
+         u.list.CLOSING_NOW === dayOffset(0), `sent ${JSON.stringify(u.list.CLOSING_NOW)}, the pool closes ${dayOffset(0)}`);
+      ok('so does a single pool', u.one === dayOffset(0), `sent ${JSON.stringify(u.one)}`);
+      ok('every dated pool goes out as the day it was stored with',
+         POOLS.filter(p => p.end_date).every(p => u.list[p.id] === p.end_date), JSON.stringify(u.list));
+      ok('a pool with no close date still has none', u.list.NO_END === null, JSON.stringify(u.list.NO_END));
+      for (const tz of ['Africa/Johannesburg', 'America/New_York']) {
+        const t = sent[tz] || { list: {} };
+        ok(`the same day whatever clock the server keeps (${tz})`,
+           t.list.CLOSING_NOW === dayOffset(0) && t.one === dayOffset(0) && t.list.CLOSED_YDAY === dayOffset(-1),
+           `sent ${JSON.stringify([t.list.CLOSING_NOW, t.one, t.list.CLOSED_YDAY])} — toISOString() east of Greenwich names the day before`);
+      }
     }
   } catch (err) {
     console.error('\n  ✗ threw:', err.message);
     fail++;
   } finally {
     await db.query(`DELETE FROM investment_pools WHERE id LIKE 'MC-%'`).catch(() => {});
+    await db.query(`DELETE FROM users WHERE email = 'user@mc.example.test'`).catch(() => {});
+    await db.query(`DELETE FROM investors WHERE id = 'INV-MC-1'`).catch(() => {});
     await db.end();
     console.log(`\n${pass} passed, ${fail} failed`);
     process.exit(fail ? 1 : 0);

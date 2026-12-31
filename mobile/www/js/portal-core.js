@@ -512,12 +512,20 @@ function _isInvestorFicaApproved(inv = PORTAL.investor) {
   return OK.includes(ficaN) || OK.includes(kycN) || OK.includes(String(inv?.status || '').toLowerCase());
 }
 
+/* A close date is a DAY: the pool is open through it, to 23:58 on the clock
+   of whoever is looking.
+
+   A day reaches this in two spellings. "2026-12-31", and
+   "2026-12-31T00:00:00.000Z" — a DATE column as JSON writes it. The second
+   used to be read as an instant: midnight UTC, 02:00 in South Africa, so a
+   pool left the marketplace 22 hours early, on its closing day. Both are the
+   same day and are read as one. Anything else is a real moment and is left
+   as it is. */
 function _poolEndMs(dateStr) {
   if (!dateStr) return null;
-  if (typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    const [y, mo, dy] = dateStr.split('-').map(Number);
-    return new Date(y, mo - 1, dy, 23, 58, 0, 0).getTime();
-  }
+  const m = typeof dateStr === 'string'
+    && dateStr.match(/^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.0+)?Z)?$/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3], 23, 58, 0, 0).getTime();
   return new Date(dateStr).getTime();
 }
 

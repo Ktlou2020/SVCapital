@@ -437,6 +437,38 @@ const STAFF_ONLY_COLS = new Set(['reversed_by', 'reversal_reason']);
 
 const ADMIN_ROLES = new Set(['admin', 'director', 'fund_manager']);
 
+/* A pool's close date is a DAY, and it is sent as one.
+
+   REPORTED, at seven in the evening on a closing day: "No open pools are
+   showing for Cattle." The pool was open, and the server would have taken the
+   money. The marketplace had been hiding it since two that morning.
+
+   end_date is a DATE column. The driver hands it over as a Date at midnight,
+   and JSON turns that into "2026-12-31T00:00:00.000Z" — the first instant of
+   the closing day in UTC, which is 02:00 in South Africa. The portal's rule
+   is that a pool is open THROUGH its close date, but it applied that rule
+   only to a bare "2026-12-31"; handed a timestamp it compared the instant, so
+   every pool came off the marketplace 22 hours before it closed. On its last
+   day, which is the day people invest.
+
+   So the day goes out as a day. Read with the local getters, because the
+   driver built the Date at local midnight: toISOString() on a server east of
+   Greenwich would name the day before. Everything that passes the value to
+   new Date() gets the same instant it always did. Fixed here as well as in
+   the portal because the apps already installed carry the old test, and this
+   is the only half of the fix that reaches them. */
+function poolCloseDay(rows) {
+  for (const r of rows) {
+    const d = r && r.end_date;
+    if (d instanceof Date && !isNaN(d.getTime())) {
+      r.end_date = d.getFullYear() + '-' +
+        String(d.getMonth() + 1).padStart(2, '0') + '-' +
+        String(d.getDate()).padStart(2, '0');
+    }
+  }
+  return rows;
+}
+
 function stripSensitive(table, rows, ownEmpId, userRole) {
   const cols = STRIP_COLS[table];
   if (!cols) return rows;
@@ -807,6 +839,7 @@ router.get('/:table', requireAuth, validateTable, async (req, res) => {
 
     const rows  = stripSensitive(table, dataResult.rows, req.user?.empId, req.user?.role);
     const total = parseInt(countResult.rows[0].count);
+    if (table === 'investment_pools') poolCloseDay(rows);
 
     // Normalise legacy return-transaction wording: "Monthly interest" → "Return Earned"
     // (covers existing rows for all platforms; the interest cron already writes the new wording).
@@ -1243,6 +1276,7 @@ router.get('/:table/:id', requireAuth, validateTable, async (req, res) => {
     }
 
     const [clean] = stripSensitive(table, rows, req.user?.empId, req.user?.role);
+    if (table === 'investment_pools' && clean) poolCloseDay([clean]);
     res.json(clean);
   } catch (err) {
     console.error('[tables]', err);
