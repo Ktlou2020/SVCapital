@@ -241,6 +241,60 @@ console.log('\nand the button that moves money is built like one');
      'it would otherwise claim the status is still open when it is not');
 }
 
+/* ── Moving what was put back into the wrong pool ─────────────────────
+   The pool is typed in by its id. On 1 January 2027 the id typed was the
+   round that had opened that morning, and a whole cattle maturity joined it
+   instead of the round that had closed the night before. */
+console.log('\nand a correction in the wrong pool is moved like money, not like a label');
+{
+  const code = strip(FIXSVC);
+  const route = strip(ROUTE);
+  const fn = name => (FIXSVC.match(new RegExp('async function ' + name + '[\\s\\S]*?\\n\\}')) || [''])[0];
+  const moveFn = fn('applyMove'), pickFn = fn('selectMoves');
+
+  ok('preview and move are separate endpoints',
+     /router\.post\('\/maturity-wallet-fallbacks\/move\/plan'/.test(route)
+     && /router\.post\('\/maturity-wallet-fallbacks\/move\/apply'/.test(route));
+  ok('and the preview writes nothing',
+     pickFn.length > 200 && !/\b(INSERT|UPDATE|DELETE)\b/.test(pickFn + fn('planMove')));
+  const applyRoute = route.slice(route.indexOf("router.post('/maturity-wallet-fallbacks/move/apply'"));
+  ok('the move re-derives its plan instead of trusting the request',
+     /const plan = await planMove\(pool, opts\);/.test(applyRoute)
+     && !/req\.body\.(chosen|items|investments|amount)/.test(applyRoute));
+  ok('its confirmation names the count and the target',
+     /const want = `MOVE \$\{plan\.count\} INTO \$\{plan\.target\.id\}`/.test(applyRoute)
+     && /if \(String\(req\.body\.confirm \|\| ''\)\.trim\(\) !== want\)/.test(applyRoute));
+  ok('a blocked plan is refused before the phrase is even read',
+     applyRoute.indexOf('if (plan.blocked)') > 0
+     && applyRoute.indexOf('if (plan.blocked)') < applyRoute.indexOf('const want ='));
+  ok('and who moved it is recorded afterwards',
+     /action: 'maturity_wallet_fallback_moved'/.test(applyRoute)
+     && applyRoute.indexOf('await audit.log') > applyRoute.indexOf('await applyMove'));
+  ok('a move never touches a wallet', moveFn.length > 500 && !/wallet_balance/.test(moveFn),
+     'the money is already invested — it is in the wrong place, not the wrong pocket');
+  ok('both pools are locked, in one order', /ORDER BY id FOR UPDATE/.test(moveFn),
+     'two runs each holding one pool and waiting for the other would never finish');
+  ok('the investment is re-read under a lock before it is changed',
+     /FROM investments WHERE id = \$1 FOR UPDATE/.test(moveFn)
+     && /inv\.pool_id !== fromId \|\| inv\.status !== 'active'/.test(moveFn));
+  ok('only what the correction made is ever selected',
+     /i\.id LIKE 'INV-RIFIX-%'/.test(pickFn) && /t\.reference LIKE 'REINV-FIX-%'/.test(pickFn));
+  ok('the CLI, the button and the move still share this one module', /planMove, applyMove/.test(code));
+
+  ok('the console offers it once something has been put back',
+     /Put back into the wrong pool\?/.test(ADMIN)
+     && /s\.outstanding \|\| \(r\.corrections \|\| \[\]\)\.length/.test(ADMIN),
+     'when everything has been put back nothing is outstanding — which is exactly when a wrong pool is noticed');
+  ok('and shows each maturity date before and after',
+     /Matures now[\s\S]{0,900}c\.ends_now[\s\S]{0,300}c\.ends_after/.test(ADMIN));
+  ok('a blocked move offers no phrase to type',
+     /if \(plan\.blocked\) \{ out\.innerHTML = warn \+ table; return; \}/.test(ADMIN));
+  const SETUP = read(path.join('server', 'db', 'setup.js'));
+  const note = SETUP.slice(SETUP.indexOf("'wallet-fallback-move-2027-01'"), SETUP.indexOf("'wallet-fallback-move-2027-01'") + 2600);
+  ok('staff are told it exists, and where', /Ops Console/.test(note) && /Matured[\s\S]{0,30}Into Wallets/.test(note)
+     && /ON CONFLICT \(id\) DO NOTHING/.test(SETUP.slice(SETUP.indexOf("'wallet-fallback-move-2027-01'") - 400, SETUP.indexOf("'wallet-fallback-move-2027-01'"))));
+}
+
 /* ── Against a database ────────────────────────────────────────────── */
 (async () => {
   if (!process.env.DATABASE_URL) {
@@ -258,7 +312,8 @@ console.log('\nand the button that moves money is built like one');
     await require(path.join(ROOT, 'server', 'db', 'setup.js'))().catch(() => {});
     const wipe = async () => {
       await db.query(`DELETE FROM transactions     WHERE investor_id LIKE 'WFA-%'`);
-      await db.query(`DELETE FROM investments      WHERE id LIKE 'WFA-%'`);
+      /* By investor as well: what the correction makes is 'INV-RIFIX-…'. */
+      await db.query(`DELETE FROM investments      WHERE id LIKE 'WFA-%' OR investor_id LIKE 'WFA-%'`);
       await db.query(`DELETE FROM investors        WHERE id LIKE 'WFA-%'`);
       await db.query(`DELETE FROM investment_pools WHERE id LIKE 'WFA-%'`);
     };
@@ -385,6 +440,130 @@ console.log('\nand the button that moves money is built like one');
        && (await db.query(`SELECT COUNT(*)::int n FROM investments WHERE pool_id = 'WFA-RUN'`)).rows[0].n === 2, JSON.stringify({ a: again.appliedCount }));
     ok('and the console shows the date before the phrase is typed',
        /maturing on[\s\S]{0,120}plan\.target\.matures_on/.test(read('admin/js/admin.js')));
+
+    /* ── Put back into the wrong pool, then moved ──────────────────────
+       What happened on production, replayed: the maturity is put back into
+       the round that is OPEN (the id the screen shows as today's target)
+       when it belonged in the round that had just closed and started
+       running. The version that ran also dated each investment a full term
+       from the click, so that is how these begin. */
+    console.log('\nand what was put back into the wrong pool is moved to the right one');
+    const { planMove, applyMove } = require(path.join(ROOT, 'server', 'services', 'walletFallbackReinvest.js'));
+    await wipe();
+    await db.query(`
+      INSERT INTO investment_pools (id,name,product_type,status,annual_rate,term_months,start_date,end_date,maturity_date,min_investment,target_amount,max_investment,current_invested,raised_amount,investor_count)
+      VALUES ('WFA-SRC', 'Last year', 'other', 'matured',0.12,12,CURRENT_DATE-400,CURRENT_DATE-366,CURRENT_DATE-1,  1000,2000000,NULL,    0,    0,0),
+             ('WFA-RUN', 'This year', 'cattle','active', 0.12,12,CURRENT_DATE-31, CURRENT_DATE-1,  CURRENT_DATE+364,1000,5000000,NULL,50000,50000,3),
+             ('WFA-NEW', 'Next round','cattle','open',   0.14,12,CURRENT_DATE,    CURRENT_DATE+58, CURRENT_DATE+423,1000,5000000,NULL, 1000, 1000,1),
+             ('WFA-FULL','Full',      'cattle','active', 0.12,12,CURRENT_DATE-31, CURRENT_DATE-1,  CURRENT_DATE+364,1000,5000000,60000,50000,50000,3)`);
+    await db.query(`
+      INSERT INTO investors (id,first_name,last_name,email,wallet_balance,status) VALUES
+        ('WFA-1','Has','It','1@e.com',10250,'active'),
+        ('WFA-2','Earned','Since','2@e.com',8000,'active'),
+        ('WFA-4','No','Instruction','4@e.com',4000,'active'),
+        ('WFA-5','Own','Choice','5@e.com',0,'active'),
+        ('WFA-6','Since','Cancelled','6@e.com',3000,'active')`);
+    await db.query(`
+      INSERT INTO investments (id,investor_id,pool_id,pool_name,product_type,amount,status,maturity_instruction,start_date,end_date) VALUES
+        ('WFA-A','WFA-1','WFA-SRC','Last year','other',10000,'matured','reinvest',CURRENT_DATE-366,CURRENT_DATE-1),
+        ('WFA-B','WFA-2','WFA-SRC','Last year','other', 8000,'matured','reinvest',CURRENT_DATE-366,CURRENT_DATE-1),
+        ('WFA-D','WFA-4','WFA-SRC','Last year','other', 4000,'matured',NULL,      CURRENT_DATE-366,CURRENT_DATE-1),
+        ('WFA-E','WFA-6','WFA-SRC','Last year','other', 3000,'matured','reinvest',CURRENT_DATE-366,CURRENT_DATE-1),
+        ('WFA-ORD','WFA-5','WFA-NEW','Next round','cattle',1000,'active',NULL,    CURRENT_DATE,    CURRENT_DATE+423)`);
+    await db.query(`
+      INSERT INTO transactions (id,investor_id,type,amount,status,reference,description,investment_id,transaction_date) VALUES
+        (gen_random_uuid(),'WFA-1','payout',10000,'completed','MAT-FALLBACK-WFA-A','x','WFA-A',NOW()),
+        (gen_random_uuid(),'WFA-2','payout', 8000,'completed','MAT-FALLBACK-WFA-B','x','WFA-B',NOW()),
+        (gen_random_uuid(),'WFA-4','payout', 4000,'completed','MAT-FALLBACK-WFA-D','x','WFA-D',NOW()),
+        (gen_random_uuid(),'WFA-6','payout', 3000,'completed','MAT-FALLBACK-WFA-E','x','WFA-E',NOW())`);
+
+    const wrong = await applyReinvest(db, { sourcePoolId: 'WFA-SRC', targetPoolId: 'WFA-NEW', actor: systemActor('check') });
+    await db.query(`UPDATE investments SET end_date = CURRENT_DATE + INTERVAL '12 months' WHERE id LIKE 'INV-RIFIX-%' AND investor_id LIKE 'WFA-%'`);
+    const wrongDay = await day(`CURRENT_DATE + INTERVAL '12 months'`);
+    const today = new Date().toISOString().slice(0, 10);
+    const idOf = async who => (await db.query(`SELECT id FROM investments WHERE investor_id = $1 AND id LIKE 'INV-RIFIX-%'`, [who])).rows[0].id;
+    const [invA, invB, invD, invE] = [await idOf('WFA-1'), await idOf('WFA-2'), await idOf('WFA-4'), await idOf('WFA-6')];
+    /* And one has since been cancelled: there is nothing live to move. */
+    await db.query(`UPDATE investments SET status = 'cancelled' WHERE id = $1`, [invE]);
+    /* One of the three has since earned something: no longer a bulk move. */
+    await db.query(
+      `INSERT INTO transactions (id,investor_id,type,amount,status,reference,description,investment_id,transaction_date)
+       VALUES (gen_random_uuid(),'WFA-2','interest',50,'completed','WFA-INT-1','x',$1,NOW())`, [invB]);
+    const poolRow = async id => (await db.query(`SELECT current_invested::float c, raised_amount::float r, investor_count n FROM investment_pools WHERE id = $1`, [id])).rows[0];
+    const txCount = async () => (await db.query(`SELECT COUNT(*)::int n FROM transactions WHERE investor_id LIKE 'WFA-%'`)).rows[0].n;
+    ok('(the mistake is set up: four put into the open round, dated a year from the click)',
+       wrong.appliedCount === 4 && (await poolRow('WFA-NEW')).c === 26000, JSON.stringify([wrong.appliedCount, await poolRow('WFA-NEW')]));
+
+    const seen = await runWalletFallbackAudit(db, { poolId: 'WFA-SRC' });
+    ok('the audit says what was put back and where it is sitting',
+       (seen.corrections || []).length === 1 && seen.corrections[0].pool_id === 'WFA-NEW'
+       && seen.corrections[0].count === 3 && seen.corrections[0].total === 22000, JSON.stringify(seen.corrections));
+    ok('  even though nothing is outstanding any more', seen.summary.outstanding === 0 && seen.summary.alreadyCorrected === 4, JSON.stringify(seen.summary));
+
+    const mv = { fromPoolId: 'WFA-NEW', toPoolId: 'WFA-RUN' };
+    const mp = await planMove(db, mv);
+    ok('the preview takes the two that are untouched', mp.count === 2 && mp.total === 14000 && !mp.blocked
+       && mp.chosen.map(c => c.investment_id).sort().join() === [invA, invD].sort().join(), JSON.stringify({ n: mp.count, t: mp.total, b: mp.blocked }));
+    ok('  and leaves the one that has earned since, saying why',
+       /recorded against it/.test((mp.skipped.find(x => x.investment_id === invB) || {}).why || ''), JSON.stringify(mp.skipped));
+    ok('  and the one that is no longer active', mp.skipped.length === 2
+       && /no longer active \(cancelled\)/.test((mp.skipped.find(x => x.investment_id === invE) || {}).why || ''), JSON.stringify(mp.skipped));
+    ok('  a client\'s own investment in that pool is not a candidate at all',
+       ![...mp.chosen, ...mp.skipped].some(c => c.investment_id === 'WFA-ORD'));
+    ok('it shows each maturity date as it is and as it will be: the right pool\'s',
+       mp.chosen.every(c => c.ends_now === wrongDay && c.ends_after === poolMatures), JSON.stringify(mp.chosen.map(c => [c.ends_now, c.ends_after])));
+    ok('a round already running is allowed, and said', mp.warnings.some(w => /"active", not open/.test(w)), JSON.stringify(mp.warnings));
+    ok('a change of rate is said before it happens', mp.warnings.some(w => /from 14% to 12%/.test(w)), JSON.stringify(mp.warnings));
+    const one = await planMove(db, { ...mv, only: [invD] });
+    ok('a selection moves only what it names', one.count === 1 && one.chosen[0].investment_id === invD && one.total === 4000);
+    const ended = await planMove(db, { fromPoolId: 'WFA-NEW', toPoolId: 'WFA-SRC' });
+    ok('a pool whose round is over takes nothing', ended.blocked === true && ended.warnings.some(w => /round is over/.test(w))
+       && ended.warnings.some(w => /different product/.test(w)), JSON.stringify(ended.warnings));
+    const full = await planMove(db, { fromPoolId: 'WFA-NEW', toPoolId: 'WFA-FULL' });
+    ok('nor does one it would take past its maximum', full.blocked === true && full.warnings.some(w => /maximum/.test(w)), JSON.stringify(full.warnings));
+    const threw = async o => { try { await planMove(db, o); return ''; } catch (e) { return e.message; } };
+    ok('the pool they are already in is refused', /already in/.test(await threw({ fromPoolId: 'WFA-NEW', toPoolId: 'WFA-NEW' })));
+    ok('and a pool that does not exist', /not found/.test(await threw({ fromPoolId: 'WFA-NEW', toPoolId: 'WFA-NOPE' })));
+    let refusedApply = '';
+    try { await applyMove(db, { fromPoolId: 'WFA-NEW', toPoolId: 'WFA-FULL', actor: systemActor('check') }); } catch (e) { refusedApply = e.message; }
+    ok('a blocked move is refused by the service itself, not only by the screen', /maximum/.test(refusedApply), refusedApply);
+    const txBefore = await txCount();
+    ok('and none of those previews wrote anything',
+       (await poolRow('WFA-NEW')).c === 26000 && (await poolRow('WFA-RUN')).c === 50000 && (await poolRow('WFA-FULL')).c === 50000
+       && (await db.query(`SELECT COUNT(*)::int n FROM investments WHERE pool_id = 'WFA-NEW'`)).rows[0].n === 5);
+
+    const moved = await applyMove(db, { ...mv, actor: systemActor('check') });
+    const { rows: now } = await db.query(
+      `SELECT id, pool_id, pool_name, product_type, status, annual_rate::float rate, term_months, expected_return::float exp, amount::float amt,
+              TO_CHAR(start_date, 'YYYY-MM-DD') AS starts, TO_CHAR(end_date, 'YYYY-MM-DD') AS ends
+         FROM investments WHERE id = ANY($1::text[]) ORDER BY amount DESC`, [[invA, invB, invD, invE]]);
+    const at = id => now.find(r => r.id === id);
+    ok('both are moved', moved.movedCount === 2 && moved.failedCount === 0 && moved.movedTotal === 14000, JSON.stringify({ m: moved.movedCount, f: moved.failed }));
+    ok('EACH IS IN THE RIGHT POOL', [invA, invD].every(id => at(id).pool_id === 'WFA-RUN' && at(id).pool_name === 'This year'), JSON.stringify(now));
+    ok('AND MATURES THE DAY THAT POOL DOES', [invA, invD].every(id => at(id).ends === poolMatures), `${at(invA).ends}, ${at(invD).ends} vs ${poolMatures}`);
+    ok('  at that pool\'s rate and term, with the return that follows',
+       [invA, invD].every(id => at(id).rate === 0.12 && at(id).term_months === 12 && Math.abs(at(id).exp - at(id).amt * 0.12) < 0.01 && at(id).product_type === 'cattle'), JSON.stringify(now));
+    ok('  still active, and still started the day the money went in', [invA, invD].every(id => at(id).status === 'active' && at(id).starts === today));
+    ok('the one that had earned since is exactly where it was', at(invB).pool_id === 'WFA-NEW' && at(invB).ends === wrongDay && at(invB).rate === 0.14, JSON.stringify(at(invB)));
+    ok('and so is the cancelled one', at(invE).pool_id === 'WFA-NEW' && at(invE).status === 'cancelled' && at(invE).ends === wrongDay, JSON.stringify(at(invE)));
+    ok('and so is the client\'s own investment',
+       (await db.query(`SELECT pool_id FROM investments WHERE id = 'WFA-ORD'`)).rows[0].pool_id === 'WFA-NEW');
+    ok('NO WALLET MOVED', (await bal('WFA-1')) === 250 && (await bal('WFA-4')) === 0 && (await bal('WFA-2')) === 0 && (await bal('WFA-5')) === 0 && (await bal('WFA-6')) === 0,
+       [await bal('WFA-1'), await bal('WFA-4'), await bal('WFA-2')].join('/'));
+    const pNew = await poolRow('WFA-NEW'), pRun = await poolRow('WFA-RUN');
+    ok('the pool they left gives the money up', pNew.c === 12000 && pNew.r === 12000 && Number(pNew.n) === 3, JSON.stringify(pNew));
+    ok('and the pool they joined holds it', pRun.c === 64000 && pRun.r === 64000 && Number(pRun.n) === 5, JSON.stringify(pRun));
+    const { rows: [lg] } = await db.query(`SELECT amount::float amt, type, pool_id, description, notes, investment_id FROM transactions WHERE reference = 'REINV-FIX-WFA-A'`);
+    ok('the statement names the right pool', lg.pool_id === 'WFA-RUN' && /^Reinvested into This year — corrects the maturity of Last year/.test(lg.description) && !/Next round/.test(lg.description), lg.description);
+    ok('  the amount, the type and the investment on that row are untouched', lg.amt === 10000 && lg.type === 'reinvestment' && lg.investment_id === invA);
+    ok('  and the row records that it was moved, from where, and by whom', /Moved from WFA-NEW to WFA-RUN on \d{4}-\d\d-\d\d by check/.test(lg.notes || ''), lg.notes);
+    ok('no ledger row was added or removed', (await txCount()) === txBefore, `${await txCount()} vs ${txBefore}`);
+    const twice = await applyMove(db, { ...mv, actor: systemActor('check') });
+    const pRun2 = await poolRow('WFA-RUN');
+    ok('running it twice moves nothing twice', twice.movedCount === 0 && pRun2.c === 64000 && Number(pRun2.n) === 5 && (await poolRow('WFA-NEW')).c === 12000, JSON.stringify([twice.movedCount, pRun2]));
+    const after = await runWalletFallbackAudit(db, { poolId: 'WFA-SRC' });
+    ok('and the audit now shows where everything sits',
+       (after.corrections.find(c => c.pool_id === 'WFA-RUN') || {}).count === 2 && (after.corrections.find(c => c.pool_id === 'WFA-NEW') || {}).count === 1, JSON.stringify(after.corrections));
 
     await wipe();
   } catch (err) {

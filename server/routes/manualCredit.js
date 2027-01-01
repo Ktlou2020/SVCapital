@@ -1068,6 +1068,83 @@ router.post('/maturity-wallet-fallbacks/apply', async (req, res) => {
   }
 });
 
+/* ─── POST /api/admin/maturity-wallet-fallbacks/move/plan ─────────────
+   What moving corrections from the pool they were put into to the pool they
+   belong in would do. Writes nothing.
+   ───────────────────────────────────────────────────────────────────── */
+router.post('/maturity-wallet-fallbacks/move/plan', async (req, res) => {
+  try {
+    const { planMove } = require('../services/walletFallbackReinvest');
+    const plan = await planMove(pool, {
+      fromPoolId: req.body.from_pool_id,
+      toPoolId:   req.body.to_pool_id,
+      only: Array.isArray(req.body.only) ? req.body.only : [],
+    });
+    return res.json(plan);
+  } catch (err) {
+    console.error('[wallet-fallback-move-plan]', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+/* ─── POST /api/admin/maturity-wallet-fallbacks/move/apply ────────────
+   Changes which pool holds R-millions of client money, so it is gated as
+   the correction itself is: the phrase names the count and the target, and
+   the plan is re-derived here rather than taken from the request.
+   ───────────────────────────────────────────────────────────────────── */
+router.post('/maturity-wallet-fallbacks/move/apply', async (req, res) => {
+  try {
+    const { planMove, applyMove } = require('../services/walletFallbackReinvest');
+    const opts = {
+      fromPoolId: req.body.from_pool_id,
+      toPoolId:   req.body.to_pool_id,
+      only: Array.isArray(req.body.only) ? req.body.only : [],
+    };
+
+    const plan = await planMove(pool, opts);
+    if (!plan.count) return res.status(400).json({ error: 'Nothing to move.' });
+    if (plan.blocked) return res.status(400).json({ error: plan.warnings.join(' ') });
+
+    const want = `MOVE ${plan.count} INTO ${plan.target.id}`;
+    if (String(req.body.confirm || '').trim() !== want) {
+      return res.status(400).json({
+        error: 'Confirmation does not match what this plan would do.',
+        expected: want,
+      });
+    }
+
+    const result = await applyMove(pool, { ...opts, actor: actorFromRequest(req) });
+
+    await audit.log({
+      actorId: req.user?.id || null,
+      actorEmail: req.user?.email || null,
+      actorRole: req.user?.role || null,
+      action: 'maturity_wallet_fallback_moved',
+      entityType: 'investment_pool',
+      entityId: result.target.id,
+      description: `Moved ${result.movedCount} corrected maturity(ies), ` +
+                   `R${result.movedTotal.toFixed(2)}, from ${result.from.id} into ${result.target.id}` +
+                   (result.failedCount ? ` — ${result.failedCount} failed` : ''),
+      before: { from_pool_id: result.from.id, planned: plan.count, planned_total: plan.total,
+                investments: result.moved.map(m => ({ id: m.investment_id, end_date: m.ends_now, annual_rate: m.rate_now })) },
+      after: {
+        to_pool_id: result.target.id, moved: result.movedCount, moved_total: result.movedTotal,
+        failed: result.failedCount,
+        investments: result.moved.map(m => ({
+          id: m.investment_id, investor_id: m.investor_id, amount: m.amount, end_date: m.ends_after,
+        })),
+      },
+      ip: req.ip || null,
+      platform: 'admin',
+    });
+
+    return res.json(result);
+  } catch (err) {
+    console.error('[wallet-fallback-move-apply]', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
 /* ─── GET /api/admin/pool-maturity-report?pool_id=X ───────────────────
    One maturing pool: every investment in it, the maturity instruction each
    client gave, and where that instruction sends the money — including the

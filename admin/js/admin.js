@@ -20424,7 +20424,7 @@ async function runWalletFallbackAudit(btn) {
   document.getElementById('wfaCsvBtn').style.display = 'none';
   const fixWrap = document.getElementById('wfaFixWrap');
   if (fixWrap) { fixWrap.style.display = 'none'; fixWrap.innerHTML = ''; }
-  _wfaPlan = null;
+  _wfaPlan = null; _wfaMovePlan = null;
   try {
     const r = await API._fetch('GET',
       'admin/maturity-wallet-fallbacks' + (since ? `?since=${encodeURIComponent(since)}` : ''));
@@ -20502,7 +20502,13 @@ async function runWalletFallbackAudit(btn) {
       </div>`;
     document.getElementById('wfaCsvBtn').style.display = '';
     const fix = document.getElementById('wfaFixWrap');
-    if (fix) { fix.innerHTML = _wfaFixPanel(); fix.style.display = s.outstanding ? '' : 'none'; }
+    /* The move panel sits under the put-back panel and outlives it: once
+       everything has been put back there is nothing outstanding, and that is
+       exactly when a wrong pool is noticed. */
+    if (fix) {
+      fix.innerHTML = _wfaFixPanel() + _wfaMovePanel();
+      fix.style.display = (s.outstanding || (r.corrections || []).length) ? '' : 'none';
+    }
   } catch (e) {
     el.innerHTML = `<span style="color:#ef4444"><i class="fa-solid fa-circle-exclamation"></i> ${_esc(e.message || 'Audit failed')}</span>`;
   } finally {
@@ -20637,11 +20643,141 @@ async function wfaApply(btn) {
         ${r.failedCount ? `<div style="color:#ef4444;margin-top:6px">${r.failedCount} failed: ${
           _esc(r.failed.map(f => `${f.who} (${f.error})`).join('; '))}</div>` : ''}
         <div style="color:var(--text-muted);margin-top:6px;font-size:0.78rem">
-          Run the audit again to see what is left. The product type on these investments is still
-          wrong — until that is corrected, the next maturity does the same thing.</div>
+          Run the audit again to see what is left — and, if that was the wrong pool, to move them:
+          the audit lists what has been put back and where it is sitting.</div>
       </div>`;
     Toast.success(`Reinvested ${r.appliedCount}`);
     _wfaPlan = null;
+  } catch (e) {
+    out.insertAdjacentHTML('afterbegin',
+      `<div style="background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:8px;padding:10px 12px;margin-bottom:8px;color:#ef4444">${_esc(e.message || 'Failed')}</div>`);
+  } finally { btn.disabled = false; btn.innerHTML = orig; }
+}
+
+/* ─── Moving a correction that went into the wrong pool ───────────────
+   "Into pool (id)" above is typed, and the first time it was used on a whole
+   maturity the id was the round that had just opened, not the one that had
+   just closed. The money had left the wallets by then, so the panel above had
+   nothing left to offer, and the only other route — Pools → Move Investments
+   — changes the pool and leaves the maturity date, the rate and both pools'
+   totals behind.
+
+   Built like the panel above, for the same reasons: it appears only after the
+   audit has run, the preview comes from the server, and the phrase names the
+   count and the target. It shows each investment's maturity date before and
+   after, because the date is the thing a wrong pool gets wrong. */
+let _wfaMovePlan = null;
+
+function _wfaMovePanel() {
+  const done = (_wfaReport && _wfaReport.corrections) || [];
+  if (!done.length) return '';
+  return `
+    <div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)">
+      <div style="font-weight:800;margin-bottom:8px">
+        <i class="fa-solid fa-right-left" style="color:#f59e0b;margin-right:6px"></i>Put back into the wrong pool?
+      </div>
+      <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:12px">
+        Moves what was put back from the pool it went into to the pool it belongs in. No wallet is
+        touched: each investment changes pool and takes that pool's maturity date, rate and term,
+        and both pools' totals follow. Only investments this screen made, still active, with nothing
+        recorded against them since.
+      </p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px;margin-bottom:10px">
+        <label style="font-size:0.78rem;color:var(--text-muted)">They are in
+          <select id="wfaMvSrc" class="form-input" style="width:100%;margin-top:4px">
+            ${done.map(p => `<option value="${_esc(p.pool_id)}">${_esc(p.pool_name || p.pool_id)} — ${p.count} · ${Utils.rand(p.total)}</option>`).join('')}
+          </select>
+        </label>
+        <label style="font-size:0.78rem;color:var(--text-muted)">They belong in (pool id)
+          <input id="wfaMvTgt" class="form-input" style="width:100%;margin-top:4px" placeholder="POOL-…" autocomplete="off">
+        </label>
+        <label style="font-size:0.78rem;color:var(--text-muted)">Only these investments (optional, comma separated)
+          <input id="wfaMvOnly" class="form-input" style="width:100%;margin-top:4px" placeholder="INV-RIFIX-…" autocomplete="off">
+        </label>
+      </div>
+      <button class="btn btn--secondary" onclick="wfaMovePreview(this)">
+        <i class="fa-solid fa-list-check"></i> Preview the move
+      </button>
+      <div id="wfaMoveOut" style="margin-top:14px"></div>
+    </div>`;
+}
+
+async function wfaMovePreview(btn) {
+  const out = document.getElementById('wfaMoveOut');
+  const body = {
+    from_pool_id: document.getElementById('wfaMvSrc')?.value,
+    to_pool_id: (document.getElementById('wfaMvTgt')?.value || '').trim(),
+    only: (document.getElementById('wfaMvOnly')?.value || '').split(',').map(x => x.trim()).filter(Boolean),
+  };
+  if (!body.to_pool_id) { Toast.error('Which pool do they belong in?'); return; }
+  const orig = btn.innerHTML; btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Checking…';
+  out.innerHTML = '';
+  _wfaMovePlan = null;
+  try {
+    const plan = await API._fetch('POST', 'admin/maturity-wallet-fallbacks/move/plan', body);
+    const warn = plan.warnings.map(w => `<div style="background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);border-radius:8px;padding:10px 12px;margin-bottom:8px;color:#f59e0b"><i class="fa-solid fa-triangle-exclamation"></i> ${_esc(w)}</div>`).join('');
+    if (!plan.count) {
+      out.innerHTML = `${warn}<span style="color:var(--text-muted)">Nothing to move with those settings.</span>`;
+      return;
+    }
+    const left = plan.skipped.length ? `<div style="margin-top:8px;font-size:0.76rem;color:var(--text-muted)">
+           Left where they are: ${plan.skipped.length} — ${_esc([...new Set(plan.skipped.map(s => s.why))].join(', '))}</div>` : '';
+    const table = `
+      <div style="background:rgba(255,255,255,0.03);border:1px solid var(--border);border-radius:8px;padding:12px">
+        <div style="font-weight:800;margin-bottom:8px">
+          ${plan.count} investment(s) · ${Utils.rand(plan.total)} · ${_esc(plan.from.name)} → ${_esc(plan.target.name)}
+        </div>
+        <div style="max-height:260px;overflow:auto">
+          <table style="width:100%;font-size:0.76rem;border-collapse:collapse">
+            <tr style="color:var(--text-muted);text-align:left">
+              <th style="padding:3px 6px">Client</th><th style="padding:3px 6px;text-align:right">Amount</th>
+              <th style="padding:3px 6px">Matures now</th><th style="padding:3px 6px">Will mature</th></tr>
+            ${plan.chosen.map(c => `<tr>
+              <td style="padding:3px 6px">${_esc(c.who)}${c.sub_name ? ` <span style="color:var(--text-muted)">· ${_esc(c.sub_name)}</span>` : ''}</td>
+              <td style="padding:3px 6px;text-align:right;font-variant-numeric:tabular-nums">${Utils.rand(c.amount)}</td>
+              <td style="padding:3px 6px;color:var(--text-muted)">${_esc(c.ends_now ? Utils.date(c.ends_now) : '—')}</td>
+              <td style="padding:3px 6px">${_esc(c.ends_after ? Utils.date(c.ends_after) : '—')}</td></tr>`).join('')}
+          </table>
+        </div>
+        ${left}
+      </div>`;
+    if (plan.blocked) { out.innerHTML = warn + table; return; }
+    _wfaMovePlan = { body };
+    const phrase = `MOVE ${plan.count} INTO ${plan.target.id}`;
+    out.innerHTML = `${warn}${table}
+      <div style="margin-top:12px;background:rgba(239,68,68,.06);border:1px solid rgba(239,68,68,.25);border-radius:8px;padding:12px">
+        <div style="font-size:0.8rem;margin-bottom:6px">This changes which pool holds client money. To go ahead, type
+          <code style="background:rgba(255,255,255,.08);padding:2px 6px;border-radius:4px">${_esc(phrase)}</code></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="wfaMoveConfirm" class="form-input" style="flex:1;min-width:260px" placeholder="type the phrase above" autocomplete="off">
+          <button class="btn btn--primary" onclick="wfaMoveApply(this)"><i class="fa-solid fa-right-left"></i> Move them</button>
+        </div>
+      </div>`;
+  } catch (e) {
+    out.innerHTML = `<span style="color:#ef4444"><i class="fa-solid fa-circle-exclamation"></i> ${_esc(e.message || 'Preview failed')}</span>`;
+  } finally { btn.disabled = false; btn.innerHTML = orig; }
+}
+
+async function wfaMoveApply(btn) {
+  if (!_wfaMovePlan) { Toast.error('Preview it first'); return; }
+  const confirm = (document.getElementById('wfaMoveConfirm')?.value || '').trim();
+  const out = document.getElementById('wfaMoveOut');
+  const orig = btn.innerHTML; btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Moving…';
+  try {
+    const r = await API._fetch('POST', 'admin/maturity-wallet-fallbacks/move/apply',
+      { ..._wfaMovePlan.body, confirm });
+    out.innerHTML = `
+      <div style="background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.3);border-radius:8px;padding:12px">
+        <strong style="color:#22c55e">Moved ${r.movedCount} · ${Utils.rand(r.movedTotal)} into ${_esc(r.target.name)}</strong>
+        ${r.failedCount ? `<div style="color:#ef4444;margin-top:6px">${r.failedCount} not moved: ${
+          _esc(r.failed.map(f => `${f.who} (${f.error})`).join('; '))}</div>` : ''}
+        <div style="color:var(--text-muted);margin-top:6px;font-size:0.78rem">
+          Run the audit again to see where everything now sits.</div>
+      </div>`;
+    Toast.success(`Moved ${r.movedCount}`);
+    _wfaMovePlan = null;
   } catch (e) {
     out.insertAdjacentHTML('afterbegin',
       `<div style="background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:8px;padding:10px 12px;margin-bottom:8px;color:#ef4444">${_esc(e.message || 'Failed')}</div>`);

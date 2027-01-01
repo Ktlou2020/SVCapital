@@ -93,6 +93,19 @@ async function runWalletFallbackAudit(db, opts = {}) {
        AND (max_investment IS NULL OR COALESCE(current_invested,0) < max_investment)
      ORDER BY product_type, end_date ASC NULLS LAST, created_at ASC`);
 
+  /* Where the corrections already made are sitting now. Putting the money
+     back asks for a pool id, and a wrong id is a whole maturity in the wrong
+     round — so what was done is shown, by pool, where it can be moved from. */
+  const { rows: corrections } = await db.query(`
+    SELECT i.pool_id, COALESCE(p.name, i.pool_name) AS pool_name, p.status,
+           COUNT(*)::int AS count, SUM(i.amount) AS total
+      FROM investments i
+      JOIN transactions c ON c.investment_id = i.id AND c.reference LIKE 'REINV-FIX-%'
+      LEFT JOIN investment_pools p ON p.id = i.pool_id
+     WHERE i.id LIKE 'INV-RIFIX-%' AND i.status = 'active'
+     GROUP BY i.pool_id, COALESCE(p.name, i.pool_name), p.status
+     ORDER BY SUM(i.amount) DESC`);
+
   /* One entry per account, because the wallet is per account and an investor
      with two fallback credits has to cover both to be movable. */
   const accounts = new Map();
@@ -175,6 +188,10 @@ async function runWalletFallbackAudit(db, opts = {}) {
     },
     byProductType: byType,
     byPool: Object.values(byPool).sort((a, b) => b.total - a.total),
+    corrections: corrections.map(c => ({
+      pool_id: c.pool_id, pool_name: c.pool_name, status: c.status || null,
+      count: c.count, total: r2(c.total),
+    })),
     rolloverTargets: targets.map(t => ({
       product_type: t.product_type, id: t.id, name: t.name,
       end_date: t.end_date, current_invested: t.current_invested, max_investment: t.max_investment,

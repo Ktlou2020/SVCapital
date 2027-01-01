@@ -6831,6 +6831,34 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("91. Announce moving a maturity that was put back into the wrong pool", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-right-left', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['wallet-fallback-move-2027-01',
+         'A maturity put back into the wrong pool can be moved to the right one',
+         'When a maturity has been paid to wallets and you put it back, the pool is typed in by '
+         + 'its id \u2014 and a wrong id puts the whole maturity in the wrong round. Until now the '
+         + 'only way out was Pools \u2192 Move Investments, which changes the pool on the investment '
+         + 'and leaves its maturity date, its rate and both pools\u2019 totals as they were.\u000A\u000A'
+         + 'The screen now lists what has been put back and which pool it is sitting in, and moves '
+         + 'it. No wallet is touched. Each investment takes the maturity date, rate and term of the '
+         + 'pool it joins, both pools\u2019 totals follow, and the client\u2019s statement names the '
+         + 'right pool. You see every investment\u2019s maturity date before and after, and type a '
+         + 'phrase to confirm, as you do when putting the money back.\u000A\u000A'
+         + 'It moves only investments this screen made, that are still active and have had nothing '
+         + 'recorded against them since. Anything else is left where it is and listed.\u000A\u000A'
+         + 'ALSO. Putting money back now shows the date the new investments will mature before you '
+         + 'confirm. It used to date them a full term from the day you pressed the button instead '
+         + 'of the day their pool matures.',
+         'Console \u2192 Ops Console (under Operations in the menu) \u2192 scroll to \u201CMatured '
+         + 'Into Wallets\u201D \u2192 Run Audit \u2192 \u201CPut back into the wrong pool?\u201D '
+         + 'underneath. It appears once something has been put back. Admin and director only.']);
+      if (rowCount) console.log('\u2705 Announced moving a corrected maturity between pools.');
+    });
+
     await step("90. Announce that a sign-up must confirm its email before it is a client", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

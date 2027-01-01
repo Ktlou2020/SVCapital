@@ -240,4 +240,221 @@ async function applyReinvest(pool, opts) {
   };
 }
 
-module.exports = { planReinvest, applyReinvest };
+/* ═══════════════════════════════════════════════════════════════════════
+   Moving a correction that was put into the wrong pool.
+
+   On 1 January 2027 a cattle maturity of R3.6m, paid to 168 wallets, was put
+   back — into the round that had opened that morning instead of the one that
+   had closed the night before, which is the one it would have rolled into.
+   The money had already left the wallets, so the correction above could not
+   be run again, and the only other tool (Pools → Move Investments) changes
+   the pool on the investment and nothing else: the maturity date, the rate,
+   the term and both pools' totals stay as they were.
+
+   · Nothing touches a wallet. The money is already invested; it is in the
+     wrong place.
+   · Only what the correction above made ('INV-RIFIX-…', with its
+     'REINV-FIX-…' ledger row), still active, and with nothing else recorded
+     against it. An investment that has since earned or paid anything is
+     somebody's decision, not a bulk move.
+   · The investment takes the new pool's maturity date, rate, term and
+     product — by the same function the correction uses — and keeps the day
+     it started.
+   · The ledger row keeps its amount, date and reference. Its description
+     names the pool, so that follows; the move itself is written in its notes.
+   · Both pools' totals move by the same amount, under a lock on both.
+   · One transaction per investment, as above. Running it twice moves
+     nothing twice: the second run finds nothing left in the source pool.
+   ═══════════════════════════════════════════════════════════════════════ */
+const POOL_OVER = new Set(['matured', 'closed', 'cancelled']);
+const ymd = v => (v == null ? null : (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10));
+
+async function selectMoves(db, { fromPoolId, toPoolId, only = [] }) {
+  if (!fromPoolId || !toPoolId) throw new Error('Say which pool they are in and which pool they belong in.');
+  if (String(fromPoolId) === String(toPoolId)) throw new Error('That is the pool they are already in.');
+  const onlySet = new Set((only || []).filter(Boolean));
+
+  const { rows: pools } = await db.query(
+    `SELECT id, name, product_type, status, term_months, annual_rate,
+            current_invested, max_investment, end_date, maturity_date
+       FROM investment_pools WHERE id = ANY($1::text[])`, [[fromPoolId, toPoolId]]);
+  const from = pools.find(p => p.id === fromPoolId);
+  const to   = pools.find(p => p.id === toPoolId);
+  if (!from) throw new Error(`Pool ${fromPoolId} not found.`);
+  if (!to)   throw new Error(`Pool ${toPoolId} not found.`);
+
+  const { rows } = await db.query(`
+    SELECT i.id AS investment_id, i.investor_id, i.sub_account_id, i.amount, i.status,
+           COALESCE(i.actual_return, 0) AS actual_return,
+           TO_CHAR(i.start_date, 'YYYY-MM-DD') AS starts,
+           TO_CHAR(i.end_date,   'YYYY-MM-DD') AS ends_now,
+           i.annual_rate AS rate_now,
+           t.id AS txn_id,
+           inv.first_name, inv.last_name, sa.name AS sub_name,
+           (SELECT COUNT(*)::int FROM transactions o
+             WHERE o.investment_id = i.id AND o.id <> t.id) AS other_entries
+      FROM investments i
+      JOIN transactions t        ON t.investment_id = i.id AND t.reference LIKE 'REINV-FIX-%'
+      LEFT JOIN investors    inv ON inv.id = i.investor_id
+      LEFT JOIN sub_accounts sa  ON sa.id  = i.sub_account_id
+     WHERE i.pool_id = $1 AND i.id LIKE 'INV-RIFIX-%'
+     ORDER BY i.amount DESC, i.id`, [fromPoolId]);
+
+  const term = to.term_months || 6;
+  const chosen = [], skipped = [];
+  for (const r of rows) {
+    const who = `${r.first_name || ''} ${r.last_name || ''}`.trim() || r.investor_id;
+    const base = { investment_id: r.investment_id, investor_id: r.investor_id, who,
+                   sub_name: r.sub_name || null, amount: r2(r.amount) };
+    if (onlySet.size && !onlySet.has(r.investment_id)) { skipped.push({ ...base, why: 'not in selection' }); continue; }
+    if (r.status !== 'active')                         { skipped.push({ ...base, why: `no longer active (${r.status})` }); continue; }
+    if (r.other_entries > 0 || Number(r.actual_return) !== 0) {
+      skipped.push({ ...base, why: 'something has been recorded against it since' }); continue;
+    }
+    chosen.push({
+      ...base, txn_id: r.txn_id, starts: r.starts,
+      ends_now: r.ends_now,
+      ends_after: investmentEndDate(to, r.starts || new Date(), term),
+      rate_now: r.rate_now,
+    });
+  }
+  const total = r2(chosen.reduce((a, c) => a + c.amount, 0));
+  const overCapacity = to.max_investment != null &&
+    Number(to.current_invested || 0) + total > Number(to.max_investment) + 0.005;
+  return { from, to, chosen, skipped, total, overCapacity };
+}
+
+async function planMove(db, opts) {
+  const { from, to, chosen, skipped, total, overCapacity } = await selectMoves(db, opts);
+  const over = POOL_OVER.has(String(to.status || '').toLowerCase());
+  const pct = v => `${(Math.round((parseFloat(v) || 0) * 10000) / 100)}%`;
+  return {
+    from: { id: from.id, name: from.name, status: from.status, product_type: from.product_type },
+    target: {
+      id: to.id, name: to.name, status: to.status, product_type: to.product_type,
+      maturity_date: ymd(to.maturity_date),
+      matures_with_pool: !!to.maturity_date,
+      term_months: to.term_months, annual_rate: to.annual_rate,
+      current_invested: to.current_invested, max_investment: to.max_investment,
+    },
+    warnings: [
+      ...(over
+        ? [`This pool is "${to.status}" — its round is over, and nothing can be moved into it.`] : []),
+      ...(!over && to.status !== 'open'
+        ? [`This pool is "${to.status}", not open — these join a round that is already running.`] : []),
+      ...(overCapacity
+        ? [`This would take the pool past its maximum of ${to.max_investment}.`] : []),
+      ...(!to.maturity_date
+        ? [`This pool has no maturity date, so each would be dated its own start plus the term and may not mature with the rest of the pool. Set the pool's maturity date first.`] : []),
+      ...(String(from.product_type || '') !== String(to.product_type || '')
+        ? [`These are leaving a "${from.product_type}" pool for a "${to.product_type}" one — a different product, not a different round.`] : []),
+      ...((parseFloat(from.annual_rate) || 0) !== (parseFloat(to.annual_rate) || 0)
+        ? [`The rate on each changes from ${pct(from.annual_rate)} to ${pct(to.annual_rate)}, the rate of the pool they are joining.`] : []),
+    ],
+    blocked: overCapacity || over,
+    count: chosen.length, total, chosen, skipped,
+  };
+}
+
+async function applyMove(pool, opts) {
+  const plan = await planMove(pool, opts);
+  /* The reason it is refused, not whichever warning happens to come first. */
+  if (plan.blocked) {
+    throw new Error(plan.warnings.filter(w => /round is over|past its maximum/.test(w)).join(' ') || 'Refused.');
+  }
+  const fromId = plan.from.id, toId = plan.target.id;
+  const actor = opts.actor || systemActor('walletFallbackMove');
+  const by = actor.email || actor.role || actor.kind;
+
+  const moved = [], failed = [];
+  for (const c of plan.chosen) {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      /* Both pools, always in the same order, so two runs cannot each hold
+         one and wait for the other. */
+      const { rows: locked } = await client.query(
+        `SELECT id, name, product_type, term_months, annual_rate, maturity_date,
+                current_invested, max_investment
+           FROM investment_pools WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE`, [[fromId, toId]]);
+      const to = locked.find(p => p.id === toId), from = locked.find(p => p.id === fromId);
+      const { rows: [inv] } = await client.query(
+        `SELECT pool_id, status, amount, TO_CHAR(start_date, 'YYYY-MM-DD') AS starts
+           FROM investments WHERE id = $1 FOR UPDATE`, [c.investment_id]);
+
+      /* The plan is a snapshot. What decides the write is the row as it is
+         now, inside the transaction that changes it. */
+      if (!to || !from || !inv || inv.pool_id !== fromId || inv.status !== 'active') {
+        await client.query('ROLLBACK');
+        failed.push({ ...c, error: 'it is no longer in that pool, or no longer active' });
+        continue;
+      }
+      const amount = r2(inv.amount);
+      if (to.max_investment != null &&
+          Number(to.current_invested || 0) + amount > Number(to.max_investment) + 0.005) {
+        await client.query('ROLLBACK');
+        failed.push({ ...c, error: 'target pool at capacity' });
+        continue;
+      }
+
+      const term   = to.term_months || 6;
+      const endDay = investmentEndDate(to, inv.starts || new Date(), term);
+      const expct  = r2(amount * (parseFloat(to.annual_rate) || 0) * (term / 12));
+
+      await client.query(
+        `UPDATE investments
+            SET pool_id = $2, pool_name = $3, product_type = $4,
+                annual_rate = $5, term_months = $6, expected_return = $7,
+                end_date = $8, updated_at = NOW()
+          WHERE id = $1`,
+        [c.investment_id, toId, to.name, to.product_type, to.annual_rate, term, expct, endDay]);
+
+      /* The amount, the date and the reference are the record and do not
+         change. The description names the pool, and a statement that says
+         one pool over an investment in another is a question from a client. */
+      await client.query(
+        `UPDATE transactions
+            SET pool_id = $2,
+                description = REPLACE(description, 'Reinvested into ' || $3, 'Reinvested into ' || $4),
+                notes = CONCAT_WS(E'\n', NULLIF(notes, ''), $5::text),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [c.txn_id, toId, from.name, to.name,
+         `Moved from ${fromId} to ${toId} on ${new Date().toISOString().slice(0, 10)} by ${by}: put into the wrong pool when the maturity was corrected.`]);
+
+      await client.query(
+        `UPDATE investment_pools
+            SET current_invested = GREATEST(COALESCE(current_invested,0) - $1, 0),
+                raised_amount    = GREATEST(COALESCE(raised_amount,0) - $1, 0),
+                investor_count   = GREATEST(COALESCE(investor_count,0) - 1, 0),
+                updated_at = NOW()
+          WHERE id = $2`, [amount, fromId]);
+      await client.query(
+        `UPDATE investment_pools
+            SET current_invested = COALESCE(current_invested,0) + $1,
+                raised_amount    = COALESCE(raised_amount,0) + $1,
+                investor_count   = COALESCE(investor_count,0) + 1,
+                updated_at = NOW()
+          WHERE id = $2`, [amount, toId]);
+
+      await client.query('COMMIT');
+      moved.push({ ...c, amount, ends_after: endDay });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      failed.push({ ...c, error: err.message });
+    } finally {
+      client.release();
+    }
+  }
+
+  return {
+    from: plan.from, target: plan.target,
+    moved, failed, skipped: plan.skipped,
+    movedCount: moved.length,
+    movedTotal: r2(moved.reduce((a, x) => a + x.amount, 0)),
+    failedCount: failed.length,
+  };
+}
+
+module.exports = { planReinvest, applyReinvest, planMove, applyMove };
