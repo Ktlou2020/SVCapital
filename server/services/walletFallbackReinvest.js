@@ -24,7 +24,8 @@
      client's own investment, not on a correction of ours.
    ═══════════════════════════════════════════════════════════════════ */
 
-const { SAME_PRODUCT } = require('./walletFallbackAudit');
+const { SAME_PRODUCT, findExtraCredits, summariseExtraCredits,
+        shapeExtraCredits, EXTRA_CREDIT_SQL } = require('./walletFallbackAudit');
 const { investmentEndDate } = require('./investmentTerm');
 const { recordTransaction, systemActor } = require('./ledger');
 
@@ -457,4 +458,54 @@ async function applyMove(pool, opts) {
   };
 }
 
-module.exports = { planReinvest, applyReinvest, planMove, applyMove };
+/* ═══════════════════════════════════════════════════════════════════════
+   Taking out a credit the ledger shows and no wallet received.
+
+   What they are and how they came to be is beside findExtraCredits, in
+   walletFallbackAudit. This removes them.
+
+   · No wallet is touched, and none should be: none of these rows moved one.
+     The wallet is right and the ledger is one row too long.
+   · The row is DELETED, not marked reversed. A reversal says money came and
+     was taken back, and a client reads it that way; nothing came. What was
+     removed is returned whole, and the route writes it to the audit log, so
+     the record of the mistake is staff's and not the client's.
+   · All or nothing, in one transaction, under a lock on the rows. The count
+     is re-read under that lock and must be the count the person confirmed.
+   · Running it twice removes nothing twice: the second run finds none.
+   ═══════════════════════════════════════════════════════════════════════ */
+async function planExtraCredits(db) {
+  const rows = await findExtraCredits(db);
+  return { ...summariseExtraCredits(rows), rows };
+}
+
+async function removeExtraCredits(pool, { expectCount } = {}) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    /* The report's own question, asked again here with the rows held — the
+       lock is added on this side because the report must stay a report. */
+    const rows = shapeExtraCredits((await client.query(EXTRA_CREDIT_SQL + ' FOR UPDATE OF m')).rows);
+    if (!rows.length) throw new Error('Nothing to remove.');
+    if (expectCount != null && Number(expectCount) !== rows.length) {
+      throw new Error(`There are ${rows.length} now, not ${expectCount}. Run the audit again.`);
+    }
+    const { rowCount } = await client.query(
+      `DELETE FROM transactions
+        WHERE id = ANY($1::text[])
+          AND type = 'matured_funds' AND status = 'completed'
+          AND reference LIKE 'MATF-FIX-%'`, [rows.map(r => r.id)]);
+    if (rowCount !== rows.length) {
+      throw new Error(`Expected to remove ${rows.length} and matched ${rowCount}; nothing was changed.`);
+    }
+    await client.query('COMMIT');
+    return { ...summariseExtraCredits(rows), removed: rows };
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { planReinvest, applyReinvest, planMove, applyMove, planExtraCredits, removeExtraCredits };

@@ -50,6 +50,62 @@ const SAME_PRODUCT = new Set(['reinvest', 'auto_reinvest', '', 'pending',
 
 const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
 
+/* ── A credit the ledger shows and no wallet received ────────────────────
+
+   Putting a maturity back writes ONE ledger row, 'REINV-FIX-<investment>':
+   a reinvestment, and a real one — the wallet is debited for it. Its other
+   half is already there: the MAT-FALLBACK payout that put the money in the
+   wallet the night before. Payout in, reinvestment out; the two cancel and
+   the wallet agrees.
+
+   "Backfill Matured Funds" did not know that. It pairs every reinvestment
+   whose reference begins 'REINV-' with a matured_funds credit, because a
+   ROLLOVER moves no wallet and needs the pair to net to nothing. On
+   1 January 2027 it was run a quarter of an hour after a whole maturity had
+   been put back, took each 'REINV-FIX-…' for an unpaired rollover, and wrote
+   a 'MATF-FIX-…' credit beside it. No wallet moved, so every one of those
+   clients had a ledger saying they had been paid their capital twice, and a
+   statement whose balances were out by exactly that.
+
+   This finds those rows and nothing else: a completed matured_funds credit
+   under 'MATF-FIX-…' whose put-back debit exists, for the same investor and
+   the same amount. The maturity engine cannot write one — its reference is
+   'MATF-' and an investment id, and no investment id begins 'FIX-'. */
+const EXTRA_CREDIT_SQL = `
+  SELECT m.id, m.reference, m.investor_id, m.sub_account_id, m.amount,
+         m.description, m.investment_id, m.pool_id, m.notes,
+         COALESCE(m.transaction_date, m.created_at) AS at, m.created_at,
+         m.actor_kind, m.actor_id, m.actor_email,
+         d.id AS put_back_id, d.reference AS put_back_reference,
+         inv.first_name, inv.last_name
+    FROM transactions m
+    JOIN transactions d
+      ON d.reference = 'REINV-FIX-' || SUBSTRING(m.reference FROM 10)
+     AND d.type = 'reinvestment'
+     AND d.investor_id IS NOT DISTINCT FROM m.investor_id
+     AND ABS(ABS(d.amount) - ABS(m.amount)) < 0.005
+    LEFT JOIN investors inv ON inv.id = m.investor_id
+   WHERE m.type = 'matured_funds'
+     AND m.status = 'completed'
+     AND m.reference LIKE 'MATF-FIX-%'
+   ORDER BY m.created_at, m.id`;
+
+const shapeExtraCredits = rows => rows.map(r => ({
+  ...r,
+  amount: r2(Math.abs(Number(r.amount) || 0)),
+  who: `${r.first_name || ''} ${r.last_name || ''}`.trim() || r.investor_id,
+}));
+
+async function findExtraCredits(db) {
+  return shapeExtraCredits((await db.query(EXTRA_CREDIT_SQL)).rows);
+}
+
+const summariseExtraCredits = rows => ({
+  count: rows.length,
+  total: r2(rows.reduce((a, r) => a + r.amount, 0)),
+  accounts: new Set(rows.map(r => `${r.investor_id}|${r.sub_account_id || ''}`)).size,
+});
+
 async function runWalletFallbackAudit(db, opts = {}) {
   const since  = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.since || '')) ? opts.since : null;
   const poolId = opts.poolId ? String(opts.poolId) : null;
@@ -105,6 +161,8 @@ async function runWalletFallbackAudit(db, opts = {}) {
      WHERE i.id LIKE 'INV-RIFIX-%' AND i.status = 'active'
      GROUP BY i.pool_id, COALESCE(p.name, i.pool_name), p.status
      ORDER BY SUM(i.amount) DESC`);
+
+  const extraCredits = summariseExtraCredits(await findExtraCredits(db));
 
   /* One entry per account, because the wallet is per account and an investor
      with two fallback credits has to cover both to be movable. */
@@ -192,6 +250,7 @@ async function runWalletFallbackAudit(db, opts = {}) {
       pool_id: c.pool_id, pool_name: c.pool_name, status: c.status || null,
       count: c.count, total: r2(c.total),
     })),
+    extraCredits,
     rolloverTargets: targets.map(t => ({
       product_type: t.product_type, id: t.id, name: t.name,
       end_date: t.end_date, current_invested: t.current_invested, max_investment: t.max_investment,
@@ -202,4 +261,5 @@ async function runWalletFallbackAudit(db, opts = {}) {
   };
 }
 
-module.exports = { runWalletFallbackAudit, SAME_PRODUCT };
+module.exports = { runWalletFallbackAudit, SAME_PRODUCT, findExtraCredits, summariseExtraCredits,
+                   shapeExtraCredits, EXTRA_CREDIT_SQL };

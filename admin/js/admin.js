@@ -20506,8 +20506,9 @@ async function runWalletFallbackAudit(btn) {
        everything has been put back there is nothing outstanding, and that is
        exactly when a wrong pool is noticed. */
     if (fix) {
-      fix.innerHTML = _wfaFixPanel() + _wfaMovePanel();
-      fix.style.display = (s.outstanding || (r.corrections || []).length) ? '' : 'none';
+      const extra = (r.extraCredits || {}).count || 0;
+      fix.innerHTML = _wfaExtraPanel() + _wfaFixPanel() + _wfaMovePanel();
+      fix.style.display = (s.outstanding || (r.corrections || []).length || extra) ? '' : 'none';
     }
   } catch (e) {
     el.innerHTML = `<span style="color:#ef4444"><i class="fa-solid fa-circle-exclamation"></i> ${_esc(e.message || 'Audit failed')}</span>`;
@@ -20667,6 +20668,84 @@ async function wfaApply(btn) {
    count and the target. It shows each investment's maturity date before and
    after, because the date is the thing a wrong pool gets wrong. */
 let _wfaMovePlan = null;
+
+/* A credit on the ledger that no wallet received.
+
+   "Backfill Matured Funds" pairs every reinvestment with a matured-funds
+   credit. A maturity put back from a wallet is a reinvestment that needs no
+   pair — the payout the night before is its other half — and the backfill
+   gave it one anyway. The wallet is right; the ledger is a row too long, and
+   a statement drawn from it is out by that amount. This takes the row out.
+   It leads the panel because it is wrong on a client's screen NOW. */
+function _wfaExtraPanel() {
+  const x = (_wfaReport && _wfaReport.extraCredits) || {};
+  if (!x.count) return '';
+  const phrase = `REMOVE ${x.count} CREDITS`;
+  return `
+    <div id="wfaExtra" style="margin-bottom:18px;padding:14px;border:1px solid rgba(239,68,68,.35);border-radius:10px;background:rgba(239,68,68,.06)">
+      <div style="font-weight:800;margin-bottom:8px">
+        <i class="fa-solid fa-clone" style="color:#ef4444;margin-right:6px"></i>Credited twice on the ledger:
+        ${x.count} · ${Utils.rand(x.total)}
+      </div>
+      <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:12px">
+        ${x.accounts} account(s) show a second “Matured Funds” credit beside a maturity that was put
+        back from the wallet. “Backfill Matured Funds” wrote it; no wallet received it. The wallets are
+        right. The client’s transaction list and statement are not: each is out by the amount shown.
+        Removing the row changes <strong>no wallet and no investment</strong>, and every row removed
+        is written to the audit log.
+      </p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button class="btn btn--secondary" onclick="wfaExtraList(this)"><i class="fa-solid fa-list"></i> Show them</button>
+        <input id="wfaExtraConfirm" class="form-input" style="flex:1;min-width:230px" autocomplete="off"
+               placeholder="Type ${_esc(phrase)} to remove them">
+        <button class="btn btn--primary" onclick="wfaExtraRemove(this)"><i class="fa-solid fa-eraser"></i> Remove them</button>
+      </div>
+      <div id="wfaExtraOut" style="margin-top:12px"></div>
+    </div>`;
+}
+
+async function wfaExtraList(btn) {
+  const out = document.getElementById('wfaExtraOut');
+  const orig = btn.innerHTML; btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Reading…';
+  try {
+    const r = await API._fetch('POST', 'admin/maturity-wallet-fallbacks/extra-credits/plan', {});
+    if (!r.count) { out.innerHTML = '<span style="color:#22c55e">None left.</span>'; return; }
+    out.innerHTML = `
+      <div style="overflow-x:auto;max-height:320px;overflow-y:auto"><table class="table" style="font-size:0.78rem">
+        <thead><tr><th>Client</th><th style="text-align:right">Amount</th><th>The extra credit</th><th>The put-back it sits beside</th></tr></thead>
+        <tbody>${r.rows.map(x => `<tr>
+          <td>${_esc(x.who)}<div style="color:var(--text-muted);font-size:0.7rem">${_esc(x.investor_id || '')}</div></td>
+          <td style="text-align:right">${Utils.rand(x.amount)}</td>
+          <td><code>${_esc(x.reference)}</code></td>
+          <td><code>${_esc(x.put_back_reference)}</code></td></tr>`).join('')}</tbody></table></div>`;
+  } catch (e) {
+    out.innerHTML = `<span style="color:#ef4444">${_esc(e.message || 'Failed')}</span>`;
+  } finally { btn.disabled = false; btn.innerHTML = orig; }
+}
+
+async function wfaExtraRemove(btn) {
+  const confirm = (document.getElementById('wfaExtraConfirm')?.value || '').trim();
+  const out = document.getElementById('wfaExtraOut');
+  if (!confirm) { Toast.error('Type the phrase first'); return; }
+  const orig = btn.innerHTML; btn.disabled = true;
+  btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Removing…';
+  let done = false;
+  try {
+    const r = await API._fetch('POST', 'admin/maturity-wallet-fallbacks/extra-credits/remove', { confirm });
+    done = true;
+    out.innerHTML = `
+      <div style="background:rgba(34,197,94,.08);border:1px solid rgba(34,197,94,.3);border-radius:8px;padding:12px">
+        <strong style="color:#22c55e">Removed ${r.count} · ${Utils.rand(r.total)}</strong>
+        <div style="color:var(--text-muted);margin-top:6px;font-size:0.78rem">
+          No wallet was changed. Run the audit again to see this notice gone.</div>
+      </div>`;
+    Toast.success(`Removed ${r.count}`);
+    if (_wfaReport) _wfaReport.extraCredits = { count: 0, total: 0, accounts: 0 };
+  } catch (e) {
+    out.innerHTML = `<div style="background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);border-radius:8px;padding:10px 12px;color:#ef4444">${_esc(e.message || 'Failed')}</div>`;
+  } finally { btn.innerHTML = orig; btn.disabled = done; }
+}
 
 function _wfaMovePanel() {
   const done = (_wfaReport && _wfaReport.corrections) || [];

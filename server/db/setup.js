@@ -6831,6 +6831,31 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("93. Announce removing a matured-funds credit that no wallet received", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-clone', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['wallet-fallback-extra-credits-2027-01',
+         'A \u201CMatured Funds\u201D credit shown twice after a maturity was put back can be removed',
+         'WHAT HAPPENED. On 1 January, after a maturity that had been paid to wallets was put back '
+         + 'into a pool, \u201CBackfill Matured Funds\u201D was run. It pairs every reinvestment with a '
+         + '\u201CMatured Funds\u201D credit, and it gave one to each put-back as well \u2014 which '
+         + 'needs none, because the payout the night before is already its other half. No wallet '
+         + 'received that credit. The wallets are right; each client\u2019s transaction list shows '
+         + 'their capital credited twice, and a statement drawn for them is out by that amount.\u000A\u000A'
+         + 'WHAT IS NEW. Matured Into Wallets now says when such credits exist, how many and how '
+         + 'much, and removes them. Removing them changes no wallet and no investment, and every row '
+         + 'removed is written to the audit log.\u000A\u000A'
+         + 'WHAT HAS CHANGED. The backfill now leaves a put-back alone, and so does the ledger-gap '
+         + 'explanation that recommends it, so running it again does not bring them back.',
+         'Console \u2192 Ops Console (under Operations in the menu) \u2192 scroll to \u201CMatured '
+         + 'Into Wallets\u201D \u2192 Run Audit. If there are any, a red box headed \u201CCredited '
+         + 'twice on the ledger\u201D leads the results: Show them, type the phrase, Remove them.']);
+      if (rowCount) console.log('\u2705 Announced removing a matured-funds credit no wallet received.');
+    });
+
     await step("92. Announce that a maturity rolls by its pool's product when its own names none", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

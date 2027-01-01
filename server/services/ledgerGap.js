@@ -81,7 +81,12 @@ const GAPS = `
 
    Paired on the reference POST /api/admin/backfill-matured-funds pairs on, so
    what this attributes is exactly what that repair would write — a figure that
-   says "this much of the gap closes if you run it" rather than a resemblance. */
+   says "this much of the gap closes if you run it" rather than a resemblance.
+
+   A maturity put back from a wallet ('REINV-FIX-…') is left out of both, and
+   is not unpaired: it debited the wallet, and the payout that credited it is
+   its other half. Named here, it is offered the backfill as its remedy, and
+   the backfill credits the client a second time on paper. */
 const UNPAIRED = `
   SELECT t.id, t.reference, ABS(t.amount) AS amount,
          COALESCE(t.transaction_date, t.created_at) AS at
@@ -90,6 +95,7 @@ const UNPAIRED = `
      AND t.status = 'completed'
      AND t.type = 'reinvestment'
      AND t.reference LIKE 'REINV-%'
+     AND t.reference NOT LIKE 'REINV-FIX-%'
      AND NOT EXISTS (
        SELECT 1 FROM transactions t2
         WHERE t2.reference = 'MATF-' || REPLACE(t.reference, 'REINV-', ''))

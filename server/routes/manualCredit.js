@@ -2041,6 +2041,80 @@ router.post('/reconcile-wallet', async (req, res) => {
   }
 });
 
+/* ─── POST /api/admin/maturity-wallet-fallbacks/extra-credits/plan ────
+   The matured_funds credits the backfill below wrote beside a maturity that
+   had been put back from a wallet: on the ledger, in no wallet. Read-only.
+   ─────────────────────────────────────────────────────────────────────── */
+router.post('/maturity-wallet-fallbacks/extra-credits/plan', async (req, res) => {
+  try {
+    const { planExtraCredits } = require('../services/walletFallbackReinvest');
+    const plan = await planExtraCredits(pool);
+    return res.json({
+      count: plan.count, total: plan.total, accounts: plan.accounts,
+      confirm: plan.count ? `REMOVE ${plan.count} CREDITS` : null,
+      rows: plan.rows.map(r => ({
+        id: r.id, reference: r.reference, investor_id: r.investor_id, who: r.who,
+        amount: r.amount, at: r.at, put_back_reference: r.put_back_reference,
+      })),
+    });
+  } catch (err) {
+    console.error('[wallet-fallback-extra-credits-plan]', err.message);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+/* ─── POST /api/admin/maturity-wallet-fallbacks/extra-credits/remove ──
+   Deletes them. No wallet moves; the phrase carries the count, and the count
+   is read again under a lock before anything goes. What was removed is
+   written whole to the audit log — that is where the record of it lives.
+   ─────────────────────────────────────────────────────────────────────── */
+router.post('/maturity-wallet-fallbacks/extra-credits/remove', async (req, res) => {
+  try {
+    const { planExtraCredits, removeExtraCredits } = require('../services/walletFallbackReinvest');
+    const plan = await planExtraCredits(pool);
+    if (!plan.count) return res.status(400).json({ error: 'Nothing to remove.' });
+
+    const want = `REMOVE ${plan.count} CREDITS`;
+    if (String(req.body.confirm || '').trim() !== want) {
+      return res.status(400).json({
+        error: 'Confirmation does not match what this would do.',
+        expected: want,
+      });
+    }
+
+    const result = await removeExtraCredits(pool, { expectCount: plan.count });
+
+    await audit.log({
+      actorId: req.user?.id || null,
+      actorEmail: req.user?.email || null,
+      actorRole: req.user?.role || null,
+      action: 'maturity_wallet_fallback_extra_credits_removed',
+      entityType: 'transactions',
+      description: `Removed ${result.count} matured-funds credit(s), R${result.total.toFixed(2)}, ` +
+                   'that the backfill wrote beside a maturity put back from a wallet. No wallet was changed.',
+      before: {
+        count: result.count, total: result.total,
+        transactions: result.removed.map(r => ({
+          id: r.id, reference: r.reference, investor_id: r.investor_id,
+          sub_account_id: r.sub_account_id, amount: r.amount, description: r.description,
+          investment_id: r.investment_id, pool_id: r.pool_id, notes: r.notes,
+          transaction_date: r.at, created_at: r.created_at,
+          written_by: r.actor_email || r.actor_id || r.actor_kind || null,
+          put_back_reference: r.put_back_reference,
+        })),
+      },
+      after: { removed: result.count, wallets_changed: 0 },
+      ip: req.ip || null,
+      platform: 'admin',
+    });
+
+    return res.json({ count: result.count, total: result.total, accounts: result.accounts });
+  } catch (err) {
+    console.error('[wallet-fallback-extra-credits-remove]', err.message);
+    return res.status(400).json({ error: err.message });
+  }
+});
+
 /* ─── POST /api/admin/backfill-matured-funds ─────────────────────────────────
    One-shot: creates missing "Matured Funds" credit transactions for all
    historical reinvestments that were processed before this bookkeeping entry
@@ -2072,6 +2146,11 @@ router.post('/backfill-matured-funds', async (req, res) => {
       FROM transactions t
       WHERE t.type = 'reinvestment'
         AND t.reference LIKE 'REINV-%'
+        /* Not a maturity that was put back from a wallet ('REINV-FIX-…').
+           That row is a real debit and its other half is the MAT-FALLBACK
+           payout; pairing it as well credits the client twice on paper —
+           which is what this did to a whole maturity on 1 January 2027. */
+        AND t.reference NOT LIKE 'REINV-FIX-%'
         AND NOT EXISTS (
           SELECT 1 FROM transactions t2
           WHERE t2.reference = 'MATF-' || REPLACE(t.reference, 'REINV-', '')
