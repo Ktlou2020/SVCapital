@@ -20591,6 +20591,9 @@ async function wfaPreview(btn) {
         <div style="font-weight:800;margin-bottom:8px">
           ${plan.count} client(s) · ${Utils.rand(plan.total)} → ${_esc(plan.target.name)}
         </div>
+        ${plan.target.matures_on ? `<div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:8px">
+          Each becomes an investment in this pool starting today and maturing on
+          <strong style="color:var(--text)">${_esc(Utils.date(plan.target.matures_on))}</strong>${plan.target.matures_with_pool ? ' — the day the pool does' : ''}.</div>` : ''}
         <div style="max-height:260px;overflow:auto">
           <table style="width:100%;font-size:0.76rem;border-collapse:collapse">
             <tr style="color:var(--text-muted);text-align:left">

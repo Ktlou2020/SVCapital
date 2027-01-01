@@ -41,7 +41,7 @@ async function selectRows(db, { sourcePoolId, targetPoolId, includeSwitches = fa
 
   const { rows: [target] } = await db.query(
     `SELECT id, name, product_type, status, term_months, annual_rate,
-            current_invested, max_investment, end_date
+            current_invested, max_investment, end_date, maturity_date
        FROM investment_pools WHERE id = $1`, [targetPoolId]);
   if (!target) throw new Error(`Target pool ${targetPoolId} not found.`);
 
@@ -110,6 +110,12 @@ async function planReinvest(db, opts) {
     target: {
       id: target.id, name: target.name, product_type: target.product_type,
       status: target.status, end_date: target.end_date,
+      /* The day the new investments will mature, worked out by the same
+         function apply() uses — so the operator reads the date before it is
+         written, and a pool with no maturity date is visibly one. */
+      maturity_date: target.maturity_date,
+      matures_on: investmentEndDate(target, new Date(), target.term_months || 6),
+      matures_with_pool: !!target.maturity_date,
       term_months: target.term_months, annual_rate: target.annual_rate,
       current_invested: target.current_invested, max_investment: target.max_investment,
     },
@@ -120,6 +126,8 @@ async function planReinvest(db, opts) {
         ? [`This pool stopped raising on ${new Date(target.end_date).toISOString().slice(0, 10)}. Its status is still "open" only because the cycler has not deployed it yet.`] : []),
       ...(overCapacity
         ? [`This would take the pool past its maximum of ${target.max_investment}.`] : []),
+      ...(!target.maturity_date
+        ? [`This pool has no maturity date, so these investments would be dated today plus its term and may not mature with the rest of the pool. Set the pool's maturity date first.`] : []),
     ],
     blocked: overCapacity,
     count: chosen.length, total, chosen, skipped,
@@ -148,7 +156,12 @@ async function applyReinvest(pool, opts) {
       }
 
       const { rows: [lock] } = await client.query(
-        'SELECT current_invested, max_investment, term_months, annual_rate, name, product_type FROM investment_pools WHERE id=$1 FOR UPDATE',
+        /* maturity_date is what investmentEndDate reads. It was missing
+           from this list, so every correction was dated its own start plus
+           the term — a day or more past the pool it had just joined, on a
+           date no close-out lands on — while the comment below said
+           otherwise. */
+        'SELECT current_invested, max_investment, term_months, annual_rate, name, product_type, maturity_date FROM investment_pools WHERE id=$1 FOR UPDATE',
         [plan.target.id]);
       if (lock.max_investment != null &&
           Number(lock.current_invested || 0) + c.amount > Number(lock.max_investment)) {

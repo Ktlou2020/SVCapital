@@ -315,6 +315,77 @@ console.log('\nand the button that moves money is built like one');
        r2.summary.alreadyCorrected === 1 && r2.summary.outstanding === 3 && r2.summary.movable === 1,
        JSON.stringify(r2.summary));
 
+    /* ── Putting it back, for real ─────────────────────────────────────
+       On 1 January 2027, R3.6m of a cattle pool's maturity sat in 168 wallets
+       and was about to be put back into the round that had started that
+       morning. Nothing here had ever run the correction against a database:
+       it would have dated all 168 a year from the day of the click, not the
+       day their pool matures. */
+    console.log('\nand putting it back joins the pool on the pool\'s terms');
+    const { planReinvest, applyReinvest } = require(path.join(ROOT, 'server', 'services', 'walletFallbackReinvest.js'));
+    const { systemActor } = require(path.join(ROOT, 'server', 'services', 'ledger.js'));
+    await wipe();
+    /* A round that closed yesterday and is running: not open, and due back
+       on a date that is NOT today plus its term. */
+    await db.query(`
+      INSERT INTO investment_pools (id,name,product_type,status,annual_rate,term_months,start_date,end_date,maturity_date,min_investment,target_amount,current_invested,raised_amount,investor_count)
+      VALUES ('WFA-SRC','Last year','other','matured',0.12,12,CURRENT_DATE-400,CURRENT_DATE-366,CURRENT_DATE-1,1000,2000000,0,0,0),
+             ('WFA-RUN','This year','cattle','active',0.12,12,CURRENT_DATE-31,CURRENT_DATE-1,CURRENT_DATE+364,1000,5000000,50000,50000,3),
+             ('WFA-NOD','No date','cattle','active',0.12,12,CURRENT_DATE-31,CURRENT_DATE-1,NULL,1000,5000000,0,0,0)`);
+    await db.query(`
+      INSERT INTO investors (id,first_name,last_name,email,wallet_balance,status) VALUES
+        ('WFA-1','Has','It','1@e.com',10250,'active'),
+        ('WFA-2','Spent','It','2@e.com',    5,'active'),
+        ('WFA-4','No','Instruction','4@e.com',4000,'active')`);
+    await db.query(`
+      INSERT INTO investments (id,investor_id,pool_id,pool_name,product_type,amount,status,maturity_instruction,start_date,end_date) VALUES
+        ('WFA-A','WFA-1','WFA-SRC','Last year','other',10000,'matured','reinvest',CURRENT_DATE-366,CURRENT_DATE-1),
+        ('WFA-B','WFA-2','WFA-SRC','Last year','other', 8000,'matured','reinvest',CURRENT_DATE-366,CURRENT_DATE-1),
+        ('WFA-D','WFA-4','WFA-SRC','Last year','other', 4000,'matured',NULL,      CURRENT_DATE-366,CURRENT_DATE-1)`);
+    await db.query(`
+      INSERT INTO transactions (id,investor_id,type,amount,status,reference,description,investment_id,transaction_date) VALUES
+        (gen_random_uuid(),'WFA-1','payout',10000,'completed','MAT-FALLBACK-WFA-A','x','WFA-A',NOW()),
+        (gen_random_uuid(),'WFA-2','payout', 8000,'completed','MAT-FALLBACK-WFA-B','x','WFA-B',NOW()),
+        (gen_random_uuid(),'WFA-4','payout', 4000,'completed','MAT-FALLBACK-WFA-D','x','WFA-D',NOW())`);
+    const day = async sql => (await db.query(`SELECT TO_CHAR(${sql}, 'YYYY-MM-DD') AS d`)).rows[0].d;
+    const poolMatures = await day('CURRENT_DATE + 364');
+    const opts = { sourcePoolId: 'WFA-SRC', targetPoolId: 'WFA-RUN' };
+
+    const plan = await planReinvest(db, opts);
+    ok('the preview takes the two whose wallets hold it, and leaves the spent one out',
+       plan.count === 2 && Math.abs(plan.total - 14000) < 0.01 && plan.skipped.some(x => x.investment_id === 'WFA-B' && /no longer holds/.test(x.why)),
+       JSON.stringify({ count: plan.count, total: plan.total, skipped: plan.skipped.map(x => x.why) }));
+    ok('a round already running is allowed, and said', !plan.blocked && plan.warnings.some(w => /"active", not open/.test(w)), JSON.stringify(plan.warnings));
+    ok('the preview says the day they will mature: the pool\'s', plan.target.matures_on === poolMatures && plan.target.matures_with_pool === true,
+       `${plan.target.matures_on} vs ${poolMatures}`);
+    const noDate = await planReinvest(db, { sourcePoolId: 'WFA-SRC', targetPoolId: 'WFA-NOD' });
+    ok('a pool with no maturity date is named as one before anything is written',
+       noDate.target.matures_with_pool === false && noDate.warnings.some(w => /no maturity date/.test(w)), JSON.stringify(noDate.warnings));
+    ok('and the preview wrote nothing', (await db.query(`SELECT COUNT(*)::int n FROM investments WHERE pool_id = 'WFA-RUN'`)).rows[0].n === 0);
+
+    const done = await applyReinvest(db, { ...opts, actor: systemActor('check') });
+    const { rows: made } = await db.query(
+      `SELECT id, investor_id, amount, status, product_type, is_reinvestment,
+              TO_CHAR(start_date, 'YYYY-MM-DD') AS starts, TO_CHAR(end_date, 'YYYY-MM-DD') AS ends
+         FROM investments WHERE pool_id = 'WFA-RUN' ORDER BY amount DESC`);
+    ok('both are reinvested', done.appliedCount === 2 && done.failedCount === 0 && made.length === 2, JSON.stringify({ a: done.appliedCount, f: done.failed }));
+    ok('EACH MATURES THE DAY ITS POOL DOES — not a year from the click', made.length === 2 && made.every(m => m.ends === poolMatures),
+       `${made.map(m => m.ends).join(', ')} vs pool ${poolMatures}`);
+    ok('  starting today, active, in the pool\'s product', made.every(m => m.starts === new Date().toISOString().slice(0, 10) && m.status === 'active' && m.product_type === 'cattle' && m.is_reinvestment === true), JSON.stringify(made));
+    const bal = async id => Number((await db.query(`SELECT wallet_balance b FROM investors WHERE id = $1`, [id])).rows[0].b);
+    ok('each wallet gives back exactly what it was paid, and keeps the rest', (await bal('WFA-1')) === 250 && (await bal('WFA-4')) === 0 && (await bal('WFA-2')) === 5,
+       [await bal('WFA-1'), await bal('WFA-4'), await bal('WFA-2')].join('/'));
+    const { rows: [tp] } = await db.query(`SELECT current_invested, raised_amount, investor_count FROM investment_pools WHERE id = 'WFA-RUN'`);
+    ok('the pool holds it', Number(tp.current_invested) === 64000 && Number(tp.raised_amount) === 64000 && Number(tp.investor_count) === 5, JSON.stringify(tp));
+    const { rows: led } = await db.query(`SELECT type, amount, reference FROM transactions WHERE reference LIKE 'REINV-FIX-WFA-%' ORDER BY amount DESC`);
+    ok('no fee is charged on a correction of ours', led.length === 2 && led.every(t => t.type === 'reinvestment')
+       && (await db.query(`SELECT COUNT(*)::int n FROM transactions WHERE investor_id LIKE 'WFA-%' AND type ILIKE '%fee%'`)).rows[0].n === 0, JSON.stringify(led));
+    const again = await applyReinvest(db, { ...opts, actor: systemActor('check') });
+    ok('running it twice reinvests nothing twice', again.appliedCount === 0 && (await bal('WFA-1')) === 250
+       && (await db.query(`SELECT COUNT(*)::int n FROM investments WHERE pool_id = 'WFA-RUN'`)).rows[0].n === 2, JSON.stringify({ a: again.appliedCount }));
+    ok('and the console shows the date before the phrase is typed',
+       /maturing on[\s\S]{0,120}plan\.target\.matures_on/.test(read('admin/js/admin.js')));
+
     await wipe();
   } catch (err) {
     console.error('\n  ✗ threw:', err.message);
