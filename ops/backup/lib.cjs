@@ -197,6 +197,32 @@ function normaliseEndpoint(raw) {
   return /^https?:\/\//i.test(v) ? v : `https://${v}`;
 }
 
+/* THE BUCKET IS FULL.
+   From 30 December 2026 the backup failed three mornings running, and the
+   reason was the last line of a six-line error from the storage tool:
+   "storage cap exceeded". Twenty-one backups of about 470 MB had used the
+   10 GB the provider stores for nothing, and it took nothing more. Nobody
+   reading "aws exited 1" would guess that, or that the answer is a setting
+   in the provider's console and nothing in this repository. So a refusal
+   of that kind is said in those words, with where to go. */
+const FULL = /storage cap exceeded|cap exceeded|QuotaExceeded|quota.{0,20}exceeded|InsufficientStorage|not enough (storage|space)|ENOSPC|no space left/i;
+const fullMessage = why =>
+  'the backup store is FULL, so this backup was NOT stored. The earlier backups are untouched.\n'
+  + '    The storage provider has reached the cap set on the account and refuses anything more.\n'
+  + '    Nothing here can change that: raise the cap in the provider\u2019s console (Backblaze: Caps & Alerts),\n'
+  + '    or keep backups for fewer days there. ops/backup/README.md, "When the bucket is full".\n'
+  + `    What the provider said: ${why}`;
+
+/* How much the store holds, for the line each run ends with. Read-only, and
+   it never fails a backup that has already been stored: a count that cannot
+   be taken is reported as unknown. */
+const summarise = sized => {
+  const all = sized.filter(x => x && x.key);
+  return { backups: all.filter(x => /\.dump\.gpg$/.test(x.key)).length,
+           bytes: all.reduce((n, x) => n + (Number(x.size) || 0), 0) };
+};
+const gb = bytes => (bytes / 1073741824).toFixed(2);
+
 /* One of two places. BACKUP_DIR — a folder, for testing the scripts and for a
    copy on a disk. Otherwise an S3-compatible bucket, which is every provider
    worth using for this: AWS S3, Backblaze B2, Cloudflare R2, Wasabi. The
@@ -210,7 +236,15 @@ function store() {
         try { fs.mkdirSync(base, { recursive: true }); fs.accessSync(base, fs.constants.W_OK); }
         catch (e) { die(`cannot write to the backup folder ${base}, so no dump was taken — ${e.message}`); }
       },
-      put(file, key) { const d = path.join(base, key); fs.mkdirSync(path.dirname(d), { recursive: true }); fs.copyFileSync(file, d); },
+      put(file, key) {
+        const d = path.join(base, key);
+        try { fs.mkdirSync(path.dirname(d), { recursive: true }); fs.copyFileSync(file, d); }
+        catch (e) { if (FULL.test(String(e.code) + ' ' + e.message)) die(fullMessage(e.message)); throw e; }
+      },
+      usage(prefix) {
+        try { return summarise(this.list(prefix).map(k => ({ key: k, size: fs.statSync(path.join(base, k)).size }))); }
+        catch (_) { return null; }
+      },
       get(key, file) { fs.copyFileSync(path.join(base, key), file); },
       list(prefix) {
         const out = [];
@@ -243,7 +277,20 @@ function store() {
         die(`cannot reach the backup bucket, so no dump was taken — check BACKUP_S3_BUCKET, BACKUP_S3_ENDPOINT, BACKUP_S3_REGION and the access key\n    ${why}`);
       }
     },
-    put(file, key) { run('aws', [...ep, 's3', 'cp', '--only-show-errors', file, `s3://${bucket}/${key}`]); },
+    put(file, key) {
+      const r = run('aws', [...ep, 's3', 'cp', '--only-show-errors', file, `s3://${bucket}/${key}`], {}, { allowFail: true });
+      if (r.status === 0) return;
+      const said = String(r.stderr || r.stdout || '').trim();
+      if (FULL.test(said)) die(fullMessage((said.match(/An error occurred[^\n]*/) || [said.split('\n').pop()])[0].replace(/^.*An error occurred/, 'An error occurred')));
+      die(`aws exited ${r.status}\n    ${said.split('\n').slice(-6).join('\n    ')}`);
+    },
+    usage(prefix) {
+      const r = run('aws', [...ep, 's3api', 'list-objects-v2', '--bucket', bucket, '--prefix', prefix,
+                            '--query', 'Contents[].[Key,Size]', '--output', 'json'], {}, { allowFail: true });
+      if (r.status !== 0) return null;
+      try { return summarise((JSON.parse(String(r.stdout).trim() || 'null') || []).map(([key, size]) => ({ key, size }))); }
+      catch (_) { return null; }
+    },
     get(key, file) { run('aws', [...ep, 's3', 'cp', '--only-show-errors', `s3://${bucket}/${key}`, file]); },
     list(prefix) {
       const r = run('aws', [...ep, 's3api', 'list-objects-v2', '--bucket', bucket, '--prefix', prefix,
@@ -260,4 +307,4 @@ const stampToDate = s => { const m = /(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/.e
   return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])) : null; };
 
 module.exports = { ROOT, die, report, Fail, say, need, pgEnv, client, run, manifestOf, manifestDiff,
-                   encrypt, decrypt, sha256, store, normaliseEndpoint, PREFIX, stamp, stampToDate };
+                   encrypt, decrypt, sha256, store, normaliseEndpoint, PREFIX, stamp, stampToDate, gb };

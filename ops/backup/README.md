@@ -99,6 +99,39 @@ server. Point the application's `DATABASE_URL` at it.
 Everything in the database comes back, including uploaded KYC documents, which
 are stored in it.
 
+## When the bucket is full
+
+The run goes red at **Back up** and says so in these words: *the backup store
+is FULL, so this backup was NOT stored*. The earlier backups are untouched, and
+nothing in this repository can fix it — the storage provider has reached the
+cap set on the account and is refusing anything more.
+
+That is what happened from 30 December 2026. Each backup is about 470 MB;
+Backblaze stores the first 10 GB for nothing and, until the account's cap is
+raised, stores no more than that. Twenty-one backups fit. The twenty-second
+did not, and neither did the two after it.
+
+**To fix it, in the provider's console** (Backblaze: *Caps & Alerts*):
+
+1. Add a payment method if the account has none.
+2. Raise the **storage** cap. It is a daily amount of money, not a size; the
+   whole of what this keeps costs cents a month, so a small figure is ample.
+3. On the same page, switch on the **alerts** — an email at 75% and at 100% of
+   the cap — so the provider says it is filling before it is full.
+4. Back in GitHub: Actions → Database backup → Run workflow, and watch both
+   jobs go green. Caps can take some minutes to apply.
+
+**How much room it needs.** Every run ends with what the store holds:
+*the store now holds 21 backups, 9.87 GB — this one added 0.47 GB*. With the
+90-day lifecycle rule from the setup above it settles at ninety backups, so
+about ninety times the size of one — some 42 GB at today's size — and grows
+only as the database does. Without that rule it grows for ever; check the
+rule is there.
+
+Keeping backups for fewer days (a shorter lifecycle rule) is the other way to
+make room. It is the worse trade: it saves cents and shortens how far back a
+restore can reach.
+
 ## What this does not cover
 
 - **Railway's environment variables** — `JWT_SECRET`, the payment and email

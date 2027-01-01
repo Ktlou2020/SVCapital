@@ -97,6 +97,18 @@ async function main() {
 
     const rows = Object.values(m.tables).reduce((n, t) => n + Number(t.rows), 0);
     L.say(`stored ${dir}/${name}.dump.gpg — ${tableCount} tables, ${rows} rows, ${(dumpBytes / 1048576).toFixed(1)} MB before encryption`);
+
+    /* What the store holds now, every day, where the run is read. The bucket
+       filled over three weeks with nothing on any page saying how full it
+       was; the first anybody heard was the morning it took no more. */
+    const held = st.usage(`${L.PREFIX()}/`);
+    const holds = held
+      ? `the store now holds ${held.backups} backup${held.backups === 1 ? '' : 's'}, ${L.gb(held.bytes)} GB — this one added ${L.gb(fs.statSync(dumpFile + '.gpg').size)} GB`
+      : 'could not measure what the store holds (the backup itself is stored)';
+    L.say(holds);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      try { fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Backup stored. ${holds[0].toUpperCase()}${holds.slice(1)}.\n`); } catch (_) {}
+    }
     if (process.env.GITHUB_OUTPUT) {
       fs.appendFileSync(process.env.GITHUB_OUTPUT,
         `key=${dir}/${name}\npg_major=${Math.floor(Number(num) / 10000)}\n`);

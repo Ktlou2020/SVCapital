@@ -365,6 +365,70 @@ const SRC_LIB    = read('ops/backup/lib.cjs');
   ok('  and it passes on what the tool said, so the cause can be read off the log',
      /Bad value for --endpoint-url/.test(out(r)), out(r));
 
+  console.log('\n  A full bucket says it is full');
+  /* 30 December 2026, and the two mornings after: the bucket answered the
+     check, took the upload, and refused it part-way with the provider's cap.
+     The stand-in answers the listing and refuses the copy in the provider's
+     own words, so the whole dump is taken and it is the upload that fails. */
+  const fullBin = fs.mkdtempSync(path.join(os.tmpdir(), 'svc-bkchk-bin-')); stores.push(fullBin);
+  fs.writeFileSync(path.join(fullBin, 'aws'),
+    '#!/bin/sh\ncase "$*" in *list-objects-v2*) echo "{}"; exit 0;; esac\n'
+    + 'echo "upload failed: /tmp/x.dump.gpg to s3://a-bucket/svcapital/x.dump.gpg An error occurred (AccessDenied) when calling the UploadPart operation: Cannot upload files, storage cap exceeded. See the Caps & Alerts page to increase your cap." >&2\nexit 1\n',
+    { mode: 0o755 });
+  const s3env = bin => ({ BACKUP_S3_BUCKET: 'a-bucket', BACKUP_S3_ENDPOINT: 'https://s3.invalid',
+    AWS_ACCESS_KEY_ID: 'x', AWS_SECRET_ACCESS_KEY: 'x', AWS_DEFAULT_REGION: 'us-east-1',
+    PATH: bin + path.delimiter + process.env.PATH });
+  r = backup('', s3env(fullBin));
+  ok('the run fails', r.status !== 0 && /backing up /.test(out(r)), out(r));
+  ok('  in words that say what happened: full, and this backup not stored',
+     /the backup store is FULL, so this backup was NOT stored/.test(out(r)), out(r));
+  ok('  that the earlier ones are safe', /earlier backups are untouched/.test(out(r)));
+  ok('  and where the answer is, which is not here',
+     /console \(Backblaze: Caps & Alerts\)/.test(out(r)) && /When the bucket is full/.test(out(r)) && /Nothing here can change that/.test(out(r)));
+  ok('  with the provider\u2019s own sentence, and not the bucket\u2019s address',
+     /What the provider said: An error occurred \(AccessDenied\)[^\n]*storage cap exceeded/.test(out(r))
+     && !/s3:\/\/a-bucket/.test(out(r)), out(r));
+  ok('  it does not claim to have stored anything', !/\] stored /.test(out(r)) && !/now holds/.test(out(r)));
+  ok('the notes say the same, under the heading the message names',
+     /## When the bucket is full/.test(fs.readFileSync(path.join(L.ROOT, 'ops', 'backup', 'README.md'), 'utf8')));
+
+  /* Any other refusal is still passed on as it came. */
+  const otherBin = fs.mkdtempSync(path.join(os.tmpdir(), 'svc-bkchk-bin-')); stores.push(otherBin);
+  fs.writeFileSync(path.join(otherBin, 'aws'),
+    '#!/bin/sh\ncase "$*" in *list-objects-v2*) echo "{}"; exit 0;; esac\necho "upload failed: An error occurred (SlowDown): try later" >&2\nexit 1\n',
+    { mode: 0o755 });
+  r = backup('', s3env(otherBin));
+  ok('a refusal that is not about room is not called a full bucket',
+     r.status !== 0 && /aws exited 1/.test(out(r)) && /SlowDown/.test(out(r)) && !/FULL/.test(out(r)), out(r));
+
+  console.log('\n  Each run says how much the store holds');
+  {
+    const U = newStore();
+    const one = backup(U);
+    ok('after the first: one backup, and its size',
+       one.status === 0 && /the store now holds 1 backup, \d+\.\d\d GB — this one added \d+\.\d\d GB/.test(out(one)), out(one));
+    await new Promise(res => setTimeout(res, 1100));
+    const two = backup(U);
+    ok('after the second: two', two.status === 0 && /the store now holds 2 backups, /.test(out(two)), out(two));
+    const want = filesIn(U).reduce((n, f) => n + fs.statSync(f).size, 0);
+    const said = Number((/now holds 2 backups, (\d+\.\d\d) GB/.exec(out(two)) || [])[1]);
+    ok('and the size is what is really there', Math.abs(said - want / 1073741824) < 0.006, `${said} vs ${want}`);
+    /* To the byte, asked of the store itself: a scratch database is too
+       small for two decimal places of a gigabyte to tell anything apart. */
+    const keep = process.env.BACKUP_DIR; process.env.BACKUP_DIR = U;
+    const held = L.store().usage(`${L.PREFIX()}/`);
+    if (keep === undefined) delete process.env.BACKUP_DIR; else process.env.BACKUP_DIR = keep;
+    ok('  to the byte, dumps and manifests both', !!held && held.backups === 2 && held.bytes === want && filesIn(U).length === 4,
+       JSON.stringify({ held, want }));
+    /* A bucket that stores the backup and then will not be counted. */
+    const countBin = fs.mkdtempSync(path.join(os.tmpdir(), 'svc-bkchk-bin-')); stores.push(countBin);
+    fs.writeFileSync(path.join(countBin, 'aws'),
+      '#!/bin/sh\ncase "$*" in *Contents*Size*) echo "denied" >&2; exit 1;; esac\necho "{}"\nexit 0\n', { mode: 0o755 });
+    const three = backup('', s3env(countBin));
+    ok('a store that cannot be measured does not fail a backup that was stored',
+       three.status === 0 && /\] stored /.test(out(three)) && /could not measure what the store holds/.test(out(three)), out(three));
+  }
+
   console.log('\n  Nothing is left lying around');
   const strays = fs.readdirSync(os.tmpdir()).filter(n => !tmpBefore.has(n) && /^svc-(backup|restore|bk)-/.test(n));
   ok('no unencrypted dump, manifest or passphrase file survives a run — passed or failed',
