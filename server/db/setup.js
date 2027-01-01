@@ -6831,6 +6831,36 @@ async function autoSetup() {
       if (rowCount) console.log('✅ Announced the facility-derived rate.');
     });
 
+    await step("92. Announce that a maturity rolls by its pool's product when its own names none", async () => {
+      const { rowCount } = await pool.query(
+        `INSERT INTO feature_announcements
+           (id, title, body, where_to_find, area, audience, icon, published_at, created_by)
+         VALUES ($1,$2,$3,$4,'admin','staff','fa-route', NOW(), 'setup')
+         ON CONFLICT (id) DO NOTHING`,
+        ['rollover-uses-pool-product-2027-01',
+         'A maturity now rolls over by its pool\u2019s product when its own product type is blank or wrong',
+         'WHY. On 31 December the December 2025 cattle pool matured and all 168 of its investments '
+         + 'were paid to wallets instead of rolling into the next cattle round. The pool was typed '
+         + '\u201Ccattle\u201D; the investments, which came across in the migration, were typed '
+         + '\u201Cother\u201D. The maturity run looked only at the investment, found no pool typed '
+         + '\u201Cother\u201D, and paid the wallets.\u000A\u000A'
+         + 'WHAT HAS CHANGED. The run still goes by the investment\u2019s own product type whenever '
+         + 'that is a real product. Where it is blank, \u201Cother\u201D, \u201Cgeneral\u201D or a '
+         + 'type nothing on the platform uses, it now goes by the product of the pool the investment '
+         + 'is in. So the next migrated pool to mature rolls into the right round by itself.\u000A\u000A'
+         + 'WHAT HAS NOT. An investment with a real product type of its own keeps it, even if its '
+         + 'pool says something else. A switch still goes where the client asked. Where neither the '
+         + 'investment nor its pool names a product, the money is paid to the wallet as before, and '
+         + 'Matured Into Wallets lists it.\u000A\u000A'
+         + 'The Maturity Pre-flight tells you beforehand: it lists each pool whose investments it is '
+         + 'treating as the pool\u2019s product, and how many. The lasting fix for such a pool is '
+         + 'still to correct the type on it, which also corrects its investments.',
+         'Console \u2192 Ops Console (under Operations in the menu) \u2192 Maturity Pre-flight \u2192 '
+         + 'Run Pre-flight. Look for the \u201Cproduct-type\u201D lines in the findings, and for '
+         + 'where each pool \u201Crolls into\u201D.']);
+      if (rowCount) console.log('\u2705 Announced rolling a maturity by its pool\u2019s product.');
+    });
+
     await step("91. Announce moving a maturity that was put back into the wrong pool", async () => {
       const { rowCount } = await pool.query(
         `INSERT INTO feature_announcements

@@ -34,7 +34,7 @@
 'use strict';
 
 const { postedReturn, resolveRolloverTarget } = require('./maturityPreflight');
-const { effectiveInstruction } = require('./maturityPolicy');
+const { effectiveInstruction, knownProductTypes, adoptPoolProductType } = require('./maturityPolicy');
 
 const num    = v => parseFloat(v) || 0;
 const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
@@ -118,6 +118,7 @@ async function buildMaturityReport(db, poolId) {
            i.maturity_instruction, i.custom_payout_amount, i.switch_product_type,
            i.maturity_processed_at,
            p.actual_rate AS pool_actual_rate,
+           p.product_type AS pool_product_type, i.pool_id,
            COALESCE(sa.name, TRIM(CONCAT(inv.first_name, ' ', inv.last_name))) AS holder_name,
            COALESCE(sa.id, inv.id) AS holder_id,
            sa.id IS NOT NULL AS is_sub_account
@@ -128,6 +129,10 @@ async function buildMaturityReport(db, poolId) {
      WHERE i.pool_id = $1
        AND i.status IN ('active', 'matured', 'paid_out')
      ORDER BY holder_name NULLS LAST, i.id`, [poolId]);
+
+  /* As the engine does on the rows it reads: an investment typed as nothing
+     the platform has is reported as the product of its pool. */
+  adoptPoolProductType(invs, await knownProductTypes(db));
 
   /* Destinations, resolved once per product type. The same query the payout
      engine runs, so the pool named here is the pool the money reaches. */

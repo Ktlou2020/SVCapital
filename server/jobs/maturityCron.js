@@ -29,7 +29,7 @@ const emailService = require('../services/email');
 const smsService   = require('../services/sms');
 const pushService  = require('../services/pushService');
 const { cycleExpiredPools, TODAY } = require('./poolCyclerCron');
-const { effectiveInstruction } = require('../services/maturityPolicy');
+const { effectiveInstruction, knownProductTypes, adoptPoolProductType, describeAdopted } = require('../services/maturityPolicy');
 const annualReturns = require('../services/anniversaryReturns');
 const { investmentEndDate } = require('../services/investmentTerm');
 const { recordTransaction, systemActor } = require('../services/ledger');
@@ -99,7 +99,8 @@ async function runMaturityProcessing(opts = {}) {
   // Find investments maturing now that still need processing.
   const { rows: investments } = await pool.query(`
     SELECT i.*, inv.email, inv.first_name, inv.last_name, inv.phone,
-           p.actual_rate AS pool_actual_rate
+           p.actual_rate AS pool_actual_rate,
+           p.product_type AS pool_product_type
     FROM investments i
     JOIN investors inv ON inv.id = i.investor_id
     LEFT JOIN investment_pools p ON p.id = i.pool_id
@@ -109,6 +110,21 @@ async function runMaturityProcessing(opts = {}) {
       ${overdueOnly ? `AND i.end_date < ${TODAY}` : ''}
       AND i.maturity_processed_at IS NULL
   `);
+
+  /* An investment typed as nothing the platform has rolls as the product of
+     the pool it is in — see maturityPolicy. Done here, once, on the rows as
+     read, so every use of inv.product_type below (what the product may do at
+     maturity, the default for a switch, the pool a rollover looks for, whether
+     the result counts as a switch) is the same answer. Nothing is written back
+     to the investment: it says what it said, and the new investment a rollover
+     makes takes its type from the pool it joins. */
+  if (investments.length) {
+    const adopted = adoptPoolProductType(investments, await knownProductTypes(pool));
+    for (const g of describeAdopted(adopted)) {
+      console.log(`[maturity] ${g.count} investment(s) in ${g.poolId} carry product type "${g.was}", which ` +
+                  `nothing uses — treated as "${g.now}", the product of their pool.`);
+    }
+  }
 
   let processed = 0, reinvestPending = 0;
   const awaitingRate = [];

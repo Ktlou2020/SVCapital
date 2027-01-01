@@ -38,7 +38,7 @@ const { INVESTMENT_START, TODAY } = require('../jobs/poolCyclerCron');
    Interest-Free pools settle in cash whatever they carry. Imported for the
    same reason INVESTMENT_START is: a pre-flight that predicts a different
    outcome from the job it previews is worse than none. */
-const { effectiveInstruction, isPayoutOnlyProduct } = require('./maturityPolicy');
+const { effectiveInstruction, isPayoutOnlyProduct, knownProductTypes, adoptPoolProductType, describeAdopted } = require('./maturityPolicy');
 
 /* The posted return. investment_pools.actual_rate is the achieved return for
    the pool's PERIOD, for every product — not per annum, not prorated over
@@ -129,6 +129,7 @@ async function runMaturityPreflight(db, { horizonDays = 14 } = {}) {
            i.maturity_instruction, i.custom_payout_amount, i.switch_product_type,
            i.maturity_alert_sent_at, i.maturity_3day_alert_sent_at,
            p.actual_rate AS pool_actual_rate, p.status AS pool_status, p.name AS pool_real_name,
+           p.product_type AS pool_product_type,
            inv.email, inv.phone, inv.first_name, inv.last_name
       FROM investments i
       JOIN investors inv ON inv.id = i.investor_id
@@ -139,6 +140,19 @@ async function runMaturityPreflight(db, { horizonDays = 14 } = {}) {
        AND i.end_date <= ${TODAY} + $1::int
      ORDER BY i.end_date, i.pool_id`, [horizon]);
 
+  /* The same call the engine makes on the same rows, before anything below
+     reads a product type: an investment typed as nothing the platform has is
+     previewed as the product of its pool, because that is how it will be
+     processed. Said as a finding, so a pool full of mislabelled investments
+     is seen and can be put right with the product-type remap rather than
+     relied on for ever. */
+  const adopted = describeAdopted(adoptPoolProductType(maturing, await knownProductTypes(db)));
+  for (const g of adopted) {
+    add(OK, 'product-type',
+      `${g.poolId}: ${g.count} investment(s) carry product type "${g.was}", which nothing uses. ` +
+      `They are treated as "${g.now}", the product of their pool, and roll over on that basis.`);
+  }
+
   const result = {
     generatedAt: new Date().toISOString(),
     serverTime: meta.now,
@@ -148,6 +162,7 @@ async function runMaturityPreflight(db, { horizonDays = 14 } = {}) {
     totals: { investments: maturing.length, capital: round2(maturing.reduce((s, m) => s + num(m.amount), 0)) },
     pools: [], reinvestTargets: [], stalePools: [], instructions: {},
     blockers: [], notifications: {}, findings, summary: {},
+    productTypeAdopted: adopted,
   };
 
   /* ── The handover ────────────────────────────────────────────────
